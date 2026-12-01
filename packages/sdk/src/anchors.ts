@@ -305,7 +305,8 @@ export async function ensureSeriesFactory(
  *    JPEG or PNG staged with `--onchain-image` was served as SVG and drew as a broken image. v12
  *    wraps them with the declared `abx_image_type` (SVG when unset). A v11 renderer ignores the
  *    declaration and keeps mislabelling the raster.
- *  - v12 → v13: the first bump that changes no byte of output. v13 builds the same documents once
+ *  - v12 → v13: the first bump that changes no byte of output (given the gas v12 needs; under gas
+ *    pressure the two fail at different budgets). v13 builds the same documents once
  *    instead of re-copying them field by field (see `AbxMetadataRenderer`'s v13 note; the contracts'
  *    parity suite runs the deployed v12 beside it). It moved because a v12 renderer is now the
  *    expensive way to serve those bytes: a code project with an on-chain dependency of a few hundred

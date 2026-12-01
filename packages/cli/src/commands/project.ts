@@ -49,6 +49,8 @@ import {
   isCurrentRenderer,
   isCurrentGenerator,
   resolveGenerator,
+  isPriorCanonicalGenerator,
+  isPriorCanonicalRenderer,
   type MetadataField,
   type ServiceDescriptor,
 } from '@artblocks/abx-sdk';
@@ -826,14 +828,20 @@ export async function cmdVerifyBody(
       // generator still serves; it just isn't what a fresh deploy would get today.
       const generatorCurrent = isCurrentGenerator(state.chainId, report.generator);
       const rendererCurrent = state.tokenURIRenderer ? await isCurrentRenderer(client, state.tokenURIRenderer) : null;
+      // The previous canonical generation is the ONE non-current case where "same output, less gas"
+      // is a fact this tool knows; anything else not current is custom or older and gets no repoint advice.
+      const generatorPrior = generatorCurrent === false && isPriorCanonicalGenerator(state.chainId, report.generator);
+      const rendererPrior = rendererCurrent === false && !!state.tokenURIRenderer && isPriorCanonicalRenderer(state.tokenURIRenderer);
       verifyReport.onChainUri = jsonSafe({
         generator: report.generator,
         generatorCurrent, // true | false | null (no canonical generator recorded for this chain)
+        generatorPriorCanonical: generatorPrior, // the generator the current one replaced (same output)
         tokenURIRenderer: state.tokenURIRenderer ?? null,
         // null ⇒ no renderer set at all (nothing to compare) — distinct from `false` (set, but not
         // spec v13). See `isCurrentRenderer`: a read failure ALSO reports `false`, same as a stale
         // renderer — the underlying probe cannot tell those apart, so neither can this field.
         tokenURIRendererCurrent: rendererCurrent,
+        tokenURIRendererPriorCanonical: rendererPrior, // the spec v12 renderer (same output as v13)
         branch: status.branchName,
         chainComplete: verifyChainComplete(isCodeProject, !!status.chainComplete),
         unresolvedRefs: [...status.unresolvedRefs],
@@ -844,17 +852,17 @@ export async function cmdVerifyBody(
       });
       emit(verifyReport);
       info(`on-chain URI lane: generator ${report.generator}${state.tokenURIRenderer ? ` · tokenURI renderer ${state.tokenURIRenderer}` : ' · tokenURIRenderer NOT set (animation field only — tokenURI still resolves off-chain)'}`);
-      if (generatorCurrent === true) ok(`generator is the CURRENT canonical one for ${CHAIN}`);
-      else if (generatorCurrent === false) {
-        info(
-          `generator is NOT the current canonical one for ${CHAIN} ${dim('(a prior deployment this project is pinned to, or a fully custom field renderer — it still works. The current generator renders the same documents for far less gas; repoint with')} ${bold(`abx set-field ${address} --field animation_url --representation renderer --value ${resolveGenerator(state.chainId) ?? '<generator>'} --collection`)}${dim(')')}`,
-        );
-      } // null: no canonical generator recorded for this chain at all — nothing to compare against, so say nothing rather than a false "NOT current".
-      if (rendererCurrent === true) ok(`tokenURI renderer is CURRENT (spec v13)`);
-      else if (rendererCurrent === false) {
-        info(
-          `tokenURI renderer is NOT current (spec v13) ${dim(`— an older renderer still serves; v12 serves the same bytes as v13 at several times the gas, and earlier versions also lack later capabilities (see the renderer's changelog in deployments.ts). Repoint with`)} ${bold(`abx set-renderer ${address}`)}${dim(' (and with --collection for contractURI)')}`,
-        );
+      for (const hint of onChainSingletonHints({
+        chain: CHAIN,
+        chainId: state.chainId,
+        address,
+        generatorCurrent,
+        generatorPrior,
+        rendererCurrent,
+        rendererPrior,
+      })) {
+        if (hint.level === 'ok') ok(hint.text);
+        else info(hint.text);
       }
       if (status.branchName === 'template') {
         ok(`generator branch: template — the document assembles from the on-chain script chunks`);
@@ -2121,4 +2129,49 @@ export async function cmdForget(address: Address | undefined, flags: Flags) {
   }
   indexer.store.deregister(address);
   ok(`forgot ${address} — dropped its registration + projection. On-chain data is untouched.`);
+}
+
+/**
+ * What `abx verify` says about the collection's generator and tokenURI renderer pointers. Pure, so the
+ * advice is testable: a repoint is suggested — with "same documents, less gas" — ONLY for the previous
+ * canonical generation ({@link isPriorCanonicalGenerator} / {@link isPriorCanonicalRenderer}). A pointer
+ * that is neither current nor previous is a custom field renderer or an older deployment; the tool has
+ * nothing to compare it with, so it says so and suggests nothing.
+ */
+export function onChainSingletonHints(args: {
+  chain: string;
+  chainId: number;
+  address: string;
+  generatorCurrent: boolean | null;
+  generatorPrior: boolean;
+  rendererCurrent: boolean | null;
+  rendererPrior: boolean;
+}): {level: 'ok' | 'info'; text: string}[] {
+  const out: {level: 'ok' | 'info'; text: string}[] = [];
+  const {chain, address} = args;
+  if (args.generatorCurrent === true) out.push({level: 'ok', text: `generator is the CURRENT canonical one for ${chain}`});
+  else if (args.generatorPrior) {
+    out.push({
+      level: 'info',
+      text: `generator is the PREVIOUS canonical one for ${chain} ${dim('(it still works, and the current generator renders the same documents for far less gas; repoint with')} ${bold(`abx set-field ${address} --field animation_url --representation renderer --value ${resolveGenerator(args.chainId) ?? '<generator>'} --collection`)}${dim(')')}`,
+    });
+  } else if (args.generatorCurrent === false) {
+    out.push({
+      level: 'info',
+      text: `generator is not a canonical ABX generator for ${chain} ${dim('(a custom field renderer or an older deployment; it serves whatever it computes, and this tool has nothing to compare it with)')}`,
+    });
+  } // null: no canonical generator recorded for this chain at all — nothing to compare against, so say nothing rather than a false "NOT current".
+  if (args.rendererCurrent === true) out.push({level: 'ok', text: `tokenURI renderer is CURRENT (spec v13)`});
+  else if (args.rendererPrior) {
+    out.push({
+      level: 'info',
+      text: `tokenURI renderer is the PREVIOUS canonical one (spec v12) ${dim('— it serves the same bytes as v13 for several times the gas. Repoint with')} ${bold(`abx set-renderer ${address}`)}${dim(' (and with --collection for contractURI)')}`,
+    });
+  } else if (args.rendererCurrent === false) {
+    out.push({
+      level: 'info',
+      text: `tokenURI renderer is NOT current (spec v13) ${dim(`— an earlier ABX renderer (missing later capabilities; see the renderer's changelog in deployments.ts) or a custom one. It still serves. To move to the current ABX renderer:`)} ${bold(`abx set-renderer ${address}`)}`,
+    });
+  }
+  return out;
 }

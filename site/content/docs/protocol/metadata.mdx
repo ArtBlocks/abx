@@ -189,7 +189,8 @@ A deployed collection keeps the metadata renderer and generator it points at. Wh
 new renderer generation, existing collections do not change until their owner opts in.
 
 The spec v13 renderer and its matching generator return the same bytes as spec v12 and the previous
-generator, so moving a collection changes only the gas each read costs. Two owner calls move it:
+generator, given the gas the previous contracts need, so moving a collection changes only the gas each
+read costs. Under gas pressure the two fail at different budgets. Two owner calls move it:
 
 ```bash
 abx set-renderer 0xYourContract
