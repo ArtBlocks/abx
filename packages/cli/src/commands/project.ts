@@ -2135,8 +2135,8 @@ export async function cmdForget(address: Address | undefined, flags: Flags) {
  * What `abx verify` says about the collection's generator and tokenURI renderer pointers. Pure, so the
  * advice is testable: a repoint is suggested — with "same documents, less gas" — ONLY for the previous
  * canonical generation ({@link isPriorCanonicalGenerator} / {@link isPriorCanonicalRenderer}). A pointer
- * that is neither current nor previous is a custom field renderer or an older deployment; the tool has
- * nothing to compare it with, so it says so and suggests nothing.
+ * that is neither current nor previous is a custom renderer or an older deployment; the tool has
+ * nothing to compare it with, so it says so and suggests nothing — no command, generator or renderer.
  */
 export function onChainSingletonHints(args: {
   chain: string;
@@ -2170,7 +2170,7 @@ export function onChainSingletonHints(args: {
   } else if (args.rendererCurrent === false) {
     out.push({
       level: 'info',
-      text: `tokenURI renderer is NOT current (spec v13) ${dim(`— an earlier ABX renderer (missing later capabilities; see the renderer's changelog in deployments.ts) or a custom one. It still serves. To move to the current ABX renderer:`)} ${bold(`abx set-renderer ${address}`)}`,
+      text: `tokenURI renderer is not the current ABX renderer (spec v13) ${dim(`— an earlier ABX renderer (missing later capabilities; see the renderer's changelog in deployments.ts) or a custom one. It still serves, and this tool has nothing to compare it with.`)}`,
     });
   }
   return out;

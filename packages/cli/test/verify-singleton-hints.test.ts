@@ -31,9 +31,11 @@ test('current pointers report current; an unshipped chain says nothing about the
   assert.equal(onChainSingletonHints({...base, generatorCurrent: null, generatorPrior: false, rendererCurrent: null, rendererPrior: false}).length, 0);
 });
 
-test('only the spec v12 renderer is said to serve the same bytes', () => {
+test('only the spec v12 renderer gets the repoint hint; a custom renderer gets no command and no "same bytes"', () => {
   const [prior] = onChainSingletonHints({...base, generatorCurrent: null, generatorPrior: false, rendererCurrent: false, rendererPrior: true});
   assert.match(plain(prior.text), /PREVIOUS canonical one \(spec v12\).*same bytes/);
+  assert.ok(plain(prior.text).includes(`abx set-renderer ${base.address}`), 'the prior renderer is told how to repoint');
   const [other] = onChainSingletonHints({...base, generatorCurrent: null, generatorPrior: false, rendererCurrent: false, rendererPrior: false});
   assert.doesNotMatch(plain(other.text), /same bytes|same documents/);
+  assert.doesNotMatch(plain(other.text), /set-renderer|set-field|repoint/i, 'no repoint command for a custom renderer');
 });

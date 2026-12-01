@@ -15,14 +15,34 @@ import {AbxSalts} from "../script/AbxSalts.sol";
 ///         fails here until the manifest is updated. And the SDK's prior-canonical recognition list is
 ///         pinned to the CREATE2 addresses of the legacy fixtures, so "the previous canonical
 ///         generation" provably means the deployed bytecode the parity suite compares against.
+///
+///         The manifest lives in the monorepo, outside `contracts/`. A Soldeer consumer running the
+///         published package's tests has no such file, so these tests skip there. In this repository
+///         the file exists and they run, and in this repository's CI a missing file fails instead of
+///         skipping.
 contract DeployPredictionsTest is Test {
+    string internal constant MANIFEST = "../packages/sdk/src/deployments.ts";
+
     uint256[8] internal CHAINS = [uint256(11155111), 84532, 46630, 421614, 8453, 4663, 1, 42161];
 
     string internal manifest;
+    bool internal haveManifest;
     DeployAbxGenerator internal script;
 
     function setUp() public {
-        manifest = vm.readFile("../packages/sdk/src/deployments.ts");
+        // A missing file makes the permission check itself revert, so a revert means "absent" too.
+        try vm.exists(MANIFEST) returns (bool present) {
+            haveManifest = present;
+        } catch {}
+        if (haveManifest) {
+            manifest = vm.readFile(MANIFEST);
+        } else {
+            // Skipping is for package consumers only: in this repository's own CI the pin must run.
+            require(
+                keccak256(bytes(vm.envOr("GITHUB_REPOSITORY", string("")))) != keccak256("ArtBlocks/abx"),
+                "the SDK manifest is missing in this repository's CI - the address pin cannot be skipped here"
+            );
+        }
         script = new DeployAbxGenerator();
     }
 
@@ -34,7 +54,8 @@ contract DeployPredictionsTest is Test {
         return vm.parseAddress(LibString.slice(manifest, start, start + 42));
     }
 
-    function test_GeneratorPredictionsMatchTheManifest() public view {
+    function test_GeneratorPredictionsMatchTheManifest() public {
+        if (!haveManifest) return vm.skip(true);
         for (uint256 i; i < CHAINS.length; ++i) {
             string memory marker = string.concat("\n  ", vm.toString(CHAINS[i]), ": {\n    ...CANONICAL,\n    generator: '");
             assertEq(
@@ -45,7 +66,8 @@ contract DeployPredictionsTest is Test {
         }
     }
 
-    function test_RendererPredictionMatchesTheManifest() public view {
+    function test_RendererPredictionMatchesTheManifest() public {
+        if (!haveManifest) return vm.skip(true);
         assertEq(
             AbxLink.predict(AbxSalts.RENDERER, AbxLink.initCode("AbxMetadataRenderer")),
             _addressAfter("\n  renderer: '", 0),
@@ -57,7 +79,8 @@ contract DeployPredictionsTest is Test {
         return vm.parseBytes(string.concat("0x", vm.trim(vm.readFile(string.concat("test/legacy/", f)))));
     }
 
-    function test_PriorCanonicalListIsTheLegacyFixtures() public view {
+    function test_PriorCanonicalListIsTheLegacyFixtures() public {
+        if (!haveManifest) return vm.skip(true);
         assertEq(
             AbxLink.predict(AbxSalts.RENDERER, _legacy("AbxMetadataRenderer.v12.initcode.hex")),
             _addressAfter("export const PRIOR_CANONICAL_RENDERER: Address = '", 0),
