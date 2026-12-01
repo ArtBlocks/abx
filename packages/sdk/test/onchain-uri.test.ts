@@ -22,7 +22,7 @@ import {
   readSetParamKeys,
 } from '../src/onchain-uri.ts';
 
-const GENERATOR = '0x798742a6ce7f6B290DBFdf37C7056C3625c06445' as Address; // the manifest's Sepolia generator
+const GENERATOR = '0x137511D777519E73109090884e7bC16731FA5f1c' as Address; // the manifest's Sepolia generator
 const RENDERER = '0x4D222Af14840FB49040aF73efc311D21Ba45aB50' as Address;
 const TOKEN = '0x4861cAc4B3D97903e6A0Ea1AfF3923302445298f' as Address;
 

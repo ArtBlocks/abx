@@ -8,11 +8,15 @@ solc = "0.8.28"
 evm_version = "paris"          # broad multi-chain compat (no PUSH0/cancun assumptions); bump per-chain as needed
 optimizer = true
 optimizer_runs = 1_000_000     # implementation is cloned once, called forever → optimize runtime
+# Test-runner only (no effect on bytecode): the renderer copy-back sweeps (test/RendererCopyBack.t.sol)
+# bisect `render` over multi-megabyte documents, ~11.5B gas for the 6.4 MB case, past forge's default.
+gas_limit = 20_000_000_000
 via_ir = false
 fs_permissions = [
     { access = "read", path = "./out" },
     { access = "read", path = "./assets" }, # generator runtime assets (abx.js + gunzip bootstrap)
     { access = "read", path = "./test/legacy" }, # the deployed renderers' creation bytecode (parity tests)
+    { access = "read", path = "../packages/sdk/src/deployments.ts" }, # manifest pin (test/DeployPredictions.t.sol)
 ]
 
 # SeriesCode composes the full code-project extension set and rides the EIP-170 ceiling even

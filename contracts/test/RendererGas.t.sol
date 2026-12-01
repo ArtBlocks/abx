@@ -23,9 +23,9 @@ import {IAbxDependencies} from "../src/extensions/dependencies/IAbxDependencies.
 ///         The large scenarios serve one dependency from {SlicedRegistry}, which stores raw bytes and
 ///         answers `getDependencyScript(ref, i)` with 24,576-character base64 slices, as an ABX
 ///         FS-backed registry does. Raw sizes: 75 KB, 225 KB, 675 KB and 900 KB → about 100 KB,
-///         300 KB, 900 KB and 1.2 MB of base64 in the document. Run with `-vv` for the log lines;
-///         the deployed generation's two largest rows need `FOUNDRY_GAS_LIMIT=9000000000` (they cost
-///         more than forge's default per-test gas).
+///         300 KB, 900 KB and 1.2 MB of base64 in the document. Run with `-vv` for the log lines.
+///         The deployed generation's two largest rows cost more than forge's default per-test gas;
+///         `foundry.toml` raises `gas_limit` so they complete.
 contract RendererGasTest is RendererParityBase {
     bytes32 internal constant DEP = "biglib@1.0.0";
 
@@ -99,8 +99,8 @@ contract RendererGasTest is RendererParityBase {
         }
         (uint256 m, uint256 ms, bool mok) = _gas(renderer, abi.encodeCall(IAbxMetadataRenderer.tokenURI, (address(nft), 0)));
         if (!mok && renderer == legacyRenderer) {
-            // The deployed generation needs more than forge's default per-test gas (~1.07B) at the
-            // two largest sizes. Re-run with FOUNDRY_GAS_LIMIT=9000000000 to measure it.
+            // Only reachable under a smaller gas limit than `foundry.toml` sets: the deployed
+            // generation needs more than forge's default per-test gas (~1.07B) at the largest sizes.
             console2.log(string.concat(label, " | renderer | did not finish within this run's gas limit"));
             return;
         }

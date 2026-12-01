@@ -48,7 +48,7 @@ canonical generation is deployed, these addresses are identical.
 | `OneOfOneEditionFactory` | `ABX_ONE_OF_ONE_EDITION_FACTORY` | <CopyAddress>0x4e9dFcC70dCC02FA5bad113Bc2CF0A2218358B1E</CopyAddress> |
 | `EditionImageFactory` | `ABX_EDITION_FACTORY` | <CopyAddress>0xCC29eD68f26693dc9Aa5f090B21F37985206cc19</CopyAddress> |
 | `EditionCodeFactory` | `ABX_EDITION_CODE_FACTORY` | <CopyAddress>0x86f9CFe597ab145452f4A66ac102291d54e8EB46</CopyAddress> |
-| `AbxMetadataRenderer` | `ABX_RENDERER` | <CopyAddress>0x7606176Df48b2ba2F8FBA8a4b17D13778bc13252</CopyAddress> |
+| `AbxMetadataRenderer` | `ABX_RENDERER` | <CopyAddress>0xCAaB151bb808564024b65631c6504b6c59e383A0</CopyAddress> |
 | `AbxChunkStore` | `ABX_CHUNK_STORE` | <CopyAddress>0x1Ca63a4ADEeF5e722ADA25b892BA40E3b2bcB905</CopyAddress> |
 | `AbxSeedSource` | `ABX_SEED_SOURCE` | <CopyAddress>0xD01d4eDc17F8b4493A43A5e70DCD9813FB1b9A0A</CopyAddress> |
 | `AbxFixedPriceMinter` | `ABX_FIXED_PRICE_MINTER` | <CopyAddress>0xfb5C61274a3A7dA83CcDD88DdEC914438244E2c9</CopyAddress> |
@@ -66,14 +66,14 @@ Address resolution follows this order: explicit option, environment override, SD
 
 | Chain | Chain ID | Address |
 | --- | --- | --- |
-| Base Sepolia | `84532` | <CopyAddress>0x851760f7703756EF542Cfd0Ab58563b7dF14fE36</CopyAddress> |
-| Sepolia | `11155111` | <CopyAddress>0x798742a6ce7f6B290DBFdf37C7056C3625c06445</CopyAddress> |
-| Robinhood Chain Testnet | `46630` | <CopyAddress>0xB48Fa1D60F4eEf44a978f45a2E99e910F5A5A94F</CopyAddress> |
-| Arbitrum Sepolia | `421614` | <CopyAddress>0x7Da64E61527A9c4847ef54e6440E4b1ac9605385</CopyAddress> |
-| Base | `8453` | <CopyAddress>0xB48Fa1D60F4eEf44a978f45a2E99e910F5A5A94F</CopyAddress> |
-| Robinhood Chain | `4663` | <CopyAddress>0xB48Fa1D60F4eEf44a978f45a2E99e910F5A5A94F</CopyAddress> |
-| Ethereum | `1` | <CopyAddress>0x16D5E379A22C4481BeD30e5d0e650c5944DF4dF9</CopyAddress> |
-| Arbitrum | `42161` | <CopyAddress>0x7Da64E61527A9c4847ef54e6440E4b1ac9605385</CopyAddress> |
+| Base Sepolia | `84532` | <CopyAddress>0x7579462D2f33142a7CfB06479C69E2FD5cfdae6D</CopyAddress> |
+| Sepolia | `11155111` | <CopyAddress>0x137511D777519E73109090884e7bC16731FA5f1c</CopyAddress> |
+| Robinhood Chain Testnet | `46630` | <CopyAddress>0x18A448b652b0910A159fbb82Ac0DE946E2578A3f</CopyAddress> |
+| Arbitrum Sepolia | `421614` | <CopyAddress>0xC62388491a46e28AE1e69B47Fd09ab99d35d6CA1</CopyAddress> |
+| Base | `8453` | <CopyAddress>0x18A448b652b0910A159fbb82Ac0DE946E2578A3f</CopyAddress> |
+| Robinhood Chain | `4663` | <CopyAddress>0x18A448b652b0910A159fbb82Ac0DE946E2578A3f</CopyAddress> |
+| Ethereum | `1` | <CopyAddress>0x3ea5c3C81Afd98Ed8BC7126eA8fEb3fCf09ED1bc</CopyAddress> |
+| Arbitrum | `42161` | <CopyAddress>0xC62388491a46e28AE1e69B47Fd09ab99d35d6CA1</CopyAddress> |
 
 Ethereum and Sepolia use the Art Blocks `DependencyRegistryV0` at
 <CopyAddress>0x37861f95882ACDba2cCD84F5bFc4598e2ECDDdAF</CopyAddress> and
@@ -86,8 +86,10 @@ until it locks dependencies. Adding a registry later does not require a new toke
 ## Renderer generations
 
 The renderer and generator above are the gas generation: `AbxMetadataRenderer` spec v13 and the
-`AbxGenerator` build that matches it. They return byte-identical `tokenURI`, `contractURI`, and
-generator output to the generation they replace, for every input, at a fraction of the gas. A code
+`AbxGenerator` build that matches it. Given the gas the previous generation needs, they return
+byte-identical `tokenURI`, `contractURI`, and generator output to it, at a fraction of the gas. Under
+gas pressure the two fail at different budgets, and for malformed return lengths near 2^64 the revert
+data can differ. A code
 project with an onchain dependency of about 300 KB of base64 needs about 25M gas for `tokenURI`
 instead of 169M.
 

@@ -65,9 +65,13 @@ import {AbxMem} from "../libraries/AbxMem.sol";
 ///      Assembly patterns (in-place base64, verbatim gzip'd dependency carriage + gunzip bootstrap)
 ///      are adapted from Art Blocks' GenArt721GeneratorV0 and scripty.sol V2.
 ///
-///      **The gas generation.** Same ABI, same reads in the same order, same bytes for every input as
-///      the first deployed generator — `test/RendererParity.t.sol` runs the two side by side over
-///      every branch. What changed is how the document is put together, because large on-chain
+///      **The gas generation.** Same ABI, same reads in the same order, and — given the gas the first
+///      deployed generator needs — the same bytes for every input; `test/RendererParity.t.sol` runs
+///      the two side by side over every branch. Under gas pressure the two degrade at different
+///      budgets (this one finishes where the first ran out, and never reverts where it answered), and
+///      for a malformed foreign length within a few megabytes of 2^64 the revert data of a piecewise
+///      getter can differ (see {AbxMem.dynamicReturn}). What changed is how the document is put
+///      together, because large on-chain
 ///      dependencies (AB500 libraries served from ABX FS through the dependency registry, hundreds of
 ///      kilobytes of base64) made the copying the cost:
 ///
@@ -170,6 +174,9 @@ contract AbxGenerator is IAbxFieldRenderer {
     // `animation_url = <the url>` reaches marketplaces dereferenceable.
     string private constant CT_URI_LIST = "text/uri-list";
     string private constant CT_PLAIN = "text/plain";
+    // the two content types {render} encodes in assembly, as left-aligned words (lengths 13 and 9)
+    bytes32 private constant CT_URI_LIST_WORD = "text/uri-list";
+    bytes32 private constant CT_HTML_WORD = "text/html";
 
     /// @param defaultDependencyRegistry_ per-chain fallback registry (AB's; zero = none).
     /// @param abxJsPointer_ SSTORE2 pointer holding the exact `abx.js` bytes.
@@ -223,6 +230,12 @@ contract AbxGenerator is IAbxFieldRenderer {
             }
         }
         if (!ok) return (CT_HTML, bytes(MARKER_RENDER_FAILED));
+        if (branch == BRANCH_DIRECTORY && len == 0) return (CT_HTML, bytes(MARKER_UNRESOLVED_CODE));
+        // `(string contentType, bytes data)` as Solidity would encode it: two offsets, the type in
+        // one padded word (both types are under 32 bytes), then `document`'s length word, body and
+        // zero padding verbatim. The type is a compile-time word, so nothing below allocates.
+        bytes32 ct = branch == BRANCH_DIRECTORY ? CT_URI_LIST_WORD : CT_HTML_WORD;
+        uint256 ctLen = branch == BRANCH_DIRECTORY ? 13 : 9;
         // `document` can succeed on nearly all of its 63/64 share, leaving this frame too little to
         // copy the document back — which would revert, the one outcome {render} exists to rule out.
         // So check first: an upper bound on the copy's cost (memory expansion to the end of the
@@ -230,13 +243,11 @@ contract AbxGenerator is IAbxFieldRenderer {
         // build is treated as having failed, which is what it is from the caller's side. Any budget
         // that let the previous generation return the document leaves far more than this here: its
         // build cost more, and its copy-back took three copies.
+        //
+        // The check prices the copy from the free memory pointer the copy then uses, so nothing may
+        // allocate between the two: a word or two of drift costs ~w/256 gas per word for a `w`-word
+        // document in the quadratic term, which outgrows the margin on multi-megabyte documents.
         if (!_canForward()) return (CT_HTML, bytes(MARKER_RENDER_FAILED));
-        if (branch == BRANCH_DIRECTORY && len == 0) return (CT_HTML, bytes(MARKER_UNRESOLVED_CODE));
-        // `(string contentType, bytes data)` as Solidity would encode it: two offsets, the type in
-        // one padded word (both types are under 32 bytes), then `document`'s length word, body and
-        // zero padding verbatim.
-        bytes32 ct = branch == BRANCH_DIRECTORY ? bytes32(bytes(CT_URI_LIST)) : bytes32(bytes(CT_HTML));
-        uint256 ctLen = branch == BRANCH_DIRECTORY ? bytes(CT_URI_LIST).length : bytes(CT_HTML).length;
         assembly ("memory-safe") {
             let m := mload(0x40)
             mstore(m, 0x40)
@@ -250,8 +261,10 @@ contract AbxGenerator is IAbxFieldRenderer {
     }
 
     /// @dev Whether this frame has the gas to copy the current return data back as {render}'s return
-    ///      buffer: memory expansion to its end (`3w + w²/512` over all `w` words, an overestimate
-    ///      that ignores what is already paid), `3` per copied word, and 2,000 for the rest.
+    ///      buffer, which starts at the CURRENT free memory pointer: memory expansion to its end
+    ///      (`3w + w²/512` over all `w` words, an overestimate that ignores what is already paid), `3`
+    ///      per copied word, and 2,000 for the rest. The caller must not allocate between this check
+    ///      and the copy.
     function _canForward() private view returns (bool can) {
         assembly ("memory-safe") {
             let w := shr(5, add(add(mload(0x40), add(returndatasize(), 0x60)), 0x1f))

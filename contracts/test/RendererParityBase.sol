@@ -11,6 +11,9 @@ import {AbxGenerator} from "../src/renderers/AbxGenerator.sol";
 import {AbxBase64} from "../src/libraries/AbxBase64.sol";
 import {IAbxSeedSource} from "../src/interfaces/IAbxSeedSource.sol";
 import {IAbxOnChainMetadata} from "../src/extensions/onchain-metadata/IAbxOnChainMetadata.sol";
+import {IAbxAugmentHook} from "../src/extensions/configurable-params/IAbxParamHooks.sol";
+import {IAbxOnChainReader} from "../src/extensions/onchain-metadata/IAbxOnChainReader.sol";
+import {IAbxFieldRenderer} from "../src/uri/IAbxFieldRenderer.sol";
 
 /// @dev Answers any call with raw bytes the test chooses — per exact calldata, else per selector,
 ///      else a default — or forwards it to a backing contract (`target`) when nothing is configured.
@@ -127,6 +130,101 @@ contract SlicedRegistry {
             mstore(add(m, 0x20), encoded)
             return(m, add(0x40, and(add(encoded, 0x1f), not(0x1f))))
         }
+    }
+}
+
+/// @dev A storage-backed registry: CDN entries, on-chain chunk lists, and a kill switch.
+contract ParityRegistry {
+    struct Entry {
+        bool exists;
+        bool availableOnChain;
+        string preferredCDN;
+        string[] chunks;
+        uint24 countOverride;
+        bool overrideCount;
+    }
+
+    mapping(bytes32 => Entry) internal entries;
+    bool public dead;
+
+    function setDead(bool v) external {
+        dead = v;
+    }
+
+    function setCdn(bytes32 ref, string calldata url) external {
+        entries[ref].exists = true;
+        entries[ref].preferredCDN = url;
+    }
+
+    function setOnChain(bytes32 ref, string[] calldata chunks) external {
+        Entry storage e = entries[ref];
+        e.exists = true;
+        e.availableOnChain = true;
+        delete e.chunks;
+        for (uint256 i; i < chunks.length; ++i) {
+            e.chunks.push(chunks[i]);
+        }
+    }
+
+    function setCount(bytes32 ref, uint24 n) external {
+        entries[ref].overrideCount = true;
+        entries[ref].countOverride = n;
+    }
+
+    function getDependencyDetails(bytes32 ref)
+        external
+        view
+        returns (string memory, string memory, string memory, uint24, string memory, uint24, string memory, bool, uint24)
+    {
+        require(!dead, "registry dead");
+        Entry storage e = entries[ref];
+        uint24 n = e.overrideCount ? e.countOverride : uint24(e.chunks.length);
+        return (e.exists ? "x" : "", "", e.preferredCDN, 0, "", 0, "", e.availableOnChain, n);
+    }
+
+    function getDependencyScript(bytes32 ref, uint256 index) external view returns (string memory) {
+        require(!dead, "registry dead");
+        return entries[ref].chunks[index];
+    }
+}
+
+/// @dev An augment hook returning a fixed list (reserved keys and JSON metacharacters included).
+contract ParityAugmentHook is IAbxAugmentHook {
+    bytes32[] internal keys;
+    string[] internal values;
+
+    function push(bytes32 key, string calldata value) external {
+        keys.push(key);
+        values.push(value);
+    }
+
+    function augmentTokenParams(address, uint256) external view returns (AugmentedParam[] memory out) {
+        out = new AugmentedParam[](keys.length);
+        for (uint256 i; i < keys.length; ++i) {
+            out[i] = AugmentedParam({key: keys[i], value: values[i]});
+        }
+    }
+}
+
+/// @dev A field renderer with a fixed answer per field.
+contract ParityFieldRenderer is IAbxFieldRenderer {
+    mapping(bytes32 => string) internal types;
+    mapping(bytes32 => bytes) internal datas;
+
+    function set(bytes32 field, string calldata contentType, bytes calldata data) external {
+        types[field] = contentType;
+        datas[field] = data;
+    }
+
+    function render(address, uint256, bytes32 field) external view returns (string memory, bytes memory) {
+        return (types[field], datas[field]);
+    }
+}
+
+/// @dev An `IAbxOnChainReader` over SSTORE2.
+contract ParityReader is IAbxOnChainReader {
+    function read(address pointer) external view returns (bytes memory) {
+        return SSTORE2.read(pointer);
     }
 }
 

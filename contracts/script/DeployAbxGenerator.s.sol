@@ -35,8 +35,11 @@ import {AbxSalts} from "./AbxSalts.sol";
 ///             forge script script/DeployAbxGenerator.s.sol --sig 'predictAll()'
 ///             forge script script/DeployAbxGenerator.s.sol --rpc-url <rpc> --sig 'predict()'
 ///
-///         `ABX_ABX_JS_POINTER` / `ABX_GUNZIP_POINTER` still override; on any other chain, unpinned
-///         runs write fresh pointers as before (see the warning in {run}).
+///         On those chains every knob that would change a constructor argument (`ABX_DEPENDENCY_REGISTRY`,
+///         `ABX_IPFS_GATEWAY`, `ABX_ARWEAVE_GATEWAY`, `ABX_ABX_JS_POINTER`, `ABX_GUNZIP_POINTER`) is
+///         refused unless `ABX_ALLOW_OVERRIDES=true`, and the deployed address must equal
+///         {predictFor}. On any other chain the knobs apply, and unpinned runs write fresh pointers as
+///         before (see the warning in {run}).
 contract DeployAbxGenerator is Script {
     /// @dev The deterministic-salt convention: one well-known salt per canonical singleton
     ///      (registry: {AbxSalts}). NOTE: the generator alone is NOT cross-chain-identical — its
@@ -93,9 +96,38 @@ contract DeployAbxGenerator is Script {
         }
     }
 
+    /// @dev The env knobs that change the generator's constructor arguments.
+    function _overrideKnobs() internal pure returns (string[5] memory) {
+        return [
+            "ABX_DEPENDENCY_REGISTRY",
+            "ABX_IPFS_GATEWAY",
+            "ABX_ARWEAVE_GATEWAY",
+            "ABX_ABX_JS_POINTER",
+            "ABX_GUNZIP_POINTER"
+        ];
+    }
+
     function run() external returns (AbxGenerator generator) {
         string memory abxJs = vm.readFile("assets/abx.js");
         string memory gunzipScript = vm.readFile("assets/gunzipScripts-0.0.1.js");
+        // On a shipped chain the constructor arguments are RECORDED, and the canonical address is a
+        // function of them. An env knob that changes one would deploy a non-canonical generator at a
+        // different address and succeed quietly, so it is refused unless the operator says, in so many
+        // words, that a non-canonical generator is the point (`ABX_ALLOW_OVERRIDES=true`).
+        bool shipped = _isShipped(block.chainid);
+        bool allowOverrides = vm.envOr("ABX_ALLOW_OVERRIDES", false);
+        if (shipped && !allowOverrides) {
+            string[5] memory knobs = _overrideKnobs();
+            for (uint256 i; i < knobs.length; ++i) {
+                require(
+                    !vm.envExists(knobs[i]),
+                    string.concat(
+                        knobs[i],
+                        " is set, but this chain's generator arguments are recorded: unset it, or set ABX_ALLOW_OVERRIDES=true to deploy a non-canonical generator"
+                    )
+                );
+            }
+        }
         address registry = _registryForChain();
         string memory ipfsGateway = vm.envOr("ABX_IPFS_GATEWAY", DEFAULT_IPFS_GATEWAY);
         string memory arweaveGateway = vm.envOr("ABX_ARWEAVE_GATEWAY", DEFAULT_ARWEAVE_GATEWAY);
@@ -131,6 +163,9 @@ contract DeployAbxGenerator is Script {
                 registry, abxJsPointer, gunzipPointer, ipfsGateway, arweaveGateway
             );
             if (predicted.code.length != 0) {
+                if (shipped && !allowOverrides) {
+                    require(predicted == predictFor(block.chainid), "existing generator is not at predictFor(chainid)");
+                }
                 console2.log("already deployed AbxGenerator", predicted);
                 return AbxGenerator(predicted);
             }
@@ -149,6 +184,13 @@ contract DeployAbxGenerator is Script {
             registry, abxJsPointer, gunzipPointer, ipfsGateway, arweaveGateway
         );
         vm.stopBroadcast();
+        // The canonical deploy lands exactly where `predictFor` says (and the SDK manifest records).
+        if (shipped && !allowOverrides) {
+            require(
+                address(generator) == predictFor(block.chainid),
+                "deployed generator is not at predictFor(chainid) - stop: the manifest would not match"
+            );
+        }
 
         console2.log("AbxGenerator:              ", address(generator));
         console2.log("defaultDependencyRegistry: ", registry);
@@ -189,8 +231,17 @@ contract DeployAbxGenerator is Script {
     /// @dev AB's registry on the chains it exists on; elsewhere the env override (zero = no
     ///      default — honest, not a guess: an unresolvable ref degrades to a comment marker).
     function _registryForChain() internal view returns (address) {
-        if (block.chainid == 1 || block.chainid == 11155111) return _registryFor(block.chainid);
-        return vm.envOr("ABX_DEPENDENCY_REGISTRY", address(0));
+        // a shipped chain uses its recorded registry (an override was refused in `run` unless allowed)
+        if (_isShipped(block.chainid) && !vm.envOr("ABX_ALLOW_OVERRIDES", false)) {
+            return _registryFor(block.chainid);
+        }
+        return vm.envOr("ABX_DEPENDENCY_REGISTRY", _registryFor(block.chainid));
+    }
+
+    /// @dev Whether `chainId` is a shipped chain with recorded generator arguments.
+    function _isShipped(uint256 chainId) internal pure returns (bool) {
+        (address abxJs,) = recordedAssets(chainId);
+        return abxJs != address(0);
     }
 
     /// @dev The recorded default registry per chain (zero where none exists).

@@ -11,6 +11,10 @@ import {
   DEPLOYMENTS,
   getDeployment,
   isCurrentGenerator,
+  isPriorCanonicalGenerator,
+  isPriorCanonicalRenderer,
+  PRIOR_CANONICAL_GENERATORS,
+  PRIOR_CANONICAL_RENDERER,
   resolveGenerator,
   resolveRenderer,
   supportsGenerationOperation,
@@ -28,11 +32,11 @@ const ARBITRUM = 42161;
 const ETHEREUM = 1;
 const BASE = 8453;
 const UNDEPLOYED = 10;
-const GENERATOR = '0x798742a6ce7f6B290DBFdf37C7056C3625c06445';
-const BASE_GENERATOR = '0xB48Fa1D60F4eEf44a978f45a2E99e910F5A5A94F';
-const ARBITRUM_SEPOLIA_GENERATOR = '0x7Da64E61527A9c4847ef54e6440E4b1ac9605385';
-const ETHEREUM_GENERATOR = '0x16D5E379A22C4481BeD30e5d0e650c5944DF4dF9';
-const RENDERER = '0x7606176Df48b2ba2F8FBA8a4b17D13778bc13252';
+const GENERATOR = '0x137511D777519E73109090884e7bC16731FA5f1c';
+const BASE_GENERATOR = '0x18A448b652b0910A159fbb82Ac0DE946E2578A3f';
+const ARBITRUM_SEPOLIA_GENERATOR = '0xC62388491a46e28AE1e69B47Fd09ab99d35d6CA1';
+const ETHEREUM_GENERATOR = '0x3ea5c3C81Afd98Ed8BC7126eA8fEb3fCf09ED1bc';
+const RENDERER = '0xCAaB151bb808564024b65631c6504b6c59e383A0';
 
 // Every recorded address must be a VALID EIP-55 checksum, not merely 40 hex characters.
 //
@@ -282,6 +286,40 @@ test('generations: a prior generation never leaks into the live record (provenan
         !liveAddrs.has(addr.toLowerCase()),
         `prior generation v${gen.coreVersion}'s ${name} (${addr}) is still in the live manifest`,
       );
+    }
+  }
+});
+
+// ── the previous canonical generation: recognition only ─────────────────────────────────────────
+
+test('prior canonical generators: one per shipped chain, never the current one, valid checksums', () => {
+  for (const chain of Object.keys(DEPLOYMENTS).map(Number)) {
+    const prior = PRIOR_CANONICAL_GENERATORS[chain];
+    assert.ok(prior, `chain ${chain} records the generator the current one replaced`);
+    assert.ok(isAddress(prior), `chain ${chain}: ${prior} is a valid checksummed address`);
+    assert.notEqual(prior.toLowerCase(), DEPLOYMENTS[chain].generator!.toLowerCase(), `chain ${chain}: prior != current`);
+    assert.equal(isPriorCanonicalGenerator(chain, prior), true);
+    assert.equal(isPriorCanonicalGenerator(chain, prior.toLowerCase() as typeof prior), true, 'case-insensitive');
+    assert.equal(isPriorCanonicalGenerator(chain, DEPLOYMENTS[chain].generator!), false, 'the current generator is not "prior"');
+  }
+  assert.ok(isAddress(PRIOR_CANONICAL_RENDERER));
+  assert.notEqual(PRIOR_CANONICAL_RENDERER.toLowerCase(), RENDERER.toLowerCase());
+  assert.equal(isPriorCanonicalRenderer(PRIOR_CANONICAL_RENDERER), true);
+  assert.equal(isPriorCanonicalRenderer(RENDERER), false);
+});
+
+test('prior canonical generators: a custom field renderer or another chain\'s prior is not recognized', () => {
+  assert.equal(isPriorCanonicalGenerator(SEPOLIA, '0x1111111111111111111111111111111111111111'), false);
+  assert.equal(isPriorCanonicalGenerator(SEPOLIA, PRIOR_CANONICAL_GENERATORS[ETHEREUM]!), false);
+  assert.equal(isPriorCanonicalGenerator(UNDEPLOYED, PRIOR_CANONICAL_GENERATORS[SEPOLIA]!), false);
+});
+
+// Nothing may bind a prior address: the live record never holds one.
+test('prior canonical singletons never appear as live manifest state', () => {
+  const priors = new Set([PRIOR_CANONICAL_RENDERER, ...Object.values(PRIOR_CANONICAL_GENERATORS)].map((a) => a.toLowerCase()));
+  for (const [chain, record] of Object.entries(DEPLOYMENTS)) {
+    for (const [name, value] of Object.entries(record)) {
+      if (typeof value === 'string') assert.ok(!priors.has(value.toLowerCase()), `chain ${chain}: ${name} is a prior address`);
     }
   }
 });

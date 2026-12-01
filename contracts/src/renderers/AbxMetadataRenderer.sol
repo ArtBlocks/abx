@@ -94,10 +94,14 @@ interface ICollectionName {
 ///      fallback set and into the document; v12 declared stored image types (below); v13 changed
 ///      how the document is built and nothing in it (below).
 ///
-/// @dev **v13 — the same documents, built once.** Every `tokenURI` and `contractURI` is
-///      byte-identical to v12's for every input — same reads in the same order, same reverts —
-///      which `test/RendererParity.t.sol` checks by running the deployed v12 bytecode beside this
-///      one over every branch, hostile inputs and fuzzed return shapes included. The version moves
+/// @dev **v13 — the same documents, built once.** Given the gas v12 needs for a call, every
+///      `tokenURI` and `contractURI` is byte-identical to v12's — same reads in the same order, same
+///      reverts — which `test/RendererParity.t.sol` checks by running the deployed v12 bytecode beside
+///      this one over every branch, hostile inputs and fuzzed return shapes included. Two edges are
+///      not identical by nature: under gas pressure the two fail at different budgets (v13 finishes
+///      where v12 runs out), and for a malformed foreign length within a few megabytes of 2^64 the
+///      revert data can be `Panic(0x41)` on one and empty on the other (see {AbxMem.dynamicReturn}).
+///      The version moves
 ///      because the runtime did, and because a v12 renderer is now the expensive way to serve the
 ///      same bytes: on a code project whose dependency rides on chain (an AB500 library through the
 ///      dependency registry, hundreds of kilobytes of base64) v12 spends most of its gas copying.
@@ -860,8 +864,11 @@ contract AbxMetadataRenderer is IAbxMetadataRenderer {
         uint256 carryLength;
     }
 
-    /// @dev More pieces than any document here produces (tokenURI peaks near 30).
-    uint256 private constant MAX_SEGMENTS = 48;
+    /// @dev More pieces than any document here can produce. The count is fixed by the code, not the
+    ///      input — no loop adds pieces — and peaks at 19 for tokenURI and 20 for contractURI (eight
+    ///      collection fields of two pieces each, plus the name and the provenance tail). Every append
+    ///      is bounds-checked regardless.
+    uint256 private constant MAX_SEGMENTS = 24;
 
     function _doc() private pure returns (Doc memory doc) {
         doc.segs = new uint256[](MAX_SEGMENTS);
@@ -900,9 +907,19 @@ contract AbxMetadataRenderer is IAbxMetadataRenderer {
     /// @dev The JSON length of pieces `doc.segs[0 … doc.n)`.
     function _length(Doc memory doc) private pure returns (uint256 total) {
         uint256[] memory segs = doc.segs;
-        for (uint256 i; i < doc.n; ++i) {
-            uint256 len = (segs[i] >> 1) & type(uint64).max;
-            total += segs[i] & 1 == 0 ? len : AbxBase64.encodedLength(len);
+        uint256 n = doc.n;
+        for (uint256 i; i < n; ++i) {
+            uint256 seg = _seg(segs, i);
+            uint256 len = (seg >> 1) & type(uint64).max;
+            total += seg & 1 == 0 ? len : AbxBase64.encodedLength(len);
+        }
+    }
+
+    /// @dev `segs[i]` without the bounds check: callers iterate `i < doc.n`, and `doc.n` never exceeds
+    ///      the table's length (every append is bounds-checked).
+    function _seg(uint256[] memory segs, uint256 i) private pure returns (uint256 seg) {
+        assembly ("memory-safe") {
+            seg := mload(add(segs, shl(5, add(i, 1))))
         }
     }
 
@@ -913,11 +930,24 @@ contract AbxMetadataRenderer is IAbxMetadataRenderer {
     ///      reach at most 32 bytes past it — the output's header word, which is written last.
     function _writePieces(Doc memory doc, uint256 c) private view returns (uint256) {
         uint256[] memory segs = doc.segs;
-        for (uint256 i; i < doc.n; ++i) {
-            uint256 src = segs[i] >> 128;
-            uint256 len = (segs[i] >> 1) & type(uint64).max;
-            if (segs[i] & 1 == 0) {
-                c = AbxMem.move(c, src, len);
+        uint256 n = doc.n;
+        for (uint256 i; i < n; ++i) {
+            uint256 seg = _seg(segs, i);
+            uint256 src = seg >> 128;
+            uint256 len = (seg >> 1) & type(uint64).max;
+            if (seg & 1 == 0) {
+                if (len > 0xc0) {
+                    c = AbxMem.move(c, src, len);
+                } else {
+                    // Short text: a word loop beats the precompile call. It may write up to 31 bytes
+                    // past the piece; every caller writes the next piece, or a zero word, over them.
+                    assembly ("memory-safe") {
+                        for { let k := 0 } lt(k, len) { k := add(k, 0x20) } {
+                            mstore(add(c, k), mload(add(src, k)))
+                        }
+                    }
+                    c += len;
+                }
             } else {
                 uint256 saved;
                 assembly ("memory-safe") {
