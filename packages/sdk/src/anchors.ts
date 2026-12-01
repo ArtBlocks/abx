@@ -267,7 +267,7 @@ export async function ensureSeriesFactory(
 
 // ── the canonical on-chain renderer ────────────────────────────────────────────
 
-/** Is the configured renderer the spec version this build expects (**v12**)? A behind-spec renderer
+/** Is the configured renderer the spec version this build expects (**v13**)? A behind-spec renderer
  *  is treated as stale so {@link ensureRenderer} deploys a fresh one (greenfield redeploy-freely:
  *  this number is what tells the CLI a deployed renderer predates behavior the current build emits).
  *  Bump in lockstep with `AbxMetadataRenderer.SPEC_VERSION`.
@@ -305,6 +305,13 @@ export async function ensureSeriesFactory(
  *    JPEG or PNG staged with `--onchain-image` was served as SVG and drew as a broken image. v12
  *    wraps them with the declared `abx_image_type` (SVG when unset). A v11 renderer ignores the
  *    declaration and keeps mislabelling the raster.
+ *  - v12 → v13: the first bump that changes no byte of output. v13 builds the same documents once
+ *    instead of re-copying them field by field (see `AbxMetadataRenderer`'s v13 note; the contracts'
+ *    parity suite runs the deployed v12 beside it). It moved because a v12 renderer is now the
+ *    expensive way to serve those bytes: a code project with an on-chain dependency of a few hundred
+ *    kilobytes costs roughly six times the gas through v12, which is the difference between fitting
+ *    an RPC's `eth_call` cap and not. So a v12 renderer still serves CORRECT metadata — it is stale on
+ *    cost, not on content — and `ensureRenderer` moves new deployments to v13.
  *
  *  Read `specVersion()` rather than probing for a feature: a capability probe answers yes for every
  *  build that has the feature, which is exactly how a stale factory once reported as current. */
@@ -315,7 +322,7 @@ export async function isCurrentRenderer(publicClient: PublicClient, renderer: Ad
       abi: abxMetadataRendererAbi,
       functionName: 'specVersion',
     })) as bigint;
-    return v === 12n;
+    return v === 13n;
   } catch {
     return false;
   }

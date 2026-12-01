@@ -237,4 +237,10 @@ reflects; `availability` is a sibling verdict for render/serve readiness (`avail
 moves, while `ok` stays unaffected by design. Report both, never collapse one into the other.
 `abx verify` also flags whether the project's stored `tokenURIRenderer`/generator pointers are the
 CURRENT canonical singletons — a `false` here means an older-but-working deployment (or a fully
-custom one), never "broken".
+custom one), never "broken". The spec v12 renderer and the generator it shipped with return the same
+bytes as the current generation (spec v13). They just cost several times the gas, which matters for
+code projects with large on-chain dependencies. Moving to the current generation is the owner's
+choice, and it takes two transactions: `abx set-renderer <address>` (`setTokenURIRenderer`, blocked
+by `lockTokenURI`), and `abx set-field <address> --collection --field animation_url --representation
+renderer --value <generator>` (blocked by that field's lock). `abx verify` prints the generator
+address. Confirm before sending, and never describe either call as fixing broken metadata.

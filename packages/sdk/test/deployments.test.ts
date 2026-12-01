@@ -28,11 +28,11 @@ const ARBITRUM = 42161;
 const ETHEREUM = 1;
 const BASE = 8453;
 const UNDEPLOYED = 10;
-const GENERATOR = '0x7fcf8118D400FF004fF0772a37c24196D9aA7b17';
-const BASE_GENERATOR = '0x4F74De4835B51414a4DA83527589aEDc41A26FaE';
-const ARBITRUM_SEPOLIA_GENERATOR = '0x53818B5d272E24BE03358350fbe67FBEe59cE239';
-const ETHEREUM_GENERATOR = '0xE55e694e2Ef7d15D2e59d1778b911F27AAAB99f9';
-const RENDERER = '0xBfa4181cd005b2CA64f8F124456c9fb6111a3A27';
+const GENERATOR = '0xe586d25789A9F49d7c1e66081049B17Fb2a4099B';
+const BASE_GENERATOR = '0x8729337dd3fDbBF8390a923E6912530C30361Af6';
+const ARBITRUM_SEPOLIA_GENERATOR = '0x5771647b4664F19b483D6d5243746d3A328e57E9';
+const ETHEREUM_GENERATOR = '0xf3425Daa23A299a541f004391f2b4447343f70A9';
+const RENDERER = '0xCED81878C4861175A198a25eed47615C7852198C';
 
 // Every recorded address must be a VALID EIP-55 checksum, not merely 40 hex characters.
 //
@@ -53,7 +53,7 @@ test('manifest: every address is a valid EIP-55 checksum', () => {
 });
 
 // The manifest is the zero-state trust root: the canonical generator + the CURRENT renderer
-// rev (spec v12) must
+// rev (spec v13) must
 // resolve with no env and no flags.
 test('manifest: shipped chains include the canonical generator + current renderer rev', () => {
   assert.equal(DEPLOYMENTS[SEPOLIA].generator, GENERATOR);

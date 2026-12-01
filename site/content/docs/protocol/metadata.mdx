@@ -183,6 +183,41 @@ A lock freezes the value or address stored by the ABX contract. It cannot freeze
 Check the whole dependency graph before calling a project immutable. See
 [Owner powers](/docs/protocol/owner-powers).
 
+## Moving to a new renderer
+
+A deployed collection keeps the metadata renderer and generator it points at. When ABX publishes a
+new renderer generation, existing collections do not change until their owner opts in.
+
+The spec v13 renderer and its matching generator return the same bytes as spec v12 and the previous
+generator, so moving a collection changes only the gas each read costs. Two owner calls move it:
+
+```bash
+abx set-renderer 0xYourContract
+abx set-field 0xYourContract --collection --field animation_url --representation renderer \
+  --value <generator>
+```
+
+| Call | Contract method | Blocked by |
+| --- | --- | --- |
+| `abx set-renderer` | `setTokenURIRenderer(renderer)` | `lockTokenURI` (`abx lock-uri`) |
+| `abx set-field … --field animation_url` | `setContractField("animation_url", "renderer", abi.encode(generator))` | `lockContractField("animation_url")` (`abx lock-field --field animation_url`) |
+
+The first call moves `tokenURI`. Without `--renderer`, `abx set-renderer` uses the chain's current
+renderer. The second call repoints the generator. Use the chain's address from
+[Deployments](/docs/reference/deployments#chain-specific-generator); `abx verify` prints it. Only
+code projects have a generator.
+
+Two optional calls follow the same rules:
+
+- `abx set-renderer 0xYourContract --collection` moves `contractURI`. `lockContractURI` blocks it.
+  Collection documents are small, so this saves little gas.
+- A token that overrides `animation_url` at token scope needs `abx set-field --token <id>`.
+  `lockTokenField` blocks it.
+
+A locked collection keeps its current contracts. Those contracts still serve correct metadata; they
+use more gas, which matters most for code projects with large onchain dependencies. Each setter emits
+ERC-4906 `BatchMetadataUpdate`, so marketplaces refresh, but the documents themselves do not change.
+
 ## Provenance
 
 Served metadata includes `abx_provenance`. Each entry names the field, its source, and a short note.
