@@ -223,6 +223,14 @@ contract AbxGenerator is IAbxFieldRenderer {
             }
         }
         if (!ok) return (CT_HTML, bytes(MARKER_RENDER_FAILED));
+        // `document` can succeed on nearly all of its 63/64 share, leaving this frame too little to
+        // copy the document back — which would revert, the one outcome {render} exists to rule out.
+        // So check first: an upper bound on the copy's cost (memory expansion to the end of the
+        // return buffer, the copy, a margin for the epilogue) against what is left. Short of it, the
+        // build is treated as having failed, which is what it is from the caller's side. Any budget
+        // that let the previous generation return the document leaves far more than this here: its
+        // build cost more, and its copy-back took three copies.
+        if (!_canForward()) return (CT_HTML, bytes(MARKER_RENDER_FAILED));
         if (branch == BRANCH_DIRECTORY && len == 0) return (CT_HTML, bytes(MARKER_UNRESOLVED_CODE));
         // `(string contentType, bytes data)` as Solidity would encode it: two offsets, the type in
         // one padded word (both types are under 32 bytes), then `document`'s length word, body and
@@ -238,6 +246,17 @@ contract AbxGenerator is IAbxFieldRenderer {
             let n := sub(returndatasize(), 0x20)
             returndatacopy(add(m, 0x80), 0x20, n)
             return(m, add(0x80, n))
+        }
+    }
+
+    /// @dev Whether this frame has the gas to copy the current return data back as {render}'s return
+    ///      buffer: memory expansion to its end (`3w + w²/512` over all `w` words, an overestimate
+    ///      that ignores what is already paid), `3` per copied word, and 2,000 for the rest.
+    function _canForward() private view returns (bool can) {
+        assembly ("memory-safe") {
+            let w := shr(5, add(add(mload(0x40), add(returndatasize(), 0x60)), 0x1f))
+            let need := add(add(mul(w, 3), shr(9, mul(w, w))), add(mul(shr(5, add(returndatasize(), 0x1f)), 3), 2000))
+            can := iszero(lt(gas(), need))
         }
     }
 
@@ -470,29 +489,32 @@ contract AbxGenerator is IAbxFieldRenderer {
 
     /// @dev Guarded fixed-size read — any failure (no code, revert, wrong shape) reads as 0.
     function _scriptChunkCount(address token) internal view returns (uint256) {
-        (bool ok, bytes memory ret) =
-            token.staticcall(abi.encodeCall(IAbxOnChainScript.scriptChunkCount, ()));
-        if (!ok || ret.length != 32) return 0;
-        return abi.decode(ret, (uint256));
+        return _wordOrZero(token, IAbxOnChainScript.scriptChunkCount.selector);
     }
 
     /// @dev Guarded fixed-size read — any failure reads as 0 dependencies.
     function _dependencyCount(address token) internal view returns (uint256) {
-        (bool ok, bytes memory ret) =
-            token.staticcall(abi.encodeCall(IAbxDependencies.dependencyCount, ()));
-        if (!ok || ret.length != 32) return 0;
-        return abi.decode(ret, (uint256));
+        return _wordOrZero(token, IAbxDependencies.dependencyCount.selector);
+    }
+
+    /// @dev `token.selector()` read as one word: the word when the call succeeds with exactly 32 bytes
+    ///      of return data, else 0 — the same answer the `(bool ok, bytes memory ret) = staticcall`,
+    ///      `ret.length == 32` form gives, without copying the return data first, so a token that
+    ///      answers a probe with megabytes cannot exhaust {render}'s own frame on it.
+    function _wordOrZero(address token, bytes4 selector) private view returns (uint256 word) {
+        assembly ("memory-safe") {
+            mstore(0x00, selector)
+            if staticcall(gas(), token, 0x00, 0x04, 0x00, 0x20) {
+                if eq(returndatasize(), 0x20) { word := mload(0x00) }
+            }
+        }
     }
 
     /// @dev The collection's registry pointer, else the per-chain default (the Consumers
     ///      rule). Guarded: an unreadable pointer falls back to the default.
     function _activeRegistry(address token) internal view returns (address) {
-        (bool ok, bytes memory ret) =
-            token.staticcall(abi.encodeCall(IAbxDependencies.dependencyRegistry, ()));
-        if (ok && ret.length == 32) {
-            address registry = address(uint160(abi.decode(ret, (uint256))));
-            if (registry != address(0)) return registry;
-        }
+        address registry = address(uint160(_wordOrZero(token, IAbxDependencies.dependencyRegistry.selector)));
+        if (registry != address(0)) return registry;
         return defaultDependencyRegistry;
     }
 
@@ -845,7 +867,10 @@ contract AbxGenerator is IAbxFieldRenderer {
 
         uint256 t = e + len; // the piece is built here, clear of the tail's new place [at+len, e+len)
         _free(t);
-        uint256 d = _put(_putByte(t, "\n"), bytes(B64_TAG_OPEN));
+        // two statements, not nested calls: the constant must be materialized AFTER the newline is
+        // written, or a word-aligned `t` would put its length word where the newline goes
+        uint256 d = _putByte(t, "\n");
+        d = _put(d, bytes(B64_TAG_OPEN));
         if (n != 0) {
             uint256 raw = d + (n + 2) / 3 + 0x40;
             assembly ("memory-safe") {

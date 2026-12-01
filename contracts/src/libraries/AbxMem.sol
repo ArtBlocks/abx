@@ -38,10 +38,11 @@ library AbxMem {
     ///      - body past the end of the return data → empty revert.
     ///
     ///      The allocation check uses THIS contract's free memory pointer, as the decoder uses its
-    ///      own. Where the two contracts' memory stands differs, so for a length within a few
-    ///      kilobytes of `2^64` one can panic where the other reverts empty. Such a length always
-    ///      fails the bounds check as well, so the outcome — a revert — is the same either way; only
-    ///      the revert data can differ, and only for lengths in that window.
+    ///      own. Where the two contracts' memory stands differs — a typed call has already copied
+    ///      the whole return data, so the difference can be megabytes — and for a length that close
+    ///      to `2^64` one can panic where the other reverts empty. Such a length always fails the
+    ///      bounds check as well, so the outcome — a revert — is the same either way; only the
+    ///      revert data can differ, and only for lengths in that window.
     ///
     ///      Never reads past the return data (a `returndatacopy` beyond it would be an exceptional
     ///      halt, not a revert).

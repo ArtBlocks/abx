@@ -145,7 +145,7 @@ const CANONICAL = {
   editionFactory: '0xCC29eD68f26693dc9Aa5f090B21F37985206cc19', // impl 0x656794e3608e179088155499f4c25baAF9f19a59
   editionCodeFactory: '0x86f9CFe597ab145452f4A66ac102291d54e8EB46', // impl 0x752533e77F5f6EF87b72B51eb453B631Eb0FbafA
 
-  renderer: '0xCED81878C4861175A198a25eed47615C7852198C', // spec v13 (replaces 0xBfa4181cd005b2CA64f8F124456c9fb6111a3A27, spec v12 — byte-identical output)
+  renderer: '0x7606176Df48b2ba2F8FBA8a4b17D13778bc13252', // spec v13 (replaces 0xBfa4181cd005b2CA64f8F124456c9fb6111a3A27, spec v12 — byte-identical output)
   chunkStore: '0x1Ca63a4ADEeF5e722ADA25b892BA40E3b2bcB905',
   seedSource: '0xD01d4eDc17F8b4493A43A5e70DCD9813FB1b9A0A',
   fixedPriceMinter: '0xfb5C61274a3A7dA83CcDD88DdEC914438244E2c9',
@@ -172,7 +172,7 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
   // gunzipScriptPointer 0xEAEc86c34E02684c23236f53f9C95FEBE68DD6B0.
   11155111: {
     ...CANONICAL,
-    generator: '0xe586d25789A9F49d7c1e66081049B17Fb2a4099B', // replaces 0x7fcf8118D400FF004fF0772a37c24196D9aA7b17 (same constructor arguments, byte-identical output)
+    generator: '0x798742a6ce7f6B290DBFdf37C7056C3625c06445', // replaces 0x7fcf8118D400FF004fF0772a37c24196D9aA7b17 (same constructor arguments, byte-identical output)
   },
   // Base Sepolia (testnet). No Art Blocks DependencyRegistry on this chain, so the generator is
   // deployed with defaultDependencyRegistry = address(0) — collections point at their own. SSTORE2
@@ -182,7 +182,7 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
   // pointers, which moves the generator's CREATE2 address and quietly deploys a second one.
   84532: {
     ...CANONICAL,
-    generator: '0x9A8725f2A3cEd40b7996aa363Ff5071Bf2173F01', // replaces 0x05823faC69865F8A6c15c69D1Cb8F10Db87014e2 (same constructor arguments, byte-identical output)
+    generator: '0x851760f7703756EF542Cfd0Ab58563b7dF14fE36', // replaces 0x05823faC69865F8A6c15c69D1Cb8F10Db87014e2 (same constructor arguments, byte-identical output)
   },
   // Robinhood Chain Testnet (experimental). Contracts were deployed and source-verified from this
   // release on 2026-09-16. No canonical dependency registry exists, so the generator fallback is
@@ -191,7 +191,7 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
   // gunzipScriptPointer 0x686CE62bdE8FE4Fc3de70c8fC65b574A05a23D52.
   46630: {
     ...CANONICAL,
-    generator: '0x8729337dd3fDbBF8390a923E6912530C30361Af6', // replaces 0x4F74De4835B51414a4DA83527589aEDc41A26FaE (same constructor arguments, byte-identical output)
+    generator: '0xB48Fa1D60F4eEf44a978f45a2E99e910F5A5A94F', // replaces 0x4F74De4835B51414a4DA83527589aEDc41A26FaE (same constructor arguments, byte-identical output)
   },
   // Arbitrum Sepolia (experimental). Canonical infrastructure was reconciled and the current
   // renderer deployed from this release on 2026-09-30. All 22 canonical contracts have exact-match
@@ -201,7 +201,7 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
   // gunzipScriptPointer 0xfD621D47b26c6674d446d63B883539090e316918.
   421614: {
     ...CANONICAL,
-    generator: '0x5771647b4664F19b483D6d5243746d3A328e57E9', // replaces 0x53818B5d272E24BE03358350fbe67FBEe59cE239 (same constructor arguments, byte-identical output)
+    generator: '0x7Da64E61527A9c4847ef54e6440E4b1ac9605385', // replaces 0x53818B5d272E24BE03358350fbe67FBEe59cE239 (same constructor arguments, byte-identical output)
   },
   // Base (production beta). Contracts are deployed and source-verified. Base has no configured Art
   // Blocks DependencyRegistry. SSTORE2 asset pointers:
@@ -209,7 +209,7 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
   // gunzipScriptPointer 0x686CE62bdE8FE4Fc3de70c8fC65b574A05a23D52.
   8453: {
     ...CANONICAL,
-    generator: '0x8729337dd3fDbBF8390a923E6912530C30361Af6', // replaces 0x4F74De4835B51414a4DA83527589aEDc41A26FaE (same constructor arguments, byte-identical output)
+    generator: '0xB48Fa1D60F4eEf44a978f45a2E99e910F5A5A94F', // replaces 0x4F74De4835B51414a4DA83527589aEDc41A26FaE (same constructor arguments, byte-identical output)
   },
   // Robinhood Chain (production beta). Contracts were deployed from this release on
   // 2026-09-17 and have exact-match source records on Sourcify. Beta enablement followed paired-testnet
@@ -220,7 +220,7 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
   // gunzipScriptPointer 0x686CE62bdE8FE4Fc3de70c8fC65b574A05a23D52.
   4663: {
     ...CANONICAL,
-    generator: '0x8729337dd3fDbBF8390a923E6912530C30361Af6', // replaces 0x4F74De4835B51414a4DA83527589aEDc41A26FaE (same constructor arguments, byte-identical output)
+    generator: '0xB48Fa1D60F4eEf44a978f45a2E99e910F5A5A94F', // replaces 0x4F74De4835B51414a4DA83527589aEDc41A26FaE (same constructor arguments, byte-identical output)
   },
   // Ethereum (production beta). Canonical infrastructure was deployed from this release on
   // 2026-10-02 after qualification on Sepolia. The generator uses Art Blocks'
@@ -230,7 +230,7 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
   // gunzipScriptPointer 0x686CE62bdE8FE4Fc3de70c8fC65b574A05a23D52.
   1: {
     ...CANONICAL,
-    generator: '0xf3425Daa23A299a541f004391f2b4447343f70A9', // replaces 0xE55e694e2Ef7d15D2e59d1778b911F27AAAB99f9 (same constructor arguments, byte-identical output)
+    generator: '0x16D5E379A22C4481BeD30e5d0e650c5944DF4dF9', // replaces 0xE55e694e2Ef7d15D2e59d1778b911F27AAAB99f9 (same constructor arguments, byte-identical output)
   },
   // Arbitrum (production beta). Canonical infrastructure was deployed from this release on
   // 2026-09-30 after qualification on Arbitrum Sepolia. No canonical dependency registry exists,
@@ -240,7 +240,7 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
   // gunzipScriptPointer 0xfD621D47b26c6674d446d63B883539090e316918.
   42161: {
     ...CANONICAL,
-    generator: '0x5771647b4664F19b483D6d5243746d3A328e57E9', // replaces 0x53818B5d272E24BE03358350fbe67FBEe59cE239 (same constructor arguments, byte-identical output)
+    generator: '0x7Da64E61527A9c4847ef54e6440E4b1ac9605385', // replaces 0x53818B5d272E24BE03358350fbe67FBEe59cE239 (same constructor arguments, byte-identical output)
   },
 };
 

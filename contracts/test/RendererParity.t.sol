@@ -1011,6 +1011,140 @@ contract RendererParityTest is RendererParityBase {
         _genParity(address(nft), 0, "fuzz params");
     }
 
+    // ── more differential fuzzing (from the adversarial review) ─────────────--
+
+    bytes internal constant ALPHA = "</sScCrRiIpPtT\nx<<//";
+
+    function _dense(bytes32 seed, uint256 n) internal pure returns (bytes memory out) {
+        out = new bytes(n);
+        for (uint256 i; i < n; ++i) {
+            if (i % 32 == 0) seed = keccak256(abi.encode(seed, i));
+            out[i] = ALPHA[uint8(seed[i % 32]) % ALPHA.length];
+        }
+    }
+
+    /// @dev Scripts and inline dependencies drawn from an escape-dense alphabet (`</`, every case of
+    ///      `script`, newlines), split across chunks.
+    /// forge-config: default.fuzz.runs = 600
+    function testFuzz_Parity_DenseEscape(bytes32 seed, uint16 l0, uint16 l1, uint16 l2) public {
+        bytes memory c0 = _dense(seed, 1 + uint256(l0) % 400);
+        bytes memory c1 = _dense(~seed, uint256(l1) % 400);
+        bytes memory c2 = _dense(seed ^ bytes32(uint256(7)), uint256(l2) % 400);
+        SeriesCode nft = _token(_noFields());
+        _pointAnimation(nft, newGen);
+        vm.startPrank(owner);
+        nft.setScriptChunk(0, c0);
+        if (c1.length != 0) nft.setScriptChunk(1, c1);
+        if (c1.length != 0 && c2.length != 0) nft.setScriptChunk(2, c2);
+        vm.stopPrank();
+        address p1 = SSTORE2.write(bytes.concat(c0, c1));
+        address p2 = SSTORE2.write(c2);
+        _dep(nft, 0, IAbxDependencies.Resolution.OnChain, bytes32(bytes20(p1)));
+        _dep(nft, 1, IAbxDependencies.Resolution.OnChain, bytes32(bytes20(p2)));
+        _genParity(address(nft), 0, "dense escape");
+    }
+
+    function _b64ish(bytes32 seed, uint256 n) internal pure returns (string memory) {
+        bytes memory a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=\"<>";
+        bytes memory out = new bytes(n);
+        for (uint256 i; i < n; ++i) {
+            if (i % 32 == 0) seed = keccak256(abi.encode(seed, i, "b"));
+            out[i] = a[uint8(seed[i % 32]) % a.length];
+        }
+        return string(out);
+    }
+
+    /// @dev Random sequences of up to eight dependencies of every kind (gzip, a gzip whose chunk read
+    ///      fails, CDN, unsafe CDN, unresolved, inline, empty inline, no-code pointer), every generator
+    ///      read and all four renderer × generator pairings.
+    /// forge-config: default.fuzz.runs = 400
+    function testFuzz_Parity_DependencySequences(bytes32 seed, uint8 count) public {
+        SeriesCode nft = _templateToken();
+        vm.prank(owner);
+        nft.setDependencyRegistry(address(collectionRegistry));
+        uint256 n = 1 + uint256(count) % 8;
+        for (uint256 i; i < n; ++i) {
+            bytes32 s = keccak256(abi.encode(seed, i));
+            uint256 kind = uint256(s) % 8;
+            bytes32 ref = bytes32(bytes(string.concat("dep", vm.toString(i), "@1")));
+            if (kind <= 2) {
+                uint256 k = 1 + (uint256(s) >> 8) % 3;
+                string[] memory ch = new string[](k);
+                for (uint256 j; j < k; ++j) {
+                    ch[j] = _b64ish(keccak256(abi.encode(s, j)), (uint256(s) >> (16 + 12 * j)) % 3000);
+                }
+                collectionRegistry.setOnChain(ref, ch);
+                if (kind == 2 && (uint256(s) >> 200) % 3 == 0) collectionRegistry.setCount(ref, uint24(k + 1));
+                _dep(nft, i, IAbxDependencies.Resolution.Registry, ref);
+            } else if (kind == 3) {
+                collectionRegistry.setCdn(ref, (uint256(s) >> 9) % 2 == 0 ? "https://cdn/x.js" : "https://cdn/\"x");
+                _dep(nft, i, IAbxDependencies.Resolution.Registry, ref);
+            } else if (kind == 4) {
+                _dep(nft, i, IAbxDependencies.Resolution.Registry, ref); // unresolved
+            } else if (kind == 5) {
+                address p = SSTORE2.write(_dense(s, 1 + (uint256(s) >> 8) % 2000));
+                _dep(nft, i, IAbxDependencies.Resolution.OnChain, bytes32(bytes20(p)));
+            } else if (kind == 6) {
+                address p = SSTORE2.write("");
+                _dep(nft, i, IAbxDependencies.Resolution.OnChain, bytes32(bytes20(p)));
+            } else {
+                _dep(nft, i, IAbxDependencies.Resolution.OnChain, bytes32(bytes20(makeAddr(vm.toString(i)))));
+            }
+        }
+        _genParity(address(nft), 0, "dep sequence");
+        _mrParity(nft, 0, true, "dep sequence mr");
+    }
+
+    /// @dev The streamed path with documents up to 120 KB, an escapable content type, a reader image
+    ///      ahead of it and large fields after it.
+    /// forge-config: default.fuzz.runs = 200
+    function testFuzz_Parity_StreamedLargeDocument(uint32 docLen, uint16 imgLen, uint16 tailLen, bytes32 seed, uint8 shape)
+        public
+    {
+        ParityFieldRenderer fr = new ParityFieldRenderer();
+        bytes memory doc = _bytesOf(seed, uint256(docLen) % 120_000);
+        fr.set("animation_url", "text/\"html\x01", doc);
+        SeriesCode nft = _metadataToken();
+        _field(nft, false, "animation_url", "renderer", abi.encode(address(fr)));
+        address img = SSTORE2.write(_bytesOf(~seed, 1 + uint256(imgLen) % 24_000));
+        _field(nft, true, "image", "reader", abi.encode(address(reader), img));
+        if (shape & 1 != 0) _field(nft, false, "description", "inline", _bytesOf(seed, 1 + uint256(tailLen) % 333));
+        if (shape & 2 != 0) _field(nft, false, "external_url", "renderer", abi.encode(address(fr)));
+        fr.set("external_url", "text/uri-list", _bytesOf(seed ^ bytes32(uint256(3)), uint256(tailLen) % 77));
+        if (shape & 4 != 0) {
+            _field(nft, false, "attributes", "inline", bytes(string.concat("[", LibString.repeat("\"ab\",", uint256(tailLen) % 3000), "0]")));
+        }
+        if (shape & 8 != 0) _field(nft, false, "background_color", "reader", abi.encode(address(reader), img));
+        if (shape & 16 != 0) {
+            fr.set("youtube_url", "x", _bytesOf(seed, uint256(tailLen) % 5000));
+            _field(nft, false, "youtube_url", "renderer", abi.encode(address(fr)));
+        }
+        _mrParity(nft, uint256(seed) % 100, false, "stream big");
+    }
+
+    /// @dev Sweep the document end `e` (hence the bootstrap staging address t = e + len) over every
+    ///      residue mod 32, with tags after the last gzip tag of every length.
+    function test_Parity_BootstrapEveryAlignment() public {
+        SeriesCode nft = _templateToken();
+        vm.prank(owner);
+        nft.setDependencyRegistry(address(collectionRegistry));
+        collectionRegistry.setOnChain(DEP_A, _chunks("H4sI", "AAAA"));
+        _dep(nft, 0, IAbxDependencies.Resolution.Registry, DEP_A);
+        for (uint256 k; k < 40; ++k) {
+            collectionRegistry.setCdn(DEP_CDN, string.concat("https://c/", _repeat("x", k)));
+            _dep(nft, 1, IAbxDependencies.Resolution.Registry, DEP_CDN);
+            _genParity(address(nft), 0, string.concat("align ", vm.toString(k)));
+        }
+        // and with nothing after the last gzip tag, sweeping its own length
+        SeriesCode n2 = _templateToken();
+        vm.prank(owner);
+        n2.setDependencyRegistry(address(collectionRegistry));
+        for (uint256 k; k < 40; ++k) {
+            collectionRegistry.setOnChain(DEP_B, _chunks(_repeat("Q", k + 1), ""));
+            _dep(n2, 0, IAbxDependencies.Resolution.Registry, DEP_B);
+            _genParity(address(n2), 0, string.concat("align2 ", vm.toString(k)));
+        }
+    }
     // ── helpers ─────────────────────────────────────────────────────────────--
 
     function _schema(SeriesCode nft, bytes32 key, IAbxConfigurableParams.ParamType t, string[] memory opts) internal {

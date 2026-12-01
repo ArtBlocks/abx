@@ -169,6 +169,47 @@ contract RendererGasTest is RendererParityBase {
         _measure("dep 1.2MB    new   ", _codeToken(900_000, newGen, newRenderer), newGen, newRenderer, true);
     }
 
+    // ── never revert at the copy-back boundary ──────────────────────────────--
+
+    /// @dev `render` runs the build in its own frame, and that frame can succeed on nearly all of its
+    ///      63/64 share — leaving `render` too little to copy the document back. Without a check that
+    ///      reverts, which is the one outcome `render` exists to rule out. Sweep the budgets around the
+    ///      boundary (the build's minimum × 64/63): the new generation must never revert there, must
+    ///      never revert where the old one answered, and must return the same bytes wherever the old
+    ///      one returned the document.
+    function test_RenderNeverRevertsAtTheCopyBackBoundary() public {
+        SeriesCode nft = _codeToken(100_000, newGen, newRenderer);
+        bytes memory docCall = abi.encodeCall(AbxGenerator.document, (address(nft), 0));
+        bytes memory renderCall = abi.encodeCall(AbxGenerator.render, (address(nft), 0, "animation_url"));
+        bytes32 full = _hashOf(newGen, renderCall);
+        uint256 need = _minimumGas(newGen, docCall);
+        uint256 from = need * 64 / 63 - 200_000;
+        uint256 markers;
+        for (uint256 g = from; g < from + 1_000_000; g += 10_000) {
+            (bool okN, bytes memory retN) = newGen.staticcall{gas: g}(renderCall);
+            (bool okL, bytes memory retL) = legacyGen.staticcall{gas: g}(renderCall);
+            assertTrue(okN, string.concat("render reverted at ", vm.toString(g)));
+            if (okL) assertTrue(okN);
+            if (okL && keccak256(retL) == full) assertEq(keccak256(retN), full);
+            if (keccak256(retN) != full) ++markers;
+        }
+        assertGt(markers, 0, "the sweep reaches budgets where the document cannot be returned");
+        emit log_named_uint("document() minimum gas (new generation)", need);
+    }
+
+    /// @dev The smallest gas `target` needs to answer `data` successfully (binary search).
+    function _minimumGas(address target, bytes memory data) internal view returns (uint256 lo) {
+        uint256 hi = 60_000_000;
+        lo = 21_000;
+        while (hi - lo > 1_000) {
+            uint256 mid = (lo + hi) / 2;
+            (bool ok,) = target.staticcall{gas: mid}(data);
+            if (ok) hi = mid;
+            else lo = mid;
+        }
+        return hi;
+    }
+
     // ── parity on the large payloads ────────────────────────────────────────--
 
     /// @dev The multi-slice documents, byte for byte, across all four renderer × generator pairings.
