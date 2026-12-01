@@ -12,6 +12,7 @@ via_ir = false
 fs_permissions = [
     { access = "read", path = "./out" },
     { access = "read", path = "./assets" }, # generator runtime assets (abx.js + gunzip bootstrap)
+    { access = "read", path = "./test/legacy" }, # the deployed renderers' creation bytecode (parity tests)
 ]
 
 # SeriesCode composes the full code-project extension set and rides the EIP-170 ceiling even

@@ -409,10 +409,12 @@ contract AbxMetadataRendererTest is Test {
 
     /// Named for the number on purpose: a version bump must be a deliberate edit here, not a
     /// silently-updated constant. 7 = the `artist` → `creator` rename, which changes the member key
-    /// this renderer emits into every collection document. `isCurrentRenderer` is what stops a chain
+    /// this renderer emits into every collection document. 13 is the first bump that changes no
+    /// byte of output — the same documents, built once (`test/RendererParity.t.sol`) — and still a
+    /// runtime change, which is what the number tracks. `isCurrentRenderer` is what stops a chain
     /// running the OLD renderer from reporting as current.
-    function test_SpecVersionIsTwelve() public view {
-        assertEq(renderer.specVersion(), 12);
+    function test_SpecVersionIsThirteen() public view {
+        assertEq(renderer.specVersion(), 13);
     }
 
     // ---- v10: the four reserved keys that were documented but projected by neither plane ----

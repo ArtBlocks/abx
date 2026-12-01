@@ -3,7 +3,6 @@ pragma solidity 0.8.28;
 
 import {SSTORE2} from "solady/utils/SSTORE2.sol";
 import {LibString} from "solady/utils/LibString.sol";
-import {LibBytes} from "solady/utils/LibBytes.sol";
 import {Base64} from "solady/utils/Base64.sol";
 
 import {IAbxFieldRenderer} from "../uri/IAbxFieldRenderer.sol";
@@ -16,6 +15,8 @@ import {IAbxConfigurableParams} from
 import {IDependencyRegistryV0} from "../interfaces/IDependencyRegistryV0.sol";
 import {TokenDataLib} from "../libraries/TokenDataLib.sol";
 import {DynamicBuffer} from "../libraries/DynamicBuffer.sol";
+import {AbxBase64} from "../libraries/AbxBase64.sol";
+import {AbxMem} from "../libraries/AbxMem.sol";
 
 /// @title AbxGenerator — the canonical on-chain generator (the `animation` field renderer)
 /// @notice One per-chain singleton serving BOTH code-custody modes:
@@ -61,9 +62,22 @@ import {DynamicBuffer} from "../libraries/DynamicBuffer.sol";
 ///      The augment hook remains the read-time compute seam either way (its entries append
 ///      last, augment-wins).
 ///
-///      Assembly patterns (measure-then-allocate-once, in-place base64, verbatim gzip'd dependency
-///      carriage + gunzip bootstrap) are adapted from Art Blocks' GenArt721GeneratorV0 and
-///      scripty.sol V2.
+///      Assembly patterns (in-place base64, verbatim gzip'd dependency carriage + gunzip bootstrap)
+///      are adapted from Art Blocks' GenArt721GeneratorV0 and scripty.sol V2.
+///
+///      **The gas generation.** Same ABI, same reads in the same order, same bytes for every input as
+///      the first deployed generator — `test/RendererParity.t.sol` runs the two side by side over
+///      every branch. What changed is how the document is put together, because large on-chain
+///      dependencies (AB500 libraries served from ABX FS through the dependency registry, hundreds of
+///      kilobytes of base64) made the copying the cost:
+///
+///      - the document is written once, front to back, into one buffer, each registry chunk and
+///        script chunk landing with a single `returndatacopy` (see the template-branch section);
+///      - {render} still isolates the build in its own frame (`document`), but forwards that frame's
+///        return with one copy instead of decoding and re-encoding it;
+///      - {registryScriptChunk} — the per-chunk isolation frame — copies the registry's return once;
+///      - the bootstrap's base64 uses the word-at-a-time {AbxBase64};
+///      - the `</script` escape scans a word at a time and edits in place.
 contract AbxGenerator is IAbxFieldRenderer {
     // ── branch ids (the {onChainStatus} vocabulary) ─────────────────────────--
     uint8 public constant BRANCH_NONE = 0;
@@ -191,14 +205,39 @@ contract AbxGenerator is IAbxFieldRenderer {
         if (field != F_ANIMATION_URL && field != F_ANIMATION) return (CT_PLAIN, bytes(""));
         uint8 branch = _branch(token);
         if (branch == BRANCH_NONE) return (CT_HTML, bytes(MARKER_NO_CODE));
-        try this.document(token, tokenId) returns (string memory out) {
-            if (branch == BRANCH_DIRECTORY) {
-                if (bytes(out).length == 0) return (CT_HTML, bytes(MARKER_UNRESOLVED_CODE));
-                return (CT_URI_LIST, bytes(out));
+        // `document` runs in its own frame — that frame is what turns ANY failure (a reverting or
+        // malformed token, a broken registry, running out of gas) into a marker instead of a revert,
+        // exactly as the `try this.document(…)` this replaces did. Its return is our own canonical
+        // `string` encoding, so it needs no decoding: on success it is forwarded with one copy.
+        bool ok;
+        uint256 len;
+        assembly ("memory-safe") {
+            let m := mload(0x40)
+            mstore(m, shl(224, 0x5478d0b5)) // document(address,uint256)
+            mstore(add(m, 0x04), token)
+            mstore(add(m, 0x24), tokenId)
+            ok := staticcall(gas(), address(), m, 0x44, 0x00, 0x00)
+            if ok {
+                returndatacopy(0x00, 0x20, 0x20)
+                len := mload(0x00)
             }
-            return (CT_HTML, bytes(out));
-        } catch {
-            return (CT_HTML, bytes(MARKER_RENDER_FAILED));
+        }
+        if (!ok) return (CT_HTML, bytes(MARKER_RENDER_FAILED));
+        if (branch == BRANCH_DIRECTORY && len == 0) return (CT_HTML, bytes(MARKER_UNRESOLVED_CODE));
+        // `(string contentType, bytes data)` as Solidity would encode it: two offsets, the type in
+        // one padded word (both types are under 32 bytes), then `document`'s length word, body and
+        // zero padding verbatim.
+        bytes32 ct = branch == BRANCH_DIRECTORY ? bytes32(bytes(CT_URI_LIST)) : bytes32(bytes(CT_HTML));
+        uint256 ctLen = branch == BRANCH_DIRECTORY ? bytes(CT_URI_LIST).length : bytes(CT_HTML).length;
+        assembly ("memory-safe") {
+            let m := mload(0x40)
+            mstore(m, 0x40)
+            mstore(add(m, 0x20), 0x80)
+            mstore(add(m, 0x40), ctLen)
+            mstore(add(m, 0x60), ct)
+            let n := sub(returndatasize(), 0x20)
+            returndatacopy(add(m, 0x80), 0x20, n)
+            return(m, add(0x80, n))
         }
     }
 
@@ -275,9 +314,9 @@ contract AbxGenerator is IAbxFieldRenderer {
     ///         representation is unserveable), or a comment marker (no code).
     /// @dev May revert on a non-ABX token — {render} wraps it and degrades; direct callers
     ///      (the CLI) pass real ABX tokens.
-    function document(address token, uint256 tokenId) public view returns (string memory) {
+    function document(address token, uint256 tokenId) external view returns (string memory) {
         uint8 branch = _branch(token);
-        if (branch == BRANCH_TEMPLATE) return _templateDocument(token, tokenId);
+        if (branch == BRANCH_TEMPLATE) _templateDocument(token, tokenId); // returns the document
         if (branch == BRANCH_DIRECTORY) return _directoryUrl(token, tokenId);
         return MARKER_NO_CODE;
     }
@@ -311,8 +350,9 @@ contract AbxGenerator is IAbxFieldRenderer {
     ///         chunks verbatim), a plain inline tag (OnChain SSTORE2 ref), a CDN `src` tag,
     ///         or the `<!-- abx:unresolved … -->` marker.
     function dependencyTag(address token, uint256 index) external view returns (string memory) {
-        (string memory tag,) = _depTag(token, index);
-        return tag;
+        (uint256 b, uint256 e) = _open();
+        (e,) = _appendDepTag(e, token, index);
+        _close(b, e);
     }
 
     /// @notice The `code` collection field (directory mode), raw. External so {_branch} can
@@ -348,12 +388,34 @@ contract AbxGenerator is IAbxFieldRenderer {
     }
 
     /// @notice One registry script chunk, verbatim (stored pre-gzip'd + pre-base64'd).
+    /// @dev `IDependencyRegistryV0(registry).getDependencyScript(ref, index)`, returned re-encoded
+    ///      canonically — the same bytes the typed call + Solidity's return encoder produced, with one
+    ///      copy instead of three. A registry revert bubbles; a return the ABI decoder would refuse
+    ///      reverts as the decoder would ({AbxMem.dynamicReturn}). This is also the per-chunk
+    ///      isolation frame of the gzip tag (see {_appendGzipTag}), so its cost is paid per chunk.
     function registryScriptChunk(address registry, bytes32 ref, uint256 index)
         external
         view
         returns (string memory)
     {
-        return IDependencyRegistryV0(registry).getDependencyScript(ref, index);
+        bool ok;
+        assembly ("memory-safe") {
+            let m := mload(0x40)
+            mstore(m, shl(224, 0x518cb3df)) // getDependencyScript(bytes32,uint256)
+            mstore(add(m, 0x04), ref)
+            mstore(add(m, 0x24), index)
+            ok := staticcall(gas(), registry, m, 0x44, 0x00, 0x00)
+        }
+        if (!ok) AbxMem.bubble();
+        (uint256 off, uint256 len) = AbxMem.dynamicReturn(0x00, 0x20);
+        assembly ("memory-safe") {
+            let m := mload(0x40)
+            mstore(m, 0x20)
+            mstore(add(m, 0x20), len)
+            returndatacopy(add(m, 0x40), off, len)
+            mstore(add(add(m, 0x40), len), 0) // zero the padding
+            return(m, add(0x40, and(add(len, 0x1f), not(0x1f))))
+        }
     }
 
     /// @notice The token's set param keys at both scopes — the surface {tokenDataJson}
@@ -435,143 +497,228 @@ contract AbxGenerator is IAbxFieldRenderer {
     }
 
     // ── the template branch ─────────────────────────────────────────────────--
+    //
+    // The document is written ONCE, front to back, into one buffer that grows at the top of memory,
+    // in the order its pieces are read from chain: the shell, tokenData, abx.js, each dependency tag,
+    // the gunzip bootstrap, then the script. The big pieces go straight to where they belong — abx.js
+    // and inline dependencies by `extcodecopy`, registry chunks and script chunks by one
+    // `returndatacopy` each — and the small ones (markers, CDN tags, shell constants) are built by the
+    // same Solidity as before and moved down onto the end. The buffer then leaves through `return`
+    // with no ABI re-encoding.
+    //
+    // ONE MEMORY RULE makes that safe, and every helper below keeps it: while the document is being
+    // written, the free memory pointer is never below the write position `e`, and nothing at or past
+    // `e` is live except the one piece about to be moved there. So any Solidity code that runs in
+    // between (a typed call, a self-call, `string.concat`) allocates its temporaries above `e`, and the
+    // next write simply covers them. {_put} moves a piece down (overlap-safe, see {AbxMem.move}) and
+    // pulls the free memory pointer back to the new end; direct writes do the same through {_free}.
 
-    /// @dev The resolver's reference document shape, byte-identical modulo resolution lane
-    ///      (the resolver inflates registry gzip bytes server-side; on-chain they ride
-    ///      verbatim as inert gzip tags + the bootstrap): measure everything, allocate once,
-    ///      append (scripty's pattern).
-    function _templateDocument(address token, uint256 tokenId)
-        internal
-        view
-        returns (string memory)
-    {
+    /// @dev The buffer layout shared by {_templateDocument} and {dependencyTag}: a word for the ABI
+    ///      offset, a word for the length, then the content. Returns the base and the first write
+    ///      position, with the free memory pointer moved onto it.
+    function _open() private pure returns (uint256 b, uint256 e) {
+        assembly ("memory-safe") {
+            b := and(add(mload(0x40), 0x1f), not(0x1f))
+            e := add(b, 0x40)
+            mstore(0x40, e)
+        }
+    }
+
+    /// @dev `return` the buffer opened at `b`, written up to `e`, as an ABI-encoded `string` — the
+    ///      exact bytes Solidity's encoder would produce (offset, length, content, zero padding).
+    function _close(uint256 b, uint256 e) private pure {
+        assembly ("memory-safe") {
+            let len := sub(e, add(b, 0x40))
+            mstore(b, 0x20)
+            mstore(add(b, 0x20), len)
+            mstore(e, 0) // zero the padding
+            return(b, add(0x40, and(add(len, 0x1f), not(0x1f))))
+        }
+    }
+
+    /// @dev Pull the free memory pointer onto the write position (rounded up to a word) after a
+    ///      direct write. The bytes between `e` and the pointer are the buffer's own future.
+    function _free(uint256 e) private pure {
+        assembly ("memory-safe") {
+            mstore(0x40, and(add(e, 0x1f), not(0x1f)))
+        }
+    }
+
+    /// @dev Move piece `s` to `e` and return the new end. `s` is either below the buffer or was just
+    ///      built above `e` (see the memory rule above); either way the move is overlap-safe.
+    function _put(uint256 e, bytes memory s) private view returns (uint256 end) {
+        uint256 src;
+        uint256 len;
+        assembly ("memory-safe") {
+            len := mload(s)
+            src := add(s, 0x20)
+        }
+        end = AbxMem.move(e, src, len);
+        _free(end);
+    }
+
+    /// @dev One byte at `e` (the joining newlines).
+    function _putByte(uint256 e, bytes1 c) private pure returns (uint256 end) {
+        assembly ("memory-safe") {
+            mstore8(e, shr(248, c))
+            end := add(e, 1)
+        }
+        _free(end);
+    }
+
+    /// @dev An SSTORE2 pointer's content at `e`, read as `SSTORE2.read` reads it — `extcodesize - 1`
+    ///      bytes from code offset 1, the size masked to 40 bits — so a pointer with no code asks for
+    ///      ~1 TB and runs out of gas exactly where `SSTORE2.read` did.
+    function _putCode(uint256 e, address pointer) private view returns (uint256 end) {
+        assembly ("memory-safe") {
+            let n := and(0xffffffffff, sub(extcodesize(pointer), 0x01))
+            extcodecopy(pointer, e, 0x01, n)
+            end := add(e, n)
+        }
+        _free(end);
+    }
+
+    /// @dev The resolver's reference document shape, byte-identical modulo resolution lane (the
+    ///      resolver inflates registry gzip bytes server-side; on-chain they ride verbatim as inert
+    ///      gzip tags + the bootstrap). Reads happen in the same order as they always have: tokenData,
+    ///      abx.js, each dependency, the bootstrap, the script. Ends the call (`return`).
+    function _templateDocument(address token, uint256 tokenId) internal view {
         // every "<" in the JSON payload becomes its unicode escape (backslash-u003c) —
         // parse-identical, and can no longer end a script element early (the resolver's
         // escapeInlineJson rule).
         string memory json = LibString.replace(tokenDataJson(token, tokenId), "<", "\\u003c");
-        string memory abxjs = string(SSTORE2.read(abxJsPointer));
+
+        (uint256 b, uint256 e) = _open();
+        e = _put(e, bytes(SHELL_HEAD));
+        e = _put(e, bytes(json));
+        e = _put(e, bytes(SHELL_ABXJS_OPEN));
+        e = _putCode(e, abxJsPointer);
+        e = _put(e, bytes(SHELL_ABXJS_CLOSE));
 
         // dependency tags in order; the gunzip bootstrap rides once, after the LAST gzip tag.
-        // Guarded read + bounded allocation: this used to be a raw typed call whose result sized an
-        // array directly, so a token reporting an absurd count killed the document instead of
-        // degrading (see {MAX_DEPENDENCIES}).
+        // Guarded read + bounded walk (see {MAX_DEPENDENCIES}).
         uint256 depCount = _dependencyCount(token);
         if (depCount > MAX_DEPENDENCIES) depCount = MAX_DEPENDENCIES;
-        string[] memory tags = new string[](depCount);
-        uint256 lastGzip = type(uint256).max;
-        uint256 tagsLength;
+        uint256 lastGzipEnd;
         for (uint256 i; i < depCount; ++i) {
-            (string memory tag, uint8 class) = _depTag(token, i);
-            tags[i] = tag;
-            tagsLength += bytes(tag).length + 1; // +1: the joining newline
-            if (class == CLASS_GZIP) lastGzip = i;
+            e = _putByte(e, "\n");
+            uint8 class;
+            (e, class) = _appendDepTag(e, token, i);
+            if (class == CLASS_GZIP) lastGzipEnd = e;
         }
-        string memory bootstrapTag;
-        if (lastGzip != type(uint256).max) {
-            bootstrapTag = _gunzipBootstrapTag();
-            tagsLength += bytes(bootstrapTag).length + 1;
+        if (lastGzipEnd != 0) e = _insertBootstrap(lastGzipEnd, e);
+
+        e = _put(e, bytes(SHELL_BODY));
+        e = _appendScript(e, token);
+        e = _put(e, bytes(SHELL_TAIL));
+        _close(b, e);
+    }
+
+    /// @dev All script chunks joined with '\n' (the resolver's join), then `</script` → `<\/script`
+    ///      (semantics-preserving inline-script escape) over the joined text. Each chunk is read with
+    ///      the typed call's exact semantics — a revert bubbles, a malformed return reverts as the
+    ///      ABI decoder would ({AbxMem.dynamicReturn}) — so a broken token still takes {document}
+    ///      down and {render} still degrades to `abx:render-failed`, but the bytes land with one copy.
+    function _appendScript(uint256 e, address token) private view returns (uint256) {
+        uint256 n = IAbxOnChainScript(token).scriptChunkCount();
+        if (n > MAX_SCRIPT_CHUNKS) n = MAX_SCRIPT_CHUNKS;
+        uint256 start = e;
+        for (uint256 i; i < n; ++i) {
+            if (i != 0) e = _putByte(e, "\n");
+            bool ok;
+            assembly ("memory-safe") {
+                mstore(e, shl(224, 0x6aaf7607)) // scriptChunk(uint256)
+                mstore(add(e, 0x04), i)
+                ok := staticcall(gas(), token, e, 0x24, 0x00, 0x00)
+            }
+            if (!ok) AbxMem.bubble();
+            (uint256 off, uint256 len) = AbxMem.dynamicReturn(0x00, 0x20);
+            assembly ("memory-safe") {
+                returndatacopy(e, off, len)
+                e := add(e, len)
+            }
+            _free(e);
         }
+        return _escapeScriptClose(start, e);
+    }
 
-        string memory script = _escapedScript(token);
-
-        uint256 total = bytes(SHELL_HEAD).length + bytes(SHELL_ABXJS_OPEN).length
-            + bytes(SHELL_ABXJS_CLOSE).length + bytes(SHELL_BODY).length
-            + bytes(SHELL_TAIL).length;
-        total += bytes(json).length;
-        total += bytes(abxjs).length;
-        total += tagsLength;
-        total += bytes(script).length;
-        bytes memory buffer = DynamicBuffer.allocate(total);
-        DynamicBuffer.appendSafe(buffer, bytes(SHELL_HEAD));
-        DynamicBuffer.appendSafe(buffer, bytes(json));
-        DynamicBuffer.appendSafe(buffer, bytes(SHELL_ABXJS_OPEN));
-        DynamicBuffer.appendSafe(buffer, bytes(abxjs));
-        DynamicBuffer.appendSafe(buffer, bytes(SHELL_ABXJS_CLOSE));
-        for (uint256 i; i < depCount; ++i) {
-            DynamicBuffer.appendSafe(buffer, bytes("\n"));
-            DynamicBuffer.appendSafe(buffer, bytes(tags[i]));
-            if (i == lastGzip) {
-                DynamicBuffer.appendSafe(buffer, bytes("\n"));
-                DynamicBuffer.appendSafe(buffer, bytes(bootstrapTag));
+    /// @dev Insert a backslash before every `</script` in `[s, e)`, matching the tag name
+    ///      **case-insensitively** — `<\/SCRIPT` is a semantics-preserving escape in JS, and a browser
+    ///      ends a script element on `</script` in any case, so a case-sensitive match under-escaped
+    ///      (it once made the same token render differently on chain and off it). In place; returns
+    ///      the new end.
+    ///
+    ///      A hit is a `<` at `p` with `/` at `p + 1` and the six letters `script` (any case, as
+    ///      `c | 0x20`) at `p + 2 … p + 7`, all inside the region — the same positions the old
+    ///      `indexOf("</")` walk plus the six-byte comparison found. Hits cannot overlap: a hit spans
+    ///      eight bytes and holds only one `<`, so there are at most `len / 8` of them.
+    ///
+    ///      Pass 1 finds them a word at a time: in each 32-byte window, a byte of
+    ///      `(w ^ "<<<…") | (w' ^ "///…")` (`w'` the window one byte on) is zero exactly where `</`
+    ///      starts, and a zero byte is detected without carries between bytes. Real scripts have a
+    ///      handful, so the common case is one cheap pass and no move. Pass 2 shifts the text back to
+    ///      front, one segment per hit, writing each backslash into the gap; positions come from a list
+    ///      parked past the largest possible expansion, so no move touches it and pass 1 only ever
+    ///      read the original bytes.
+    function _escapeScriptClose(uint256 s, uint256 e) private view returns (uint256 end) {
+        uint256 list = e + ((e - s) >> 3) + 0x40;
+        uint256 hits;
+        assembly ("memory-safe") {
+            let ltw := 0x3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c
+            let slw := 0x2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f
+            let low := 0x7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f
+            let high := 0x8080808080808080808080808080808080808080808080808080808080808080
+            for { let a := s } lt(a, e) { a := add(a, 0x20) } {
+                let x := or(xor(mload(a), ltw), xor(mload(add(a, 1)), slw))
+                // bit 7 of each byte of `z` is set exactly where that byte of `x` is zero
+                let z := and(not(or(add(and(x, low), low), x)), high)
+                if z {
+                    for { let k := 0 } lt(k, 0x20) { k := add(k, 1) } {
+                        if byte(k, z) {
+                            let p := add(a, k)
+                            // `/` and the six letters inside the region, then `script` in any case
+                            if iszero(gt(add(p, 8), e)) {
+                                if eq(
+                                    or(shr(208, mload(add(p, 2))), 0x202020202020), 0x736372697074
+                                ) {
+                                    mstore(add(list, shl(5, hits)), p)
+                                    hits := add(hits, 1)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-        DynamicBuffer.appendSafe(buffer, bytes(SHELL_BODY));
-        DynamicBuffer.appendSafe(buffer, bytes(script));
-        DynamicBuffer.appendSafe(buffer, bytes(SHELL_TAIL));
-        return string(buffer);
+        end = e + hits;
+        if (hits != 0) {
+            uint256 segEnd = e;
+            for (uint256 j = hits; j != 0;) {
+                --j;
+                uint256 p;
+                assembly ("memory-safe") {
+                    p := mload(add(list, shl(5, j)))
+                }
+                // the text after this hit's `<` moves up by the hits at or before it
+                AbxMem.move(p + 1 + (j + 1), p + 1, segEnd - (p + 1));
+                assembly ("memory-safe") {
+                    mstore8(add(p, add(j, 1)), 0x5c) // the backslash, right after the `<`
+                }
+                segEnd = p + 1;
+            }
+        }
+        _free(end);
     }
 
-    /// @dev All script chunks joined with '\n' (the resolver's join), `</script` → `<\/script`
-    ///      (semantics-preserving inline-script escape).
-    function _escapedScript(address token) internal view returns (string memory) {
-        uint256 n = IAbxOnChainScript(token).scriptChunkCount();
-        if (n > MAX_SCRIPT_CHUNKS) n = MAX_SCRIPT_CHUNKS; // bound BEFORE allocating
-        bytes[] memory chunks = new bytes[](n);
-        uint256 total;
-        for (uint256 i; i < n; ++i) {
-            chunks[i] = IAbxOnChainScript(token).scriptChunk(i);
-            total += chunks[i].length;
-        }
-        bytes memory buffer = DynamicBuffer.allocate(total + (n == 0 ? 0 : n - 1));
-        for (uint256 i; i < n; ++i) {
-            if (i != 0) DynamicBuffer.appendSafe(buffer, bytes("\n"));
-            DynamicBuffer.appendSafe(buffer, chunks[i]);
-        }
-        return _escapeScriptClose(string(buffer));
-    }
-
-    /// @dev Insert a backslash before every `</script`, matching the tag name **case-insensitively**
-    ///      — `<\/SCRIPT` is a semantics-preserving escape in JS, and a browser ends a script
-    ///      element on `</script` in any case, so a case-sensitive match under-escaped. This was a
-    ///      plain `LibString.replace(…, "</script", …)`, which meant `</SCRIPT>` in a script body
-    ///      came back escaped from the off-chain reference generator (`/gi`) and raw from here: the
-    ///      same token rendering differently depending on which surface served it, against a
-    ///      documented byte-parity guarantee.
-    ///
-    ///      Structured so the common case stays cheap, because this sits on the shared document read
-    ///      path. A byte-by-byte scan would cost ~5M gas per pass on a 100 KB script; instead
-    ///      `indexOf` span-scans for `</` — of which real JS has very few — and only those positions
-    ///      pay a 6-byte comparison. A script with no `</` at all returns after a single span scan.
-    function _escapeScriptClose(string memory src) private pure returns (string memory) {
-        uint256 at = LibString.indexOf(src, "</", 0);
-        if (at == LibString.NOT_FOUND) return src; // fast path: nothing to escape
-
-        bytes memory b = bytes(src);
-        uint256 hits;
-        for (uint256 i = at; i != LibString.NOT_FOUND; i = LibString.indexOf(src, "</", i + 1)) {
-            if (_isScriptWord(b, i + 2)) ++hits;
-        }
-        if (hits == 0) return src;
-
-        bytes memory out = DynamicBuffer.allocate(b.length + hits);
-        uint256 start;
-        for (uint256 i = at; i != LibString.NOT_FOUND; i = LibString.indexOf(src, "</", i + 1)) {
-            if (!_isScriptWord(b, i + 2)) continue;
-            DynamicBuffer.appendSafe(out, LibBytes.slice(b, start, i + 1)); // through the '<'
-            DynamicBuffer.appendSafe(out, bytes("\\"));
-            start = i + 1; // the '/script…' rides verbatim from here
-        }
-        DynamicBuffer.appendSafe(out, LibBytes.slice(b, start, b.length));
-        return string(out);
-    }
-
-    /// @dev ASCII-case-insensitive `"script"` at `at`. `| 0x20` lowercases a letter; the six
-    ///      literals are `s c r i p t`.
-    function _isScriptWord(bytes memory b, uint256 at) private pure returns (bool) {
-        if (at + 6 > b.length) return false;
-        return (uint8(b[at]) | 0x20) == 0x73 && (uint8(b[at + 1]) | 0x20) == 0x63
-            && (uint8(b[at + 2]) | 0x20) == 0x72 && (uint8(b[at + 3]) | 0x20) == 0x69
-            && (uint8(b[at + 4]) | 0x20) == 0x70 && (uint8(b[at + 5]) | 0x20) == 0x74;
-    }
-
-    /// @dev One dependency → its tag + class. Resolution per the Consumers row: registry
-    ///      on-chain bytes (verbatim gzip tag) → preferredCDN → unresolved marker; OnChain
-    ///      refs read their SSTORE2 data contract directly (never a registry). Registry reads
-    ///      are guarded — a reverting/absent registry degrades to the marker.
-    function _depTag(address token, uint256 index)
+    /// @dev One dependency → its tag at `at` + its class. Resolution per the Consumers row: registry
+    ///      on-chain bytes (verbatim gzip tag) → preferredCDN → unresolved marker; OnChain refs read
+    ///      their SSTORE2 data contract directly (never a registry). Registry reads are guarded — a
+    ///      reverting/absent registry degrades to the marker. Same reads, same order, same bytes as
+    ///      the materializing version it replaces.
+    function _appendDepTag(uint256 at, address token, uint256 index)
         internal
         view
-        returns (string memory tag, uint8 class)
+        returns (uint256 end, uint8 class)
     {
         (IAbxDependencies.Resolution resolution, bytes32 ref) =
             IAbxDependencies(token).dependencyByIndex(index);
@@ -582,100 +729,143 @@ contract AbxGenerator is IAbxFieldRenderer {
             address pointer = address(bytes20(ref));
             // SSTORE2 layout: 0x00 guard byte ‖ content — data exists iff code.length > 1.
             if (pointer.code.length > 1) {
-                // Same case-insensitive escape the script body gets. This call site was the
-                // sibling the first pass missed: an inline dependency's bytes rode through a
-                // case-SENSITIVE `LibString.replace`, so `</SCRIPT` ended the element early and
-                // broke parity with the off-chain `deps.ts`, which uses the shared `/gi` helper.
-                // Escaping is a per-call-site property, not a per-file one — sweep the class.
-                string memory js = _escapeScriptClose(string(SSTORE2.read(pointer)));
-                return (string.concat("<script>", js, "</script>"), CLASS_INLINE);
+                // Same case-insensitive escape the script body gets: an inline dependency's bytes
+                // must not end the element early either, and the off-chain `deps.ts` uses the same
+                // shared `/gi` helper. Escaping is a per-call-site property, not a per-file one.
+                end = _put(at, bytes("<script>"));
+                uint256 start = end;
+                end = _escapeScriptClose(start, _putCode(start, pointer));
+                return (_put(end, bytes("</script>")), CLASS_INLINE);
             }
             return (
-                string.concat("<!-- abx:unresolved ", LibString.toHexString(pointer), " -->"),
+                _put(
+                    at,
+                    bytes(
+                        string.concat(
+                            "<!-- abx:unresolved ", LibString.toHexString(pointer), " -->"
+                        )
+                    )
+                ),
                 CLASS_UNRESOLVED
             );
         }
 
         address registry = _activeRegistry(token);
-        if (registry == address(0)) return (_unresolvedMarker(ref), CLASS_UNRESOLVED);
+        if (registry == address(0)) return (_putMarker(at, ref), CLASS_UNRESOLVED);
         try this.registryDetails(registry, ref) returns (
             string memory cdn, bool availableOnChain, uint256 scriptCount
         ) {
             if (availableOnChain && scriptCount != 0) {
-                // A registry-declared count is a foreign number; bound it before it becomes an
-                // allocation. Past the bound the dependency is unresolved rather than allowed to
-                // take the whole document down with it.
-                if (scriptCount > MAX_SCRIPT_CHUNKS) return (_unresolvedMarker(ref), CLASS_UNRESOLVED);
-                return _gzipTag(registry, ref, scriptCount);
+                // A registry-declared count is a foreign number; bound it before it drives a walk.
+                // Past the bound the dependency is unresolved rather than allowed to take the
+                // whole document down with it.
+                if (scriptCount > MAX_SCRIPT_CHUNKS) return (_putMarker(at, ref), CLASS_UNRESOLVED);
+                return _appendGzipTag(at, registry, ref, scriptCount);
             }
             if (bytes(cdn).length != 0 && _attrSafe(cdn)) {
-                return (string.concat("<script src=\"", cdn, "\"></script>"), CLASS_CDN);
+                return (
+                    _put(at, bytes(string.concat("<script src=\"", cdn, "\"></script>"))),
+                    CLASS_CDN
+                );
             }
-            return (_unresolvedMarker(ref), CLASS_UNRESOLVED);
+            return (_putMarker(at, ref), CLASS_UNRESOLVED);
         } catch {
-            return (_unresolvedMarker(ref), CLASS_UNRESOLVED);
+            return (_putMarker(at, ref), CLASS_UNRESOLVED);
         }
     }
 
     /// @dev The inert gzip data-URI tag: chunks are stored pre-gzip'd + pre-base64'd and ride
     ///      VERBATIM — zero transcoding on-chain. Any chunk-read failure → the marker.
-    function _gzipTag(address registry, bytes32 ref, uint256 scriptCount)
+    ///
+    ///      Each chunk is still read through its own frame, the self-call to {registryScriptChunk},
+    ///      because that frame IS the failure isolation: a registry that reverts, runs out of gas, or
+    ///      returns something the decoder refuses (or something too large to copy) fails there, and
+    ///      the dependency degrades to its marker instead of taking the document down. What changed
+    ///      is the copying around it: the getter copies the registry's return once and returns it
+    ///      canonically, and here its body goes straight onto the end of the document with one
+    ///      `returndatacopy` — no per-chunk decode, no chunk array, no separate tag buffer.
+    ///
+    ///      Chunks ride VERBATIM, unscanned. They are base64 in every honest case and land inside
+    ///      `src="…"`, so a chunk carrying a quote could close the attribute and inject markup. Be
+    ///      precise about WHOSE bytes these are: {_activeRegistry} falls back to
+    ///      `defaultDependencyRegistry` whenever the collection's own pointer is zero, which is the
+    ///      DEFAULT state, so on a typical project these bytes belong to whoever operates the chain's
+    ///      default registry. Scanning does not change that: a registry operator serving a dependency
+    ///      can put whatever JavaScript it likes INSIDE the gzip payload, which the document
+    ///      decompresses and executes either way — the escape-the-attribute route adds no capability
+    ///      they do not already have. The real assumption is the one every dependency registry
+    ///      carries: using a shared registry means trusting its operator, exactly as with any CDN.
+    ///      Disclosed, not defended against — `onChainStatus()` reports which dependencies resolve
+    ///      through a registry, and a project that wants no such assumption stores its code on-chain
+    ///      or points at a registry it controls.
+    function _appendGzipTag(uint256 at, address registry, bytes32 ref, uint256 scriptCount)
         internal
         view
-        returns (string memory, uint8)
+        returns (uint256 end, uint8 class)
     {
-        string[] memory chunks = new string[](scriptCount);
-        uint256 total;
-        for (uint256 i; i < scriptCount; ++i) {
-            try this.registryScriptChunk(registry, ref, i) returns (string memory chunk) {
-                // Chunks ride VERBATIM, unscanned. They are base64 in every honest case and land
-                // inside `src="…"`, so a chunk carrying a quote could close the attribute and inject
-                // markup.
-                //
-                // Be precise about WHOSE bytes these are, because it is not always the project
-                // owner's: {_activeRegistry} falls back to `defaultDependencyRegistry` whenever the
-                // collection's own pointer is zero, which is the DEFAULT state. So on a typical
-                // project these bytes belong to whoever operates the chain's default registry.
-                //
-                // Scanning does not change that. A registry operator serving a dependency can put
-                // whatever JavaScript it likes INSIDE the gzip payload, which is decompressed and
-                // executed by the document either way — the escape-the-attribute route adds no
-                // capability they do not already have. The real assumption is the one every
-                // dependency registry carries: using a shared registry means trusting its operator
-                // not to swap the bytes underneath you, exactly as with any CDN. Disclosed, not
-                // defended against — `onChainStatus()` reports which dependencies resolve through a
-                // registry, and a project that wants no such assumption stores its code on-chain or
-                // points at a registry it controls.
-                chunks[i] = chunk;
-                total += bytes(chunk).length;
-            } catch {
-                return (_unresolvedMarker(ref), CLASS_UNRESOLVED);
+        end = _put(at, bytes(GZIP_TAG_OPEN));
+        bool ok = true;
+        assembly ("memory-safe") {
+            for { let i := 0 } lt(i, scriptCount) { i := add(i, 1) } {
+                // the calldata is staged past the end, where the chunk's body then lands
+                mstore(end, shl(224, 0x9553847e)) // registryScriptChunk(address,bytes32,uint256)
+                mstore(add(end, 0x04), registry)
+                mstore(add(end, 0x24), ref)
+                mstore(add(end, 0x44), i)
+                if iszero(staticcall(gas(), address(), end, 0x64, 0x00, 0x00)) {
+                    ok := 0
+                    break
+                }
+                // our own canonical encoding: [0x20][length][body…]
+                returndatacopy(0x00, 0x20, 0x20)
+                let len := mload(0x00)
+                returndatacopy(end, 0x40, len)
+                end := add(end, len)
             }
         }
-        bytes memory buffer = DynamicBuffer.allocate(
-            bytes(GZIP_TAG_OPEN).length + total + bytes(DATA_TAG_CLOSE).length
-        );
-        DynamicBuffer.appendSafe(buffer, bytes(GZIP_TAG_OPEN));
-        for (uint256 i; i < scriptCount; ++i) {
-            DynamicBuffer.appendSafe(buffer, bytes(chunks[i]));
-        }
-        DynamicBuffer.appendSafe(buffer, bytes(DATA_TAG_CLOSE));
-        return (string(buffer), CLASS_GZIP);
+        _free(end);
+        if (!ok) return (_putMarker(at, ref), CLASS_UNRESOLVED);
+        return (_put(end, bytes(DATA_TAG_CLOSE)), CLASS_GZIP);
     }
 
-    /// @dev The bootstrap rides AB's tag shape — a base64 data-URI script (never inline, so
-    ///      its content can never end a <script> element early). ~9.4KB raw; the one on-chain
-    ///      base64 in the pipeline (in-place, via {DynamicBuffer.appendSafeBase64}).
-    function _gunzipBootstrapTag() internal view returns (string memory) {
-        bytes memory raw = SSTORE2.read(gunzipScriptPointer);
-        uint256 encodedLength = 4 * ((raw.length + 2) / 3);
-        bytes memory buffer = DynamicBuffer.allocate(
-            bytes(B64_TAG_OPEN).length + encodedLength + bytes(DATA_TAG_CLOSE).length
-        );
-        DynamicBuffer.appendSafe(buffer, bytes(B64_TAG_OPEN));
-        DynamicBuffer.appendSafeBase64(buffer, raw, false, false);
-        DynamicBuffer.appendSafe(buffer, bytes(DATA_TAG_CLOSE));
-        return string(buffer);
+    /// @dev Insert `"\n"` + the bootstrap tag at `at` (right after the last gzip tag), shifting the
+    ///      tags after it up. The bootstrap rides AB's tag shape — a base64 data-URI script (never
+    ///      inline, so its content can never end a <script> element early). ~9.4KB raw; the one
+    ///      on-chain base64 in the document, built past where the shifted tail will land (raw bytes
+    ///      parked `ceil(n / 3) + 64` past the encoding, then encoded in place by {AbxBase64}) and
+    ///      moved into the gap.
+    function _insertBootstrap(uint256 at, uint256 e) internal view returns (uint256) {
+        address pointer = gunzipScriptPointer;
+        uint256 n;
+        assembly ("memory-safe") {
+            n := and(0xffffffffff, sub(extcodesize(pointer), 0x01))
+        }
+        uint256 encoded = AbxBase64.encodedLength(n);
+        uint256 len = 1 + bytes(B64_TAG_OPEN).length + encoded + bytes(DATA_TAG_CLOSE).length;
+
+        uint256 t = e + len; // the piece is built here, clear of the tail's new place [at+len, e+len)
+        _free(t);
+        uint256 d = _put(_putByte(t, "\n"), bytes(B64_TAG_OPEN));
+        if (n != 0) {
+            uint256 raw = d + (n + 2) / 3 + 0x40;
+            assembly ("memory-safe") {
+                extcodecopy(pointer, raw, 0x01, n)
+                mstore(add(raw, n), 0) // the zero word the encoder reads past the data
+            }
+            AbxBase64.encode(raw, n, d);
+            _free(raw + n + 0x20);
+        }
+        _put(d + encoded, bytes(DATA_TAG_CLOSE));
+
+        AbxMem.move(at + len, at, e - at); // the tags after the last gzip tag, up
+        AbxMem.move(at, t, len); // the piece, into the gap
+        _free(e + len);
+        return e + len;
+    }
+
+    /// @dev The `<!-- abx:unresolved … -->` marker at `at`.
+    function _putMarker(uint256 at, bytes32 ref) internal view returns (uint256) {
+        return _put(at, bytes(_unresolvedMarker(ref)));
     }
 
     /// @dev The `<!-- abx:unresolved … -->` marker (ASCII `name` + `version` ref) — honest
@@ -710,7 +900,6 @@ contract AbxGenerator is IAbxFieldRenderer {
         }
         return true;
     }
-
     /// @dev Light classification for {onChainStatus} — same resolution order as {_depTag}
     ///      without materializing bytes. Fully guarded (fixed-size low-level reads + probes).
     function _classifyDep(address token, uint256 index)
