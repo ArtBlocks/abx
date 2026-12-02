@@ -13,18 +13,20 @@ import {
   type Address,
   isCurrentFactory,
   isCurrentOneOfOneEditionFactory,
+  isTempoChainId,
   makePublicClient,
   type PublicClient,
   makeWalletClient,
   oneOfOneImageAbi,
   probeRpcEndpoints,
+  readTempoFeeTokenBalance,
   resolveChain,
   rpcEnvVar,
   resolveRpcUrls,
   redactRpcUrl,
 } from '@artblocks/abx-sdk';
 import {arweaveAddress, probeStorageBackend, resolveBackend} from '@artblocks/abx-storage';
-import {formatEther} from 'viem';
+import {formatEther, formatUnits} from 'viem';
 import {
   CHAIN,
   activeBackendId,
@@ -113,6 +115,19 @@ export async function offerSkillInstall(flags: Flags, stale: boolean, indent: st
 const DUST_FLOOR = 1_000_000_000_000_000n; // 0.001 ETH
 
 export async function describeBalance(publicClient: PublicClient, address: Address): Promise<string> {
+  if (isTempoChainId(publicClient.chain?.id ?? resolveChain(CHAIN).id)) {
+    try {
+      const {token, balance, decimals} = await readTempoFeeTokenBalance(publicClient, address);
+      if (balance === 0n) return `empty fee token (${token}) — fund it (${faucetHint(CHAIN)})`;
+      const units = formatUnits(balance, decimals);
+      const short = units.includes('.')
+        ? `${units.split('.')[0]}.${units.split('.')[1].slice(0, 6).replace(/0+$/, '') || '0'}`
+        : units;
+      return `funded ${short} TIP-20 (${token})`;
+    } catch {
+      return `fee-token balance unknown — ${faucetHint(CHAIN)}`;
+    }
+  }
   const bal = await publicClient.getBalance({address});
   if (bal === 0n) return `empty — fund it (${faucetHint(CHAIN)})`;
   // Trimmed to 6 decimals: a wei-precise figure is unreadable at a glance and this line exists to

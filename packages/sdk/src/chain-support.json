@@ -73,6 +73,24 @@
       "pairedChain": "arbitrum-sepolia",
       "contractStatus": "deployed",
       "supportLevel": "supported"
+    },
+    {
+      "key": "tempo-moderato",
+      "chainId": 42431,
+      "name": "Tempo Moderato",
+      "environment": "testnet",
+      "pairedChain": "tempo",
+      "contractStatus": "not-deployed",
+      "supportLevel": "disabled"
+    },
+    {
+      "key": "tempo",
+      "chainId": 4217,
+      "name": "Tempo",
+      "environment": "production",
+      "pairedChain": "tempo-moderato",
+      "contractStatus": "not-deployed",
+      "supportLevel": "disabled"
     }
   ]
 }

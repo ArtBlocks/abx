@@ -5,6 +5,12 @@ import {predictChunkStore} from './create2.js';
 import {flzCompress} from './fastlz.js';
 import {ABX_SALT, CREATE2_PROXY, create2Calldata, predictCreate2Address} from './create2.js';
 import type {SendTx} from './execute.js';
+import {
+  isTempoChainId,
+  TEMPO_CHUNK_GAS_PER_BYTE,
+  TEMPO_ESTIMATE_GAS_ALLOWANCE,
+  TEMPO_TX_GAS_BUDGET,
+} from './tempo-policy.js';
 
 /**
  * Multi-chunk on-chain content — the off-chain side of {@link AbxChunkStore}.
@@ -91,13 +97,28 @@ export const MEASURED_ESTIMATE_GAS_ALLOWANCE = 16_777_216;
  * the same SSTORE2 write as a content chunk, so it reuses this estimate rather than inventing a
  * second one — see `commands/deploy.ts`'s code-setup transaction splitting.
  */
-export function estimateChunkGasForBytes(byteLength: number): number {
-  return 40_000 + byteLength * 240;
+/** Per-byte packing cost — Tempo uses a denser 1000 gas/byte so a 22KB chunk still fits its cap. */
+export function chunkGasPerByte(chainId?: number): number {
+  return isTempoChainId(chainId) ? TEMPO_CHUNK_GAS_PER_BYTE : 240;
+}
+
+/** Tx packing budget for the active chain (default 8M; Tempo 24M). */
+export function txGasBudgetForChain(chainId?: number): number {
+  return isTempoChainId(chainId) ? TEMPO_TX_GAS_BUDGET : DEFAULT_TX_GAS_BUDGET;
+}
+
+/** Binding `eth_estimateGas` allowance for the active chain (default 2^24; Tempo 30M). */
+export function estimateGasAllowanceForChain(chainId?: number): number {
+  return isTempoChainId(chainId) ? TEMPO_ESTIMATE_GAS_ALLOWANCE : MEASURED_ESTIMATE_GAS_ALLOWANCE;
+}
+
+export function estimateChunkGasForBytes(byteLength: number, chainId?: number): number {
+  return 40_000 + byteLength * chunkGasPerByte(chainId);
 }
 
 /** {@link estimateChunkGasForBytes}, from a {@link PlannedChunk} already in hand. */
-export function estimateChunkGas(chunk: PlannedChunk): number {
-  return estimateChunkGasForBytes(chunk.data.length);
+export function estimateChunkGas(chunk: PlannedChunk, chainId?: number): number {
+  return estimateChunkGasForBytes(chunk.data.length, chainId);
 }
 
 /**
@@ -127,9 +148,9 @@ export const SETUP_LEG_GAS = {
  */
 export function packCallsByGas<T extends {gas: number}>(
   items: readonly T[],
-  opts: {gasBudget?: number} = {},
+  opts: {gasBudget?: number; chainId?: number} = {},
 ): T[][] {
-  const budget = opts.gasBudget ?? DEFAULT_TX_GAS_BUDGET;
+  const budget = opts.gasBudget ?? txGasBudgetForChain(opts.chainId);
   const batches: T[][] = [];
   let cur: T[] = [];
   let curGas = 0;
@@ -160,10 +181,10 @@ export type ContentTxPlan =
  */
 export function planContentTxs(
   chunks: PlannedChunk[],
-  opts: {gasBudget?: number} = {},
+  opts: {gasBudget?: number; chainId?: number} = {},
 ): ContentTxPlan {
-  const budget = opts.gasBudget ?? DEFAULT_TX_GAS_BUDGET;
-  const total = chunks.reduce((g, c) => g + estimateChunkGas(c), 0);
+  const budget = opts.gasBudget ?? txGasBudgetForChain(opts.chainId);
+  const total = chunks.reduce((g, c) => g + estimateChunkGas(c, opts.chainId), 0);
   // writeContent also pays for the manifest write; approximate it as one more chunk.
   if (total + 60_000 <= budget) return {mode: 'single', chunks, txCount: 1};
 
@@ -171,7 +192,7 @@ export function planContentTxs(
   let cur: PlannedChunk[] = [];
   let curGas = 0;
   for (const c of chunks) {
-    const g = estimateChunkGas(c);
+    const g = estimateChunkGas(c, opts.chainId);
     if (cur.length > 0 && curGas + g > budget) {
       batches.push(cur);
       cur = [];
@@ -333,7 +354,7 @@ export async function stageContent(
   args: {store: Address; content: Uint8Array; chainId: number; fastlz?: boolean; chunkSize?: number; gasBudget?: number},
 ): Promise<{manifest: Address; txHashes: Hex[]; chunkCount: number}> {
   const chunks = planChunks(args.content, {fastlz: args.fastlz, chunkSize: args.chunkSize});
-  const plan = planContentTxs(chunks, {gasBudget: args.gasBudget});
+  const plan = planContentTxs(chunks, {gasBudget: args.gasBudget, chainId: args.chainId});
   const txHashes: Hex[] = [];
 
   if (plan.mode === 'single') {

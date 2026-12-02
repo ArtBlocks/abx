@@ -154,10 +154,10 @@ export interface ContentPlan {
  * `compress === 'gzip'` (see the module doc for why that step isn't here). `chunkSize` defaults to
  * {@link planChunks}'s default (currently 22 KB), so e.g. a 2.8 KB SVG is 1 chunk.
  */
-export function planStagedContent(content: Uint8Array, compress: Compress): ContentPlan {
+export function planStagedContent(content: Uint8Array, compress: Compress, chainId?: number): ContentPlan {
   const fastlz = compress === 'fastlz';
   const planned = planChunks(content, {fastlz});
-  const plan = planContentTxs(planned);
+  const plan = planContentTxs(planned, {chainId});
   const representation = compress === 'gzip' ? R.readerGzip : R.reader;
   const stagedBytes = planned.reduce((n, c) => n + c.data.length, 0);
   return {content, fastlz, chunks: planned.length, stagedBytes, plan, representation};
@@ -201,7 +201,7 @@ export interface StageFieldContentArgs {
  */
 export async function stageFieldContent(args: StageFieldContentArgs): Promise<{value: Hex; representation: string}> {
   const notify = args.onEvent ?? (() => {});
-  const p = planStagedContent(args.content, args.compress);
+  const p = planStagedContent(args.content, args.compress, args.chainId);
   const resolvedStore =
     args.store ??
     (await ensureChunkStore(args.publicClient, args.send, {

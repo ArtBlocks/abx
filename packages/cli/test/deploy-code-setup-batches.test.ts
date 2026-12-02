@@ -14,7 +14,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {toHex, type Hex} from 'viem';
-import {DEFAULT_TX_GAS_BUDGET, MEASURED_ESTIMATE_GAS_ALLOWANCE, estimateChunkGasForBytes} from '@artblocks/abx-sdk';
+import {
+  DEFAULT_TX_GAS_BUDGET,
+  MEASURED_ESTIMATE_GAS_ALLOWANCE,
+  TEMPO_ESTIMATE_GAS_ALLOWANCE,
+  TEMPO_TX_GAS_BUDGET,
+  estimateChunkGasForBytes,
+} from '@artblocks/abx-sdk';
 import {
   chunkSetupLeg,
   schemaSetupLeg,
@@ -118,6 +124,20 @@ test('planCodeSetupBatches: refuses BEFORE building anything when a single leg a
       return true;
     },
   );
+});
+
+test('planCodeSetupBatches: Tempo allowance accepts a 22KB chunk that the default 16.7M ceiling would refuse', () => {
+  const tempoId = 42_431;
+  const leg = chunkSetupLeg(0, hexOfBytes(22_000), '0xaa', tempoId);
+  assert.ok(leg.gas > MEASURED_ESTIMATE_GAS_ALLOWANCE, 'sanity: default ceiling would refuse this Tempo-priced chunk');
+  assert.ok(leg.gas <= TEMPO_ESTIMATE_GAS_ALLOWANCE, 'sanity: Tempo allowance must accept one 22KB chunk');
+  assert.doesNotThrow(() => planCodeSetupBatches({chunks: [leg], config: [], mints: []}, {chainId: tempoId}));
+  // Two 22KB chunks exceed Tempo's 24M packing budget and must split.
+  const two = [0, 1].map((i) => chunkSetupLeg(i, hexOfBytes(22_000), toHex(new Uint8Array([i])), tempoId));
+  const total = two.reduce((g, l) => g + l.gas, 0);
+  assert.ok(total > TEMPO_TX_GAS_BUDGET);
+  const batches = planCodeSetupBatches({chunks: two, config: [], mints: []}, {chainId: tempoId});
+  assert.ok(batches.length > 1);
 });
 
 test('codeSetupTxsFromBatches: rebuilds each batch\'s own chunk/schema/dependency/on-chain-URI labeling', () => {

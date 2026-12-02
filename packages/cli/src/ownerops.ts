@@ -102,6 +102,8 @@ import {
   type ContentPlan,
   type StagingEvent,
   assertUriBaseLockable,
+  isTempoChainId,
+  isTempoNativeSale,
 } from '@artblocks/abx-sdk';
 import {
   encodeScalarParam,
@@ -2146,9 +2148,9 @@ export async function guardOnChainSize(bytesLen: number, label: string): Promise
  * Shared by {@link putContentOnChain} (which then actually stages) and the deploy dry-run preview,
  * so the count the human is told up front is the same one the real staging will produce.
  */
-export function computeContentPlan(bytes: Buffer, compress: Compress): ContentPlan {
+export function computeContentPlan(bytes: Buffer, compress: Compress, targetChainId: number = chainId()): ContentPlan {
   const content = compress === 'gzip' ? new Uint8Array(gzipSync(bytes)) : new Uint8Array(bytes);
-  return planStagedContent(content, compress);
+  return planStagedContent(content, compress, targetChainId);
 }
 
 /** Human-readable size line for a content plan, e.g. `2812B → 1 chunk [fastlz 2812→904B]`. */
@@ -3430,6 +3432,11 @@ export async function cmdMinterConfigure(address: string | undefined, flags: Fla
   const allocation = BigInt(requireFlag(flags, 'allocation', usage));
   const price = parseSalePrice(flags, usage);
   const isEth = erc20 === zeroAddress;
+  if (isTempoChainId(chainId()) && isTempoNativeSale(erc20, price)) {
+    throw new Error(
+      'Tempo has no native gas/sale currency (CALLVALUE is always 0). Configure a free mint (--price 0) or pass --erc20 <TIP-20/ERC-20>.',
+    );
+  }
   // On --dry-run resolve the minter WITHOUT deploying — ensure* would deploy the shared singleton
   // if absent, and a preview must never send. Fall back to a label if none exists.
   const dryRun = isDryRun(flags);
@@ -3657,6 +3664,11 @@ export async function cmdMinterBuy(address: string | undefined, flags: Flags): P
     const sale = await readSaleConfig1155(publicClient, minter, token, tokenId);
     if (!sale.configured) throw new Error(`no sale configured for ${token} #${tokenId} — run: abx minter configure ${token} --token-id ${tokenId} …`);
     const isEth = sale.paymentToken === zeroAddress;
+    if (isTempoChainId(chainId()) && isTempoNativeSale(sale.paymentToken, sale.price * quantity)) {
+      throw new Error(
+        'Tempo rejects native-currency purchases (CALLVALUE is always 0). Reconfigure the sale as free or --erc20.',
+      );
+    }
     const to = flags.to && flags.to !== 'true' ? (flags.to as Address) : undefined;
     // Payment math AND the buyer's terms bound both come off `sale` inside the SDK op (one
     // computation of price × quantity, for the attached ETH and for `maxTotalPrice`) — the terms
@@ -3685,6 +3697,11 @@ export async function cmdMinterBuy(address: string | undefined, flags: Flags): P
   const sale = await readSaleConfig(publicClient, minter, token);
   if (!sale.configured) throw new Error(`no sale configured for ${token} — run: abx minter configure ${token} …`);
   const isEth = sale.paymentToken === zeroAddress;
+  if (isTempoChainId(chainId()) && isTempoNativeSale(sale.paymentToken, sale.price)) {
+    throw new Error(
+      'Tempo rejects native-currency purchases (CALLVALUE is always 0). Reconfigure the sale as free or --erc20.',
+    );
+  }
   const to = flags.to && flags.to !== 'true' ? (flags.to as Address) : undefined;
   if (!isEth) {
     console.log(yellow(`  ERC-20 sale: the buyer must have approved ${minter} to spend ${sale.price} units of ${sale.paymentToken} first (else the tx reverts).`));
