@@ -18,6 +18,12 @@ const enc = (s: string) => new TextEncoder().encode(s);
 
 // ── planStagedContent — pure chunk/tx-shape math ──────────────────────────────
 
+test('planStagedContent: Tempo packing splits content the default chain would write in one tx', () => {
+  const content = new Uint8Array(30_000).map((_, i) => i % 256);
+  assert.equal(planStagedContent(content, 'none').plan.mode, 'single');
+  assert.equal(planStagedContent(content, 'none', 42_431).plan.mode, 'split');
+});
+
 test('planStagedContent: uncompressed content plans a single chunk, representation "reader"', () => {
   const content = enc('hello world');
   const p = planStagedContent(content, 'none');

@@ -354,7 +354,7 @@ export async function stageContent(
   args: {store: Address; content: Uint8Array; chainId: number; fastlz?: boolean; chunkSize?: number; gasBudget?: number},
 ): Promise<{manifest: Address; txHashes: Hex[]; chunkCount: number}> {
   const chunks = planChunks(args.content, {fastlz: args.fastlz, chunkSize: args.chunkSize});
-  const plan = planContentTxs(chunks, {gasBudget: args.gasBudget});
+  const plan = planContentTxs(chunks, {gasBudget: args.gasBudget, chainId: args.chainId});
   const txHashes: Hex[] = [];
 
   if (plan.mode === 'single') {

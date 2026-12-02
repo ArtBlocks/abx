@@ -10,7 +10,7 @@ import {
   prepareMulticall,
   prepareCodeSetup,
 } from '../src/ops.ts';
-import {planContentTxs, planChunks, DEFAULT_CHUNK_SIZE, DEFAULT_TX_GAS_BUDGET} from '../src/chunks.ts';
+import {planContentTxs, planChunks, stageContent, DEFAULT_CHUNK_SIZE, DEFAULT_TX_GAS_BUDGET} from '../src/chunks.ts';
 
 const TOKEN = '0x1111111111111111111111111111111111111111' as const;
 const OTHER = '0x2222222222222222222222222222222222222222' as const;
@@ -116,6 +116,26 @@ test('planContentTxs: oversized content splits into gas-bounded batches + manife
     const gas = (cs: typeof chunks) => cs.reduce((g, c) => g + 40_000 + c.data.length * 240, 0);
     for (const b of plan.batches) assert.ok(gas(b) <= DEFAULT_TX_GAS_BUDGET);
   }
+});
+
+test('stageContent: plans with the target chain\'s packing (Tempo splits what the default would not)', async () => {
+  // 30 KB: ~7.3M gas at 240/byte (one writeContent by default) but ~30M at Tempo's 1000/byte —
+  // past the 30M pin cap, so Tempo must split.
+  const content = new Uint8Array(30_000).map((_, i) => i % 256);
+  assert.equal(planContentTxs(planChunks(content)).mode, 'single');
+  const firstOp = async (chainId: number) => {
+    let op: string | undefined;
+    await stageContent(
+      async (tx) => {
+        op = tx.op;
+        throw new Error('stop');
+      },
+      {store: '0x0000000000000000000000000000000000000001', content, chainId},
+    ).catch(() => {});
+    return op;
+  };
+  assert.equal(await firstOp(8453), 'write-content');
+  assert.equal(await firstOp(42_431), 'write-chunk-batch');
 });
 
 // ── code-setup gas floor ─────────────────────────────────────────────────────────

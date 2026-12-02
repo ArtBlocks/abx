@@ -2148,9 +2148,9 @@ export async function guardOnChainSize(bytesLen: number, label: string): Promise
  * Shared by {@link putContentOnChain} (which then actually stages) and the deploy dry-run preview,
  * so the count the human is told up front is the same one the real staging will produce.
  */
-export function computeContentPlan(bytes: Buffer, compress: Compress): ContentPlan {
+export function computeContentPlan(bytes: Buffer, compress: Compress, targetChainId: number = chainId()): ContentPlan {
   const content = compress === 'gzip' ? new Uint8Array(gzipSync(bytes)) : new Uint8Array(bytes);
-  return planStagedContent(content, compress);
+  return planStagedContent(content, compress, targetChainId);
 }
 
 /** Human-readable size line for a content plan, e.g. `2812B → 1 chunk [fastlz 2812→904B]`. */
