@@ -411,6 +411,13 @@ export function shArg(v: string): string {
   return /^[A-Za-z0-9,._+:@%/=-]+$/.test(v) ? v : `'${v.replace(/'/g, "'\\''")}'`;
 }
 
+// The creator-wallet lane is a lane flag like --sign/--unsigned: drop it and the reproduced line
+// re-parses to the default `send` lane (a different signer), so carry it through under its documented
+// name. `--sponsor` is the legacy alias; `laneFromFlags` resolves both, so emit `--embedded` once.
+function pushSponsorLane(flags: Flags, parts: string[]): void {
+  if (laneFromFlags(flags) === 'sponsor') parts.push('--embedded');
+}
+
 export function deployCommandLine(flags: Flags, salt: string): string {
   const parts = ['abx deploy'];
   const str = (k: string, v?: string) => { if (v) parts.push(`--${k} ${shArg(v)}`); };
@@ -427,6 +434,7 @@ export function deployCommandLine(flags: Flags, salt: string): string {
   str('public-base-url', flags['public-base-url']);
   if (flags.sign !== undefined) parts.push('--sign');
   if (flags.unsigned !== undefined) parts.push('--unsigned');
+  pushSponsorLane(flags, parts);
   str('for', flags.for as string | undefined);
   parts.push(`--salt ${salt}`);
   return parts.join(' ');
@@ -451,6 +459,7 @@ export function deploySeriesCommandLine(flags: Flags, salt: string): string {
   str('721c', flags['721c'] === 'true' ? 'recommended' : flags['721c']); // bare --721c ≡ recommended
   if (flags.sign !== undefined) parts.push('--sign');
   if (flags.unsigned !== undefined) parts.push('--unsigned');
+  pushSponsorLane(flags, parts);
   str('for', flags.for as string | undefined);
   parts.push(`--salt ${salt}`);
   return parts.join(' ');
@@ -476,6 +485,7 @@ export function deployCodeCommandLine(flags: Flags, salt: string): string {
   str('ipfs-gateway', flags['ipfs-gateway']); str('arweave-gateway', flags['arweave-gateway']);
   if (flags.sign !== undefined) parts.push('--sign');
   if (flags.unsigned !== undefined) parts.push('--unsigned');
+  pushSponsorLane(flags, parts);
   str('for', flags.for as string | undefined);
   parts.push(`--salt ${salt}`);
   return parts.join(' ');
@@ -622,6 +632,29 @@ export const looksLikeSvg = (s: string): boolean => /^\s*<(\?xml|svg)/i.test(s);
 export function imageResolvesWithoutServer(flags: Flags, onchainImage: boolean): boolean {
   if (imageEndsUpOnChain(flags, onchainImage)) return true;
   return !!flags.image && DIRECT_URL_BACKENDS.has(backendResolution(storageOverrides(flags)).backend);
+}
+
+/**
+ * The largest SVG (bytes) for which the dry run suggests inlining it with `--onchain-uri` instead of
+ * staging it. An inlined SVG rides the single deploy transaction, so it must estimate under the
+ * 16,777,216-gas `eth_estimateGas` allowance ({@link MEASURED_ESTIMATE_GAS_ALLOWANCE}) on Base Sepolia.
+ *
+ * NOT MEASURED. The measurement (the largest inline SVG that still estimates under that allowance on
+ * Base Sepolia/anvil) needs a chain, and this was written without one. 22,000 B is the ~22 KB at
+ * which an inline SVG deploy was reported to hit the ceiling, used as a deliberately conservative bound: a
+ * suggestion that is too stingy costs a creator one extra transaction; one that is too generous
+ * sends them to a deploy that fails. Replace this with the measured figure (and say how it was
+ * measured here) once someone has run it.
+ */
+export const INLINE_SVG_HINT_MAX_BYTES = 22_000;
+
+/** True when the SVG at `path` is small enough to suggest inlining ({@link INLINE_SVG_HINT_MAX_BYTES}). */
+export function svgFitsInlineHint(path: string): boolean {
+  try {
+    return statSync(resolvePath(path)).size <= INLINE_SVG_HINT_MAX_BYTES;
+  } catch {
+    return false;
+  }
 }
 
 export function imageEndsUpOnChain(flags: Flags, onchainImage: boolean): boolean {
@@ -1174,7 +1207,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   if (onchainImage) {
     step('Stage on-chain image');
     if (dryRun) {
-      info(await previewImageStaging(flags.image as string, parseCompress(flags.compress)));
+      info(await previewImageStaging(flags.image as string, parseCompress(flags.compress), warn));
     } else if (lane !== 'send') {
       // wallet lane: the staging tx(s) are signed by the connecting wallet, so they're deferred
       // into the sign session below (one connect, then approve each step) and baked there.
@@ -1206,10 +1239,11 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
         return (contentPlan.plan.mode === 'single' ? 1 : contentPlan.plan.txCount) + 1; // staging tx(s) + the deploy tx
       })()
     : 1;
-  if (dryRun && onchainImage && imageEndsUpOnChain(flags, false)) {
+  if (dryRun && onchainImage && imageEndsUpOnChain(flags, false) && svgFitsInlineHint(flags.image as string)) {
     warn(
       `${bold('one-transaction alternative:')} this SVG can be inlined with bare ${bold('--onchain-uri')} instead of staged with ` +
-        `${bold('--onchain-image')} (${approvals} transactions here). Dry-run that form before changing lanes.`,
+        `${bold('--onchain-image')} (${approvals} transactions here). Inline is one transaction, not a cheaper one — ` +
+        `the bytes cost the same to store. Dry-run that form before changing lanes.`,
     );
   }
 
@@ -1835,7 +1869,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
   };
   if (onchainImage) {
     step('Stage on-chain image');
-    if (dryRun) info(await previewImageStaging(flags.image as string, parseCompress(flags.compress)));
+    if (dryRun) info(await previewImageStaging(flags.image as string, parseCompress(flags.compress), warn));
     // lane === 'sign' → staged inside the wallet session further down.
   }
 
@@ -2574,7 +2608,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
     }
     if (onchainImage) {
       for (const {tokenId, name: fname, path} of tokenPaths) {
-        info(`token ${tokenId} ← ${fname}: ${await previewImageStaging(path, compress)}`);
+        info(`token ${tokenId} ← ${fname}: ${await previewImageStaging(path, compress, warn)}`);
       }
     }
     info(`approvals   ${approvals} wallet approval(s)`); // TX signatures only
@@ -3015,7 +3049,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
   // refused once `buildFields` reached the first real staging call — i.e. after the chunk store was
   // already deployed. Same per-id predicate either way (`guardOnChainSize` runs again during staging).
   if (onchainImage && dryRun) {
-    for (const {name, path} of tokenPaths) await guardOnChainSize(statSync(path).size, name);
+    for (const {name, path} of tokenPaths) await guardOnChainSize(statSync(path).size, name, warn);
   }
   // Say WHICH backend holds the bytes, exactly as the 1/1 lane does. Both Series lanes resolved a
   // backend and never named it, so a creator asking for "images on IPFS" had no way to confirm from

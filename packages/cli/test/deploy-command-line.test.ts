@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {cmdDeploy, deployCodeCommandLine, deployCommandLine, deploySeriesCommandLine} from '../src/commands/deploy.js';
 import {AUTHORSHIP_DEPLOY_FIELDS} from '../src/ownerops.js';
+import {parseFlags} from '../src/flags.js';
+import {laneFromFlags} from '../src/riskgate.js';
 
 const SALT = '0x' + '11'.repeat(32);
 test('demo refuses a dry-run flag before entering its live walkthrough', async () => {
@@ -46,5 +48,28 @@ for (const [name, build] of [
   test(`${name}: unset authorship flags are not emitted`, () => {
     const line = build({name: 'N', symbol: 'S'}, SALT);
     for (const [flag] of AUTHORSHIP_DEPLOY_FIELDS) assert.ok(!line.includes(`--${flag}`), line);
+  });
+}
+
+for (const [name, build] of [
+  ['deploy', deployCommandLine],
+  ['deploy-series', deploySeriesCommandLine],
+  ['deploy-code', deployCodeCommandLine],
+] as const) {
+  test(`${name}: a creator-wallet (sponsor) preview reproduces in the same lane`, () => {
+    for (const lane of ['embedded', 'sponsor']) {
+      const flags = parseFlags(['--name', 'N', '--symbol', 'S', `--${lane}`]);
+      assert.equal(laneFromFlags(flags), 'sponsor');
+      const line = build(flags, SALT);
+      assert.ok(shellWords(line).includes('--embedded'), `--embedded missing from: ${line}`);
+      assert.equal(laneFromFlags(parseFlags(shellWords(line).slice(1))), 'sponsor', line);
+    }
+  });
+
+  test(`${name}: other lanes do not gain --embedded`, () => {
+    for (const lane of [[], ['--sign'], ['--unsigned']]) {
+      const line = build(parseFlags(['--name', 'N', ...lane]), SALT);
+      assert.ok(!line.includes('--embedded'), line);
+    }
   });
 }

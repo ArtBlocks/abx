@@ -63,6 +63,39 @@ export function planChunks(
 const toHex = (b: Uint8Array): Hex => bytesToHex(b);
 
 /**
+ * The most chunks one piece of on-chain content can have.
+ *
+ * `AbxChunkStore.writeManifest` / `writeContent` store the manifest as SSTORE2 data:
+ * `abi.encode(Chunk[])`, where each `Chunk` is `(address pointer, bool compressed)`. That encoding is
+ * 32 bytes of offset + 32 bytes of length + 64 bytes per chunk, and SSTORE2 prepends one STOP byte,
+ * so the manifest contract's code is `1 + 64 + 64·n` bytes. EIP-170 caps code at 24,576 bytes, so
+ * `1 + 64 + 64·n ≤ 24,576` → `n ≤ 382` (382 → 24,513 B, 383 → 24,577 B). The cap is a property of the
+ * deployed contract, not a tunable: a manifest past it can never be written.
+ *
+ * At {@link DEFAULT_CHUNK_SIZE} (22,000 B) that is ~8.4 MB of staged bytes. FastLZ does NOT raise it:
+ * {@link planChunks} slices the RAW content into 22,000 B pieces first and compresses each piece, so
+ * the chunk count is set by the raw size. Only whole-content gzip (applied before chunking) shrinks it.
+ */
+export const MAX_MANIFEST_CHUNKS = 382;
+
+/**
+ * Refuse a chunk plan whose manifest cannot be written — before any chain call, so a dry run and a
+ * real run fail identically and nothing is sent. Pure.
+ */
+export function assertManifestFits(chunks: ReadonlyArray<PlannedChunk>): void {
+  if (chunks.length <= MAX_MANIFEST_CHUNKS) return;
+  const stagedBytes = chunks.reduce((n, c) => n + c.data.length, 0);
+  const mb = (n: number) => `${(n / 1_000_000).toFixed(1)} MB`;
+  throw new Error(
+    `this content is ${mb(stagedBytes)} on-chain as ${chunks.length} chunks, past the ${MAX_MANIFEST_CHUNKS}-chunk limit ` +
+      `(~${mb(MAX_MANIFEST_CHUNKS * DEFAULT_CHUNK_SIZE)} at ${DEFAULT_CHUNK_SIZE.toLocaleString('en-US')}-byte chunks): the chunk manifest is a single ` +
+      `data contract and must fit the 24,576-byte contract size limit. Nothing was sent. Options: ` +
+      `--compress gzip (whole-file, decoded off-chain, so not on-chain renderable), an off-chain backend ` +
+      `(--backend ipfs|arweave|cloud), or a smaller file.`,
+  );
+}
+
+/**
  * A per-transaction gas ceiling for packing chunk writes; the planner splits content across
  * multiple transactions to stay beneath it.
  *
@@ -162,6 +195,7 @@ export function planContentTxs(
   chunks: PlannedChunk[],
   opts: {gasBudget?: number} = {},
 ): ContentTxPlan {
+  assertManifestFits(chunks);
   const budget = opts.gasBudget ?? DEFAULT_TX_GAS_BUDGET;
   const total = chunks.reduce((g, c) => g + estimateChunkGas(c), 0);
   // writeContent also pays for the manifest write; approximate it as one more chunk.

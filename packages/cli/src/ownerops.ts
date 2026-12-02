@@ -2095,9 +2095,15 @@ export function __setRpcGasCapForTest(v: {gasCap: number | null; label: string |
  *   • READ is one `eth_call`, and whether it succeeds is a property of WHOSE endpoint is asking.
  *     Ours is measurable; a marketplace's is not, and that distinction survives into the output.
  *
- * Returns true if it printed anything.
+ * Returns true if it reported anything. Lines go to `emit` (default: stdout). A caller whose output
+ * must stay machine-readable (a `--json` deploy dry run) passes its warning sink instead, so the
+ * report lands in the plan's `warnings` rather than being lost or corrupting the payload.
  */
-export async function guardOnChainSize(bytesLen: number, label: string): Promise<boolean> {
+export async function guardOnChainSize(
+  bytesLen: number,
+  label: string,
+  emit: (line: string) => void = (line) => console.log(line),
+): Promise<boolean> {
   const {gasCap, label: rpcLabel} = await ensureRpcGasCap();
   const verdict = classifyOnchainReadSize(bytesLen, gasCap);
   const readGas = tokenUriGasEstimate(bytesLen);
@@ -2115,24 +2121,24 @@ export async function guardOnChainSize(bytesLen: number, label: string): Promise
     ' On-chain storage is preservation; serving is a separate, swappable choice.';
 
   if (verdict === 'beyond-local-rpc') {
-    console.log(yellow(`  ⚠ ${label} is ${kb(bytesLen)} on-chain — reading tokenURI in ONE call costs ${mgas(readGas)}, past what your own RPC serves (${capText}${rpcLabel ? `, ${rpcLabel}` : ''}).`));
-    console.log(dim(`    Writing is unaffected — ${mgas(writeGas)}, chunked, and the bytes are permanent the moment they land.${resolverRoute}`));
+    emit(yellow(`  ⚠ ${label} is ${kb(bytesLen)} on-chain — reading tokenURI in ONE call costs ${mgas(readGas)}, past what your own RPC serves (${capText}${rpcLabel ? `, ${rpcLabel}` : ''}).`));
+    emit(dim(`    Writing is unaffected — ${mgas(writeGas)}, chunked, and the bytes are permanent the moment they land.${resolverRoute}`));
     return true;
   }
 
   if (verdict === 'endpoint-dependent') {
-    console.log(yellow(`  ⚠ ${label} is ${kb(bytesLen)} on-chain — reading tokenURI in ONE call costs ${mgas(readGas)}, past the ${mgas(ETH_CALL_GAS_FLOOR)} floor every endpoint serves.`));
-    console.log(dim(`    ${gasCap != null ? `Measured just now, your RPC allows ${capText}${rpcLabel ? ` (${rpcLabel})` : ''} — it serves ${servesText}.` : `Your RPC's cap could not be measured, so the floor below is the reference.`} We can measure yours; we CANNOT know a marketplace's or an indexer's, and those are the ones that decide whether your token displays. On a 50M-capped provider the ceiling is ~${floorKb}, and past it they see a revert. Writing is unaffected: ${mgas(writeGas)}, chunked.${resolverRoute}`));
+    emit(yellow(`  ⚠ ${label} is ${kb(bytesLen)} on-chain — reading tokenURI in ONE call costs ${mgas(readGas)}, past the ${mgas(ETH_CALL_GAS_FLOOR)} floor every endpoint serves.`));
+    emit(dim(`    ${gasCap != null ? `Measured just now, your RPC allows ${capText}${rpcLabel ? ` (${rpcLabel})` : ''} — it serves ${servesText}.` : `Your RPC's cap could not be measured, so the floor below is the reference.`} We can measure yours; we CANNOT know a marketplace's or an indexer's, and those are the ones that decide whether your token displays. On a 50M-capped provider the ceiling is ~${floorKb}, and past it they see a revert. Writing is unaffected: ${mgas(writeGas)}, chunked.${resolverRoute}`));
     return true;
   }
 
   if (bytesLen >= ONCHAIN_READ_WARN_BYTES) {
-    console.log(dim(`  ${label} is ${kb(bytesLen)} on-chain — ${mgas(writeGas)} to write (chunked), ${mgas(readGas)} to read. Under the ${mgas(ETH_CALL_GAS_FLOOR)} every endpoint serves, so it renders anywhere.`));
+    emit(dim(`  ${label} is ${kb(bytesLen)} on-chain — ${mgas(writeGas)} to write (chunked), ${mgas(readGas)} to read. Under the ${mgas(ETH_CALL_GAS_FLOOR)} every endpoint serves, so it renders anywhere.`));
     return true;
   }
 
   if (exceedsOnchainSoftLimit(bytesLen)) {
-    console.log(dim(`  ${label} is ${kb(bytesLen)} — past ~${kb(ONCHAIN_IMAGE_SOFT_LIMIT)}/file on-chain costs more to write than off-chain (~200 gas/byte), so pick it for self-resolution, not for price. Reading tokenURI: ${mgas(readGas)}.`));
+    emit(dim(`  ${label} is ${kb(bytesLen)} — past ~${kb(ONCHAIN_IMAGE_SOFT_LIMIT)}/file on-chain costs more to write than off-chain (~200 gas/byte), so pick it for self-resolution, not for price. Reading tokenURI: ${mgas(readGas)}.`));
     return true;
   }
   return false;
@@ -2322,14 +2328,18 @@ export function refusePrewrappedImage(bytes: Uint8Array | string, label: string)
  * true count instead of leaving the agent to guess). The final tx here is the deploy that
  * bakes in the reader field, so the count is staging tx(s) + the deploy.
  */
-export async function previewImageStaging(imagePath: string, compress: Compress): Promise<string> {
+export async function previewImageStaging(
+  imagePath: string,
+  compress: Compress,
+  emit?: (line: string) => void, // where the size warning goes (see guardOnChainSize)
+): Promise<string> {
   const bytes = readFileSync(resolvePath(imagePath));
   refusePrewrappedImage(bytes, basename(resolvePath(imagePath)));
   const type = storedImageTypeFor(bytes, resolvePath(imagePath));
   const p = computeContentPlan(bytes, compress);
   // The gate runs on the dry-run too: a refusal a creator only meets after the first staging tx has
   // landed is a refusal that already cost them gas.
-  await guardOnChainSize(bytes.length, basename(resolvePath(imagePath)));
+  await guardOnChainSize(bytes.length, basename(resolvePath(imagePath)), emit);
   return (
     `would stage ${basename(resolvePath(imagePath))} on-chain (chunk store): ` +
     `${planSizeLine(bytes.length, p, compress)} as ${p.representation}; ` +
