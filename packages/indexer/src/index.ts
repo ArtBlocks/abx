@@ -14,6 +14,7 @@ export {
 export {
   SqliteStore,
   type Store,
+  type ProjectReadScope,
   type ProjectRegistration,
   type EffectStatusRow,
   type EffectArtifactRow,
