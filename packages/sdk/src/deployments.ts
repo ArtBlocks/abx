@@ -77,7 +77,7 @@ export interface ChainDeployment {
  * The cross-chain-identical set — CREATE2 (keyless proxy + `AbxSalts`), so these addresses are the
  * SAME on every chain. Factory addresses list their EIP-1167 implementation; the implementations are
  * identical cross-chain too (a factory does exactly one CREATE at nonce 1 from its own — identical —
- * address). The renderer is **spec v12** — the version `isCurrentRenderer` gates on, and the reason a
+ * address). The renderer is **spec v13** — the version `isCurrentRenderer` gates on, and the reason a
  * behind-spec renderer is treated as stale rather than merely older: each bump changed what the
  * document actually contains (v5 escaped the provenance note, v6 changed rendered output for hostile
  * input, v7 renamed the `artist` collection field to `creator`, v8 retired the `abx_params` block and
@@ -85,7 +85,22 @@ export interface ChainDeployment {
  * duplicating a computed image into `artifacts`, which changes what the document contains, v10 added
  * four reserved keys neither plane emitted, v11 moved `ipfs`/`arweave` out of the fallback set —
  * a v10 renderer serves the placeholder SVG for chain state a v11 renderer resolves — and v12 wraps
- * stored image bytes with the declared `abx_image_type` instead of always labelling them SVG).
+ * stored image bytes with the declared `abx_image_type` instead of always labelling them SVG). v13 is
+ * the exception that proves the rule: given the gas v12 needs, it renders every document
+ * byte-identically to v12, and it moved only because it builds them for a fraction of the gas, so a
+ * v12 renderer is stale on cost, not on content (see `isCurrentRenderer`). Under gas pressure the two
+ * fail at different budgets, and for malformed lengths near 2^64 revert data can differ.
+ *
+ * THE GAS GENERATION (renderer spec v13 + the matching generator, one generator per chain below):
+ * same ABI and byte-identical output to the generation they replace (given the gas that generation
+ * needs; under gas pressure failures can differ), built for a fraction of the gas
+ * — the contracts' `test/RendererParity.t.sol` runs the deployed bytecode beside them. Each generator
+ * is constructed with the SAME arguments as the one it replaces (the recorded SSTORE2 asset pointers,
+ * the chain's default registry, the default gateways), which is what keeps its documents identical
+ * (abx.js is inlined into every one) and makes its address recomputable:
+ * `forge script script/DeployAbxGenerator.s.sol --sig 'predictAll()'`. Collections deployed earlier
+ * keep the singletons they point at until their owner opts in (`abx set-renderer`, `abx set-field
+ * … --field animation_url`); see the migration note in `site/content/docs/protocol/metadata.mdx`.
  *
  * The delegatecalled write-path libraries are CREATE2-deterministic and identical everywhere too —
  * that is a property of CREATE2, not a lucky accident, and linking a library does not cost the
@@ -111,6 +126,10 @@ export interface ChainDeployment {
  *   · {@link ANCHOR_GENERATIONS} is **provenance, never trust.** It answers "was this deployed by an
  *     ABX factory, and which generation" — it must never widen an allowlist or feed
  *     `verifyCanonical`.
+ *   · {@link PRIOR_CANONICAL_RENDERER} / {@link PRIOR_CANONICAL_GENERATORS} are **recognition only**:
+ *     the renderer and generators the current gas generation replaced, which render the same
+ *     documents. They exist so `abx verify` can tell "the previous canonical generation" apart from a
+ *     custom field renderer; nothing resolves, defaults to, or writes them.
  *
  */
 const CANONICAL = {
@@ -124,7 +143,7 @@ const CANONICAL = {
   //      than by forge's automatic linking at salt zero.
   //
   // Implementations are noted inline because a factory's implementation is the code a clone runs;
-  // `abxVersion()` reads 3 on all six, and `specVersion()` reads 12 on the renderer.
+  // `abxVersion()` reads 3 on all six, and `specVersion()` reads 13 on the renderer.
   factory: '0x2ff8828a9150401225bB217CAA8b9b5e666a1c97', // impl 0x71D8aeB80Ee9baeAa56Eadc4D4956B1A11E2a0e1
   seriesFactory: '0x83222f791cA243FEb0c1Fef93a8732eCe3001b4b', // impl 0x2a548E83E106c6DdA42076042755ca1E2F15aDCe
   seriesCodeFactory: '0xEAB8a19fEada0DDba2FDE324715eBbB6234B5616', // impl 0x785CD3F74e86E4495c178B5FFCD047c57e699270
@@ -132,7 +151,7 @@ const CANONICAL = {
   editionFactory: '0xCC29eD68f26693dc9Aa5f090B21F37985206cc19', // impl 0x656794e3608e179088155499f4c25baAF9f19a59
   editionCodeFactory: '0x86f9CFe597ab145452f4A66ac102291d54e8EB46', // impl 0x752533e77F5f6EF87b72B51eb453B631Eb0FbafA
 
-  renderer: '0xBfa4181cd005b2CA64f8F124456c9fb6111a3A27', // spec v12 (replaces 0x5772249A8fA0bAFfD4B2e3378189465B4dB67417, spec v11)
+  renderer: '0xCAaB151bb808564024b65631c6504b6c59e383A0', // spec v13 (replaces 0xBfa4181cd005b2CA64f8F124456c9fb6111a3A27, spec v12 — same output)
   chunkStore: '0x1Ca63a4ADEeF5e722ADA25b892BA40E3b2bcB905',
   seedSource: '0xD01d4eDc17F8b4493A43A5e70DCD9813FB1b9A0A',
   fixedPriceMinter: '0xfb5C61274a3A7dA83CcDD88DdEC914438244E2c9',
@@ -159,7 +178,7 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
   // gunzipScriptPointer 0xEAEc86c34E02684c23236f53f9C95FEBE68DD6B0.
   11155111: {
     ...CANONICAL,
-    generator: '0x7fcf8118D400FF004fF0772a37c24196D9aA7b17',
+    generator: '0x137511D777519E73109090884e7bC16731FA5f1c', // replaces 0x7fcf8118D400FF004fF0772a37c24196D9aA7b17 (same constructor arguments, same output)
   },
   // Base Sepolia (testnet). No Art Blocks DependencyRegistry on this chain, so the generator is
   // deployed with defaultDependencyRegistry = address(0) — collections point at their own. SSTORE2
@@ -169,7 +188,7 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
   // pointers, which moves the generator's CREATE2 address and quietly deploys a second one.
   84532: {
     ...CANONICAL,
-    generator: '0x05823faC69865F8A6c15c69D1Cb8F10Db87014e2',
+    generator: '0x7579462D2f33142a7CfB06479C69E2FD5cfdae6D', // replaces 0x05823faC69865F8A6c15c69D1Cb8F10Db87014e2 (same constructor arguments, same output)
   },
   // Robinhood Chain Testnet (experimental). Contracts were deployed and source-verified from this
   // release on 2026-09-16. No canonical dependency registry exists, so the generator fallback is
@@ -178,7 +197,7 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
   // gunzipScriptPointer 0x686CE62bdE8FE4Fc3de70c8fC65b574A05a23D52.
   46630: {
     ...CANONICAL,
-    generator: '0x4F74De4835B51414a4DA83527589aEDc41A26FaE',
+    generator: '0x18A448b652b0910A159fbb82Ac0DE946E2578A3f', // replaces 0x4F74De4835B51414a4DA83527589aEDc41A26FaE (same constructor arguments, same output)
   },
   // Arbitrum Sepolia (experimental). Canonical infrastructure was reconciled and the current
   // renderer deployed from this release on 2026-09-30. All 22 canonical contracts have exact-match
@@ -188,7 +207,7 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
   // gunzipScriptPointer 0xfD621D47b26c6674d446d63B883539090e316918.
   421614: {
     ...CANONICAL,
-    generator: '0x53818B5d272E24BE03358350fbe67FBEe59cE239',
+    generator: '0xC62388491a46e28AE1e69B47Fd09ab99d35d6CA1', // replaces 0x53818B5d272E24BE03358350fbe67FBEe59cE239 (same constructor arguments, same output)
   },
   // Base (production beta). Contracts are deployed and source-verified. Base has no configured Art
   // Blocks DependencyRegistry. SSTORE2 asset pointers:
@@ -196,7 +215,7 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
   // gunzipScriptPointer 0x686CE62bdE8FE4Fc3de70c8fC65b574A05a23D52.
   8453: {
     ...CANONICAL,
-    generator: '0x4F74De4835B51414a4DA83527589aEDc41A26FaE',
+    generator: '0x18A448b652b0910A159fbb82Ac0DE946E2578A3f', // replaces 0x4F74De4835B51414a4DA83527589aEDc41A26FaE (same constructor arguments, same output)
   },
   // Robinhood Chain (production beta). Contracts were deployed from this release on
   // 2026-09-17 and have exact-match source records on Sourcify. Beta enablement followed paired-testnet
@@ -207,7 +226,7 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
   // gunzipScriptPointer 0x686CE62bdE8FE4Fc3de70c8fC65b574A05a23D52.
   4663: {
     ...CANONICAL,
-    generator: '0x4F74De4835B51414a4DA83527589aEDc41A26FaE',
+    generator: '0x18A448b652b0910A159fbb82Ac0DE946E2578A3f', // replaces 0x4F74De4835B51414a4DA83527589aEDc41A26FaE (same constructor arguments, same output)
   },
   // Ethereum (production beta). Canonical infrastructure was deployed from this release on
   // 2026-10-02 after qualification on Sepolia. The generator uses Art Blocks'
@@ -217,7 +236,7 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
   // gunzipScriptPointer 0x686CE62bdE8FE4Fc3de70c8fC65b574A05a23D52.
   1: {
     ...CANONICAL,
-    generator: '0xE55e694e2Ef7d15D2e59d1778b911F27AAAB99f9',
+    generator: '0x3ea5c3C81Afd98Ed8BC7126eA8fEb3fCf09ED1bc', // replaces 0xE55e694e2Ef7d15D2e59d1778b911F27AAAB99f9 (same constructor arguments, same output)
   },
   // Arbitrum (production beta). Canonical infrastructure was deployed from this release on
   // 2026-09-30 after qualification on Arbitrum Sepolia. No canonical dependency registry exists,
@@ -227,7 +246,7 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
   // gunzipScriptPointer 0xfD621D47b26c6674d446d63B883539090e316918.
   42161: {
     ...CANONICAL,
-    generator: '0x53818B5d272E24BE03358350fbe67FBEe59cE239',
+    generator: '0xC62388491a46e28AE1e69B47Fd09ab99d35d6CA1', // replaces 0x53818B5d272E24BE03358350fbe67FBEe59cE239 (same constructor arguments, same output)
   },
 };
 
@@ -312,6 +331,44 @@ export function isCurrentGenerator(chainId: number, generator: Address, override
   const canonical = resolveGenerator(chainId, override);
   if (!canonical) return null;
   return generator.toLowerCase() === canonical.toLowerCase();
+}
+
+/**
+ * The canonical singletons the current renderer generation replaced — RECOGNITION ONLY.
+ *
+ * These are the spec v12 renderer and the generators deployed alongside it. The current generation
+ * renders byte-identical documents to them (given the gas they need; see the contracts' parity suite),
+ * so a collection still pointing at one of them is not misconfigured: it is on the previous canonical
+ * generation, and moving costs it nothing but two owner transactions. That is the only thing these
+ * records are for — telling `abx verify` when it may say "repoint for less gas, same output".
+ *
+ * They are never resolved, defaulted to, or bound by anything (the module rule above): an address
+ * that is not current is never handed to a deploy or a write. An address that is neither current
+ * nor listed here is a custom field renderer or an older deployment, and gets no such advice.
+ */
+export const PRIOR_CANONICAL_RENDERER: Address = '0xBfa4181cd005b2CA64f8F124456c9fb6111a3A27'; // spec v12
+
+export const PRIOR_CANONICAL_GENERATORS: Readonly<Record<number, Address>> = {
+  11155111: '0x7fcf8118D400FF004fF0772a37c24196D9aA7b17',
+  84532: '0x05823faC69865F8A6c15c69D1Cb8F10Db87014e2',
+  46630: '0x4F74De4835B51414a4DA83527589aEDc41A26FaE',
+  421614: '0x53818B5d272E24BE03358350fbe67FBEe59cE239',
+  8453: '0x4F74De4835B51414a4DA83527589aEDc41A26FaE',
+  4663: '0x4F74De4835B51414a4DA83527589aEDc41A26FaE',
+  1: '0xE55e694e2Ef7d15D2e59d1778b911F27AAAB99f9',
+  42161: '0x53818B5d272E24BE03358350fbe67FBEe59cE239',
+};
+
+/** Is `generator` the canonical generator the current one replaced on this chain? (See
+ *  {@link PRIOR_CANONICAL_GENERATORS}: recognition only, never a binding.) */
+export function isPriorCanonicalGenerator(chainId: number, generator: Address): boolean {
+  const prior = PRIOR_CANONICAL_GENERATORS[chainId];
+  return !!prior && prior.toLowerCase() === generator.toLowerCase();
+}
+
+/** Is `renderer` the spec v12 metadata renderer the current one replaced? (Recognition only.) */
+export function isPriorCanonicalRenderer(renderer: Address): boolean {
+  return renderer.toLowerCase() === PRIOR_CANONICAL_RENDERER.toLowerCase();
 }
 
 /**

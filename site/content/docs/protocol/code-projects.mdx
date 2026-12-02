@@ -93,7 +93,13 @@ returns the code locator with token data attached.
 `onChainStatus(token)` reports the chosen path, whether all bytes are reachable from chain, and any
 unresolved dependencies.
 
-A large generated document may exceed an RPC provider's `eth_call` limit. Clients can read it in parts:
+A large generated document may exceed an RPC provider's `eth_call` limit. The cost grows with the
+onchain dependency bytes the document carries. With the current renderer generation, a `tokenURI`
+that carries about 300 KB of dependency base64 costs about 25M gas, and about 1.2 MB costs about
+175M. The previous generation needed about 169M and 1.2B for the same documents. See
+[Renderer generations](/docs/reference/deployments#renderer-generations).
+
+Clients can read a document in parts:
 
 | Read | Result |
 | --- | --- |
