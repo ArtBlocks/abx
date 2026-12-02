@@ -139,6 +139,9 @@ export interface DryRunSimulation {
    *  attempted, so the numbers behind an insufficient-funds verdict are visible even to a caller
    *  that only reads the JSON. */
   balanceWei?: string;
+  /** Tempo only, replacing `estimatedCostWei`/`balanceWei`: Tempo has no native gas token, so the
+   *  cost and balance are in the TIP-20 fee token's own base units (`decimals`), decimal strings. */
+  feeToken?: {address: Address; decimals: number; estimatedCost: string; balance: string};
 }
 
 /**
@@ -289,9 +292,12 @@ async function simulateDryRun(
     try {
       const gasPrice = await client.getGasPrice();
       const value = prepared.value && prepared.value !== '0x0' ? BigInt(prepared.value) : 0n;
-      const cost = gas * gasPrice + value;
       const reason = 'the transaction executes in simulation; creator-wallet gas payment is selected and checked when it is sent';
       if (narrate) console.log(`    ${dim(label)} ${dim(`provider check pending — ${reason}`)}`);
+      if (isTempoChainId(client.chain?.id)) {
+        return {status: 'unknown', reason: `${reason} (≈${formatTempoFeeCost(gas, gasPrice)} in fees)`, estimatedGas: gas.toString()};
+      }
+      const cost = gas * gasPrice + value;
       return {status: 'unknown', reason, estimatedGas: gas.toString(), estimatedCostWei: cost.toString()};
     } catch (err) {
       return unknown(`the transaction executes in simulation, but its sponsored cost could not be priced (${revertReason(err)})`);
@@ -323,7 +329,10 @@ async function simulateDryRun(
     }
     const costUsd = formatTempoFeeCost(gas, gasPrice);
     const costInToken = tempoFeeCostInToken(gas, gasPrice, decimals);
-    const priced = {estimatedGas: gas.toString(), estimatedCostWei: costInToken.toString(), balanceWei: balance.toString()};
+    const priced = {
+      estimatedGas: gas.toString(),
+      feeToken: {address: feeToken, decimals, estimatedCost: costInToken.toString(), balance: balance.toString()},
+    };
     if (balance < costInToken) {
       const reason =
         `insufficient fee-token funds — this send needs ≈${costUsd} (fee token ${feeToken}) but ${expectedSigner} holds only ` +

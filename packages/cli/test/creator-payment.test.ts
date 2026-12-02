@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createHash} from 'node:crypto';
 import type {CreatorAccount, CreatorPreparedOperation, PreparedTx, PublicClient} from '@artblocks/abx-sdk';
-import {assertCreatorSigningRequest, preflightCreatorPayment, quoteCreatorPayment} from '@artblocks/abx-creator-wallet';
+import {assertCreatorSigningRequest, describeCreatorPayment, preflightCreatorPayment, quoteCreatorPayment} from '@artblocks/abx-creator-wallet';
 
 const wallet = '0x1111111111111111111111111111111111111111' as const;
 const target = '0x2222222222222222222222222222222222222222' as const;
@@ -61,6 +61,25 @@ test('funded creator wallets self-pay on a non-sponsored network, including nati
     maxFeePerGas: '0xa',
     maxPriorityFeePerGas: '0x2',
   });
+});
+
+test('Tempo self-payment carries its TIP-20 fee token so the required balance is never shown as ETH', async () => {
+  const tempo = {...account, capabilities: {...account.capabilities, walletChains: [42_431], sponsoredChains: []}};
+  const rpc = {
+    ...client(0n, 42_431),
+    estimateFeesPerGas: async () => ({maxFeePerGas: 10n ** 13n, maxPriorityFeePerGas: 0n}),
+    readContract: async ({functionName}: {functionName: string}) =>
+      functionName === 'userTokens' ? '0x0000000000000000000000000000000000000000' : functionName === 'balanceOf' ? 5_000_000n : 6,
+  } as unknown as PublicClient;
+  const payment = await quoteCreatorPayment(rpc, tempo, {...tx, chainId: 42_431}, 100_000n);
+  assert.equal(payment.mode, 'self-paid');
+  // 100_000 gas × 1e13 = 1e18 (1 USD) = 1_000_000 units of a 6-decimal token.
+  assert.equal(payment.requiredBalance, 1_000_000n);
+  assert.deepEqual(payment.feeToken, {address: '0x20c0000000000000000000000000000000000000', decimals: 6});
+  const line = describeCreatorPayment(payment);
+  assert.match(line, /≈1 tokens/);
+  assert.doesNotMatch(line, /ETH|gwei/);
+  assert.match(describeCreatorPayment({mode: 'self-paid', requiredBalance: 10n ** 18n, maxFeePerGas: '0x1', maxPriorityFeePerGas: '0x0'}), /≈1 ETH/);
 });
 
 test('funded Base wallet self-pays; fee reserve includes L1 and operator charges', async () => {

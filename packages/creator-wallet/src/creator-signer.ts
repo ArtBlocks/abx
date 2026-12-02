@@ -22,10 +22,10 @@ import {
   type PreparedTx,
   type PublicClient,
 } from '@artblocks/abx-sdk';
-import {formatEther, formatGwei, type TransactionReceipt} from 'viem';
+import {type TransactionReceipt} from 'viem';
 import {CreatorAgentAuthorization, restoreOrAuthorizeCreatorAgent} from './creator-agent.js';
 import {CreatorKeyringStore} from './creator-keyring.js';
-import {quoteCreatorPayment, assertCreatorSigningRequest, preflightCreatorPayment} from './creator-payment.js';
+import {quoteCreatorPayment, assertCreatorSigningRequest, preflightCreatorPayment, describeCreatorPayment} from './creator-payment.js';
 import {ABX_SERVICES_URL} from './service.js';
 import {readCreatorAccountToken} from './device-login.js';
 
@@ -360,7 +360,7 @@ export async function openSponsoredSession(
         });
         const operationId = `op_${randomUUID().replaceAll('-', '')}`;
         const payment = await quoteCreatorPayment(publicClient, account, tx, gas);
-        console.log(payment.mode === 'self-paid' ? `  Creator wallet pays value and gas (funds required ≈${formatEther(payment.requiredBalance)} ETH; execution fee capped at ${formatGwei(BigInt(payment.maxFeePerGas))} gwei/gas, rollup fees estimated).` : '  ABX pays eligible gas.');
+        console.log(describeCreatorPayment(payment));
         const gasLimit = sponsoredGasLimit(gas);
         const prepared = await api.prepare({
           operationId,
