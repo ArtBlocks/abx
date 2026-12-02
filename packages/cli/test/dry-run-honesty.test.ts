@@ -1,5 +1,5 @@
 // Dry-run answers must not mislead: an over-limit image is refused up front (nothing planned), the
-// "inline it instead" hint only shows for SVGs small enough to inline, and the tokenURI read-cost
+// "inline it instead" hint is bounded by the real gas estimate (withheld without one), and the tokenURI read-cost
 // warning reaches `--json` consumers via plan.warnings.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,7 +8,8 @@ import {fileURLToPath} from 'node:url';
 import {dirname, resolve} from 'node:path';
 import {mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {INLINE_SVG_HINT_MAX_BYTES, svgFitsInlineHint} from '../src/commands/deploy.js';
+import {INLINE_FIELD_GAS_PER_BYTE, inlineSvgFitsEstimate, inlineSvgHint} from '../src/commands/deploy.js';
+import {MEASURED_ESTIMATE_GAS_ALLOWANCE} from '@artblocks/abx-sdk';
 import {computeContentPlan, guardOnChainSize, previewImageStaging, __setRpcGasCapForTest} from '../src/ownerops.js';
 
 const MAIN = resolve(dirname(fileURLToPath(import.meta.url)), '../src/main.ts');
@@ -51,11 +52,37 @@ test('--compress gzip is a real way out: 10 MB of compressible bytes plans', () 
   assert.doesNotThrow(() => computeContentPlan(Buffer.alloc(10_000_000, 1), 'gzip'));
 });
 
-test('the inline hint threshold: 10 KB SVG yes, 100 KB SVG no', () => {
-  assert.equal(svgFitsInlineHint(tmpFile('a.svg', svgOf(10_000))), true);
-  assert.equal(svgFitsInlineHint(tmpFile('b.svg', svgOf(INLINE_SVG_HINT_MAX_BYTES))), true, 'at the bound');
-  assert.equal(svgFitsInlineHint(tmpFile('c.svg', svgOf(INLINE_SVG_HINT_MAX_BYTES + 1))), false);
-  assert.equal(svgFitsInlineHint(tmpFile('d.svg', svgOf(100_000))), false);
+test('inlineSvgFitsEstimate: no estimate, no hint', () => {
+  assert.equal(inlineSvgFitsEstimate(10_000, null), false);
+  assert.equal(inlineSvgFitsEstimate(0, null), false);
+});
+
+test('inlineSvgFitsEstimate: 10 KB with a ~1.5M staged estimate yes, 100 KB no', () => {
+  assert.equal(inlineSvgFitsEstimate(10_000, 1_500_000n), true);
+  assert.equal(inlineSvgFitsEstimate(100_000, 1_500_000n), false);
+});
+
+test('inlineSvgFitsEstimate: exactly 90% of the allowance is accepted, one byte over is refused', () => {
+  const ninetyPercent = (BigInt(MEASURED_ESTIMATE_GAS_ALLOWANCE) * 9n) / 10n; // 15,099,494 (floor of 15,099,494.4)
+  const bytes = 1_000;
+  const staged = ninetyPercent - BigInt(bytes * INLINE_FIELD_GAS_PER_BYTE);
+  assert.equal(inlineSvgFitsEstimate(bytes, staged), true, 'exactly at 90%');
+  assert.equal(inlineSvgFitsEstimate(bytes + 1, staged), false, 'one byte over');
+  assert.equal(inlineSvgFitsEstimate(bytes, staged + 1n), false, 'one gas over');
+});
+
+test('inlineSvgFitsEstimate: the per-byte model is the 715 gas/byte storage + calldata + log cost', () => {
+  assert.equal(INLINE_FIELD_GAS_PER_BYTE, 715);
+});
+
+test('the inline hint says one transaction at ~3x the gas per byte, and never that the bytes cost the same', () => {
+  const text = stripAnsi(inlineSvgHint(2, 10_000, 1_500_000n));
+  assert.match(text, /one-transaction alternative:[^\n]*--onchain-uri[^\n]*instead of[^\n]*--onchain-image[^\n]*2 transactions/);
+  assert.match(text, /one transaction/);
+  assert.match(text, /about 3x the gas per byte of staging/);
+  assert.match(text, /~8,650,000 gas/, 'cites the estimate for this SVG: 1,500,000 + 10,000 x 715');
+  assert.doesNotMatch(text, /cost the same|not a cheaper one/);
+  assert.doesNotMatch(text, /cannot be on-chain|can't be on-chain/);
 });
 
 test('guardOnChainSize and previewImageStaging route the read-cost warning to the sink, not stdout', async () => {
@@ -86,20 +113,6 @@ test('a 10 MB image is refused before anything is planned, in a dry run', async 
   assert.match(stderr + stdout, /--compress gzip/);
   assert.doesNotMatch(stderr + stdout, /fastlz/i);
   assert.doesNotMatch(stdout, /"transactions"|"legs"/, 'no plan was emitted');
-});
-
-test('the inline hint shows for a 10 KB SVG', async () => {
-  const {code, stderr} = await run(deployArgs(tmpFile('small.svg', svgOf(10_000))));
-  assert.equal(code, 0, stderr);
-  assert.match(stderr, /one-transaction alternative:[^\n]*--onchain-uri/);
-  assert.match(stderr, /not a cheaper one/);
-});
-
-test('the inline hint is withheld for a 100 KB SVG', async () => {
-  assert.ok(100_000 > INLINE_SVG_HINT_MAX_BYTES);
-  const {code, stderr} = await run(deployArgs(tmpFile('large.svg', svgOf(100_000))));
-  assert.equal(code, 0, stderr);
-  assert.doesNotMatch(stderr, /one-transaction alternative/);
 });
 
 test('--json: a 500 KB on-chain image carries the tokenURI read-cost warning in plan.warnings', async () => {

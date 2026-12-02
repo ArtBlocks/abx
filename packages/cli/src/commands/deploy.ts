@@ -635,25 +635,49 @@ export function imageResolvesWithoutServer(flags: Flags, onchainImage: boolean):
 }
 
 /**
- * The largest SVG (bytes) for which the dry run suggests inlining it with `--onchain-uri` instead of
- * staging it. An inlined SVG rides the single deploy transaction, so it must estimate under the
- * 16,777,216-gas `eth_estimateGas` allowance ({@link MEASURED_ESTIMATE_GAS_ALLOWANCE}) on Base Sepolia.
- *
- * NOT MEASURED. The measurement (the largest inline SVG that still estimates under that allowance on
- * Base Sepolia/anvil) needs a chain, and this was written without one. 22,000 B is the ~22 KB at
- * which an inline SVG deploy was reported to hit the ceiling, used as a deliberately conservative bound: a
- * suggestion that is too stingy costs a creator one extra transaction; one that is too generous
- * sends them to a deploy that fails. Replace this with the measured figure (and say how it was
- * measured here) once someone has run it.
+ * Gas per byte of an inline token field. `AbxMetadataLib._setTokenField`
+ * (`contracts/src/libraries/AbxMetadataLib.sol`) stores the `bytes value` in a normal storage struct
+ * (`OnChainMetadataStorage.Field`) and emits it in `TokenFieldSet`, so each byte pays for:
+ *   - a fresh storage slot: 22,100 gas per 32 bytes ≈ 691 gas/byte
+ *   - calldata: 16 gas/byte
+ *   - log data: 8 gas/byte
+ * ≈ 715 gas/byte. A staged chunk is an SSTORE2 code deposit (~240 gas/byte), so inline costs about 3x
+ * the gas per byte of staging. Derived from the gas schedule, not measured on a chain; see
+ * `test/inline-svg-ceiling.measure.test.ts` for the chain-gated check.
  */
-export const INLINE_SVG_HINT_MAX_BYTES = 22_000;
+export const INLINE_FIELD_GAS_PER_BYTE = 715;
 
-/** True when the SVG at `path` is small enough to suggest inlining ({@link INLINE_SVG_HINT_MAX_BYTES}). */
-export function svgFitsInlineHint(path: string): boolean {
+/**
+ * Whether the dry run may suggest inlining an SVG of `svgBytes` bytes. An inline SVG rides the deploy
+ * transaction, so that transaction must estimate under the `eth_estimateGas` allowance
+ * ({@link MEASURED_ESTIMATE_GAS_ALLOWANCE}) with a 10% margin. `stagedDeployGas` is the real
+ * `eth_estimateGas` of the staged deploy transaction (which carries no SVG, so it is the fixed cost);
+ * with no estimate there is nothing to bound the suggestion, so it is withheld.
+ */
+export function inlineSvgFitsEstimate(svgBytes: number, stagedDeployGas: bigint | null): boolean {
+  if (stagedDeployGas === null) return false;
+  const total = stagedDeployGas + BigInt(svgBytes) * BigInt(INLINE_FIELD_GAS_PER_BYTE);
+  return total * 10n <= BigInt(MEASURED_ESTIMATE_GAS_ALLOWANCE) * 9n; // total <= 0.9 * allowance, in integers
+}
+
+/** The dry-run "inline instead" hint. Says what inline costs; never claims a large SVG cannot be on-chain. */
+export function inlineSvgHint(approvals: number, svgBytes: number, stagedDeployGas: bigint): string {
+  const inlineGas = stagedDeployGas + BigInt(svgBytes) * BigInt(INLINE_FIELD_GAS_PER_BYTE);
+  return (
+    `${bold('one-transaction alternative:')} this SVG can be inlined with bare ${bold('--onchain-uri')} instead of staged with ` +
+    `${bold('--onchain-image')} (${approvals} transactions here). Inline is one transaction, but it stores the bytes in contract ` +
+    `storage, about 3x the gas per byte of staging (~${inlineGas.toLocaleString()} gas estimated for this SVG inline). ` +
+    `Dry-run that form before changing lanes.`
+  );
+}
+
+/** The real `eth_estimateGas` of the (SVG-free) staged deploy transaction, or null when the RPC can't say. */
+async function estimateStagedDeployGas(client: PublicClient, account: Address, prepare: () => PreparedTx): Promise<bigint | null> {
   try {
-    return statSync(resolvePath(path)).size <= INLINE_SVG_HINT_MAX_BYTES;
+    const tx = prepare();
+    return await client.estimateGas({account, to: tx.to ?? undefined, data: tx.data, value: BigInt(tx.value)});
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -1239,14 +1263,6 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
         return (contentPlan.plan.mode === 'single' ? 1 : contentPlan.plan.txCount) + 1; // staging tx(s) + the deploy tx
       })()
     : 1;
-  if (dryRun && onchainImage && imageEndsUpOnChain(flags, false) && svgFitsInlineHint(flags.image as string)) {
-    warn(
-      `${bold('one-transaction alternative:')} this SVG can be inlined with bare ${bold('--onchain-uri')} instead of staged with ` +
-        `${bold('--onchain-image')} (${approvals} transactions here). Inline is one transaction, not a cheaper one — ` +
-        `the bytes cost the same to store. Dry-run that form before changing lanes.`,
-    );
-  }
-
   // Mint-on-deploy is the default; --no-mint defers it so you can stand up + warm
   // the resolver at the (known) address first, then `abx mint`. The demo always mints.
   const noMint = !serveAfter && (flags['no-mint'] === 'true' || flags['no-mint'] === '');
@@ -1365,6 +1381,14 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
       onchainImage || (onChainUri && (renderer === zeroAddress || (!!flags.image && imageResolvesWithoutServer(flags, false) && !imageEndsUpOnChain(flags, false)))),
       () => prepareDeployOneOfOne({factory, params, salt, chainId: resolveChain(CHAIN).id, clone: predicted}),
     );
+    // The inline-instead hint is bounded by the real estimate of the staged deploy transaction (the
+    // fixed cost: it carries no SVG), so it can only be written once that estimate exists. No estimate, no hint.
+    if (onchainImage && imageEndsUpOnChain(flags, false)) {
+      const svgBytes = statSync(resolvePath(flags.image as string)).size;
+      const stagedGas = await estimateStagedDeployGas(publicClient, deployer, () =>
+        prepareDeployOneOfOne({factory, params, salt, chainId: resolveChain(CHAIN).id, clone: predicted}));
+      if (stagedGas !== null && inlineSvgFitsEstimate(svgBytes, stagedGas)) warn(inlineSvgHint(approvals, svgBytes, stagedGas));
+    }
     console.log(`\n  ${g('dry run')} ${dim('— nothing sent, no bytes stored. Re-run without --dry-run to deploy.')}\n`);
     // A dry run DOES know the address when --salt pinned it (a pure function of factory+salt); without
     // --salt it's null — reporting the freshly-reserved one would be a real-looking value a script
