@@ -11,7 +11,7 @@ import {
   type ReconstructBlockTag,
 } from '@artblocks/abx-sdk';
 import type {Log} from 'viem';
-import {SqliteStore, type IndexStatusRow, type Store, type ProjectRegistration} from './store.js';
+import {SqliteStore, type IndexStatusRow, type Store, type ProjectRegistration, type ProjectReadScope} from './store.js';
 
 export interface ReindexOptions {
   full?: boolean;
@@ -262,7 +262,7 @@ export class SelfHostIndexer {
     if (row) return row;
     return {
       address: address.toLowerCase(),
-      status: this.store.getProject(address) ? 'live' : 'queued',
+      status: this.store.getProject(address, 'header') ? 'live' : 'queued',
       attempts: 0,
     };
   }
@@ -296,8 +296,8 @@ export class SelfHostIndexer {
     return out;
   }
 
-  getProject(address: Address): ProjectState | null {
-    return this.store.getProject(address);
+  getProject(address: Address, scope?: ProjectReadScope): ProjectState | null {
+    return this.store.getProject(address, scope);
   }
 
   /** Throw away a project's reconstructed projection, keeping its registration — the next

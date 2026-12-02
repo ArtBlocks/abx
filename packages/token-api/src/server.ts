@@ -428,7 +428,7 @@ async function route(
   // chain). This is the same document a render node captures — the live view IS the input.
   if (parts[0] === 'a' && parts[1] && parts[2] && parts[3] !== undefined) {
     if (Number(parts[1]) !== serverChainId()) return wrongChain(res, parts[1]);
-    const state = indexer.getProject(parts[2] as Address);
+    const state = indexer.getProject(parts[2] as Address, {tokenId: parts[3]});
     if (!state) return unknownProject(res);
     const token = resolveTokenView(state, parts[3]);
     if (!token) return sendError(res, 404, 'not_registered', 'unknown token — not minted, and outside this project\'s supply cap');
@@ -497,7 +497,7 @@ async function route(
     // the URL-budget flag for directory projects. Public, like the other status reads.
     if (parts[1] === 'deps' && parts[2] && parts[3]) {
       if (Number(parts[2]) !== serverChainId()) return wrongChain(res, parts[2]);
-      const state = indexer.getProject(parts[3] as Address);
+      const state = indexer.getProject(parts[3] as Address, 'header');
       if (!state) return unknownProject(res);
       return sendJson(res, 200, await depStatusReport(chainClientLazy(), state));
     }
@@ -526,10 +526,11 @@ async function route(
       // Per-token by construction — a code project's settled `inputsHash` is that token's own, so
       // there is no coherent all-tokens form of this answer.
       if (parts[3] === 'artifacts') {
-        const state = indexer.getProject(address);
-        if (!state) return unknownProject(res);
         const tokenId = url.searchParams.get('token');
-        if (tokenId === null || !isCanonicalTokenId(tokenId)) {
+        const validTokenId = tokenId !== null && isCanonicalTokenId(tokenId);
+        const state = indexer.getProject(address, validTokenId ? {tokenId} : 'header');
+        if (!state) return unknownProject(res);
+        if (!validTokenId) {
           return sendError(res, 400, 'invalid_request', 'artifacts is a per-token read — pass ?token=<canonical decimal id>');
         }
         const token = state.tokens.find((t) => t.tokenId === tokenId);
@@ -570,7 +571,7 @@ async function route(
     if (Number(parts[1]) !== serverChainId()) return wrongChain(res, parts[1]);
     const address = parts[2] as Address;
     const tokenId = parts[3];
-    const state = indexer.getProject(address);
+    const state = indexer.getProject(address, {tokenId});
     if (!state) return unknownProject(res);
     // Resolve the issuance token → its metadata-id slot (identity vs. content), synthesizing a
     // pre-mint view for a not-yet-issued id within the cap so metadata warms before mint.
@@ -648,10 +649,11 @@ async function route(
   if (parts[0] === 'c' && parts[1] && parts[2]) {
     if (Number(parts[1]) !== serverChainId()) return wrongChain(res, parts[1]);
     const address = parts[2] as Address;
-    const state = indexer.getProject(address);
+    const field = parts[3] === 'data' ? parts[4] : undefined;
+    const state = indexer.getProject(address, field ? 'header' : 'collection');
     if (!state) return unknownProject(res);
-    if (parts[3] === 'data' && parts[4]) {
-      return serveFieldArtifact(res, state, null, parts[4], storage, displayMeta(indexer, address), sendContent);
+    if (field) {
+      return serveFieldArtifact(res, state, null, field, storage, displayMeta(indexer, address), sendContent);
     }
     return sendJson(res, 200, await buildContractMetadata(chainClientLazy(), state, baseUrl, serverChainId(), displayMeta(indexer, address), storage));
   }
