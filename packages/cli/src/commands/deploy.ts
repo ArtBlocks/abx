@@ -46,11 +46,11 @@ import {
   assertChainId,
   checkRegistryDeps,
   dependencySetupCalls,
-  DEFAULT_TX_GAS_BUDGET,
-  MEASURED_ESTIMATE_GAS_ALLOWANCE,
   SETUP_LEG_GAS,
   estimateChunkGasForBytes,
+  estimateGasAllowanceForChain,
   packCallsByGas,
+  txGasBudgetForChain,
   deployOneOfOne,
   deploySeries,
   deployOneOfOneEdition,
@@ -94,6 +94,8 @@ import {
   seriesCodeFactoryAbi,
   tryReadContract,
   AbxServiceClient,
+  isTempoChainId,
+  readTempoFeeTokenBalance,
   type ServiceDescriptor,
 } from '@artblocks/abx-sdk';
 import {
@@ -392,6 +394,13 @@ export async function resolvePreviewDeployer(flags: Flags, lane: Lane, required 
 export async function warnUnfunded(publicClient: PublicClient, address: Address, lane: Lane): Promise<void> {
   if (lane === 'sponsor') return;
   try {
+    if (isTempoChainId(publicClient.chain?.id ?? resolveChain(CHAIN).id)) {
+      const {token, balance} = await readTempoFeeTokenBalance(publicClient, address);
+      if (balance === 0n) {
+        warn(`signer ${address} has 0 TIP-20 fee token (${token}) on ${CHAIN} — fund pathUSD/fee token, then sign.`);
+      }
+      return;
+    }
     const bal = await publicClient.getBalance({address});
     if (bal === 0n) warn(`signer ${address} has 0 ${CHAIN} ETH — ${faucetHint(CHAIN)}, then sign.`);
   } catch {
@@ -3745,9 +3754,9 @@ export interface SetupLeg {
   schemaKey?: string;
 }
 
-export const chunkSetupLeg = (index: number, hex: Hex, data: Hex): SetupLeg => {
+export const chunkSetupLeg = (index: number, hex: Hex, data: Hex, chainId?: number): SetupLeg => {
   const bytes = (hex.length - 2) / 2;
-  return {calls: [data], gas: estimateChunkGasForBytes(bytes), label: `script chunk [${index}] (${bytes} bytes)`, kind: 'chunk', chunkBytes: [bytes]};
+  return {calls: [data], gas: estimateChunkGasForBytes(bytes, chainId), label: `script chunk [${index}] (${bytes} bytes)`, kind: 'chunk', chunkBytes: [bytes]};
 };
 export const schemaSetupLeg = (key: string, data: Hex): SetupLeg => ({
   calls: [data], gas: SETUP_LEG_GAS.schema, label: `param schema '${key}'`, kind: 'schema', schemaKey: key,
@@ -3765,9 +3774,9 @@ export const mintSetupLeg = (data: Hex): SetupLeg => ({calls: [data], gas: SETUP
  *  on-chain-URI as one atomic leg apiece (resume diffs them as one group too — see resume.ts's
  *  `planCoreLegs`). Mints are NOT included here: their shape differs by lane (721 whole-total vs
  *  EditionCode per-id vs a `--resume` shortfall) — every caller builds its own mint legs. */
-export function coreSetupLegs(legs: SetupLegsCore): {chunks: SetupLeg[]; config: SetupLeg[]} {
+export function coreSetupLegs(legs: SetupLegsCore, chainId?: number): {chunks: SetupLeg[]; config: SetupLeg[]} {
   return {
-    chunks: legs.chunks.map((c) => chunkSetupLeg(c.index, c.hex, c.data)),
+    chunks: legs.chunks.map((c) => chunkSetupLeg(c.index, c.hex, c.data, chainId)),
     config: [
       ...legs.schemas.map((s) => schemaSetupLeg(s.key, s.data)),
       ...(legs.deps.calls.length ? [depsSetupLeg(legs.deps.calls)] : []),
@@ -3785,24 +3794,32 @@ export function coreSetupLegs(legs: SetupLegsCore): {chunks: SetupLeg[]; config:
  * (to size `approvals`, before an owner is even known) and again later with the real calldata
  * produces the IDENTICAL batch shape both times — no drift between what's previewed and what's sent.
  */
-export function planCodeSetupBatches(groups: {chunks: SetupLeg[]; config: SetupLeg[]; mints: SetupLeg[]}): SetupLeg[][] {
+export function planCodeSetupBatches(
+  groups: {chunks: SetupLeg[]; config: SetupLeg[]; mints: SetupLeg[]},
+  opts: {chainId?: number} = {},
+): SetupLeg[][] {
   const all = [...groups.chunks, ...groups.config, ...groups.mints];
   if (all.length === 0) return [];
-  const oversized = all.find((leg) => leg.gas > MEASURED_ESTIMATE_GAS_ALLOWANCE);
+  const allowance = estimateGasAllowanceForChain(opts.chainId);
+  const budget = txGasBudgetForChain(opts.chainId);
+  const oversized = all.find((leg) => leg.gas > allowance);
   if (oversized) {
     throw new Error(
       `setup leg — ${oversized.label} — needs ~${oversized.gas.toLocaleString()} gas on its own, which exceeds the ` +
-        `~${MEASURED_ESTIMATE_GAS_ALLOWANCE.toLocaleString()} eth_estimateGas ceiling every transaction is bound by ` +
+        `~${allowance.toLocaleString()} eth_estimateGas ceiling every transaction is bound by ` +
         `(that RPC allowance is the binding constraint — not the higher block gas limit). No amount of batching can ` +
         `make ONE leg fit a transaction by itself — shrink it before deploying (a smaller chunk size, fewer items in ` +
         `this leg), then re-run.`,
     );
   }
   const total = all.reduce((g, l) => g + l.gas, 0);
-  if (total <= DEFAULT_TX_GAS_BUDGET) return [all]; // fits one tx — unchanged common-case behavior
-  return [...packCallsByGas(groups.chunks), ...packCallsByGas(groups.config), ...packCallsByGas(groups.mints)].filter(
-    (b) => b.length > 0,
-  );
+  if (total <= budget) return [all]; // fits one tx — unchanged common-case behavior
+  const packOpts = {chainId: opts.chainId, gasBudget: budget};
+  return [
+    ...packCallsByGas(groups.chunks, packOpts),
+    ...packCallsByGas(groups.config, packOpts),
+    ...packCallsByGas(groups.mints, packOpts),
+  ].filter((b) => b.length > 0);
 }
 
 /** Turn ordered setup-leg batches into the actual `prepareCodeSetup` transactions — rebuilding each
@@ -4425,10 +4442,14 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
   // it exists purely so `approvals`/`planSetupLegs` (and the dry-run prose) can report the REAL
   // transaction count before a deployer is even known, with zero risk of drifting from what
   // `preparedFor` below actually builds and sends.
-  const freshDeployBatches = planCodeSetupBatches({
-    ...coreSetupLegs(setupLegGroups(zeroAddress)),
-    mints: Array.from({length: setupMintCount}, () => mintSetupLeg('0x' as Hex)),
-  });
+  const setupBatchChainId = resolveChain(CHAIN).id;
+  const freshDeployBatches = planCodeSetupBatches(
+    {
+      ...coreSetupLegs(setupLegGroups(zeroAddress), setupBatchChainId),
+      mints: Array.from({length: setupMintCount}, () => mintSetupLeg('0x' as Hex)),
+    },
+    {chainId: setupBatchChainId},
+  );
   const approvals = 1 + freshDeployBatches.length; // deploy tx + however many gas-bounded setup batches
   // Ordered legs riding the setup (if any), for the plan object's `transactions.legs` — GROUP names,
   // not a literal per-transaction count (a group can span more than one batch — see deploy-plan.ts's
@@ -4510,10 +4531,13 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
   const cid = resolveChain(CHAIN).id;
   const codeTransactions = (owner: Address, clone: Address, salt: Hex): PreparedTx[] => {
     const g = setupLegGroups(owner);
-    const batches = planCodeSetupBatches({
-      ...coreSetupLegs(g),
-      mints: Array.from({length: setupMintCount}, () => mintSetupLeg(g.mints.data)),
-    });
+    const batches = planCodeSetupBatches(
+      {
+        ...coreSetupLegs(g, cid),
+        mints: Array.from({length: setupMintCount}, () => mintSetupLeg(g.mints.data)),
+      },
+      {chainId: cid},
+    );
     const setupTxs = codeSetupTxsFromBatches(batches, {contract: clone, chainId: cid, deps: deps.map((d) => d.display)});
     return [prepareDeploySeriesCode({factory, params: initParamsFor(owner, clone), salt, chainId: cid, clone}), ...setupTxs];
   };
@@ -4997,21 +5021,31 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     // Same gas-bounded batching a fresh deploy uses (`planCodeSetupBatches`) — a `--resume` whose
     // setup never landed AT ALL is missing exactly as much as a fresh deploy would have sent, so it
     // needs the identical split to clear the same `eth_estimateGas` ceiling.
-    const resumeBatches = planCodeSetupBatches({
-      chunks: missingChunkCalls.map((data, i) => {
-        const bytes = plan.sending.chunkBytes[i];
-        return {calls: [data], gas: estimateChunkGasForBytes(bytes), label: `script chunk [${plan.sending.chunkIndices[i]}] (${bytes} bytes)`, kind: 'chunk', chunkBytes: [bytes]} satisfies SetupLeg;
-      }),
-      config: [
-        ...missingSchemaCalls.map((data, i) => schemaSetupLeg(plan.sending.schemaKeys[i], data)),
-        ...(missingDepsCalls.length ? [depsSetupLeg(missingDepsCalls)] : []),
-        ...(missingUriCalls.length ? [uriSetupLeg(missingUriCalls)] : []),
-      ],
-      mints: missingMintCalls.map(mintSetupLeg),
-    });
+    const resumeChainId = resolveChain(CHAIN).id;
+    const resumeBatches = planCodeSetupBatches(
+      {
+        chunks: missingChunkCalls.map((data, i) => {
+          const bytes = plan.sending.chunkBytes[i];
+          return {
+            calls: [data],
+            gas: estimateChunkGasForBytes(bytes, resumeChainId),
+            label: `script chunk [${plan.sending.chunkIndices[i]}] (${bytes} bytes)`,
+            kind: 'chunk',
+            chunkBytes: [bytes],
+          } satisfies SetupLeg;
+        }),
+        config: [
+          ...missingSchemaCalls.map((data, i) => schemaSetupLeg(plan.sending.schemaKeys[i], data)),
+          ...(missingDepsCalls.length ? [depsSetupLeg(missingDepsCalls)] : []),
+          ...(missingUriCalls.length ? [uriSetupLeg(missingUriCalls)] : []),
+        ],
+        mints: missingMintCalls.map(mintSetupLeg),
+      },
+      {chainId: resumeChainId},
+    );
     const setupTxs = codeSetupTxsFromBatches(resumeBatches, {
       contract: target,
-      chainId: resolveChain(CHAIN).id,
+      chainId: resumeChainId,
       deps: plan.sending.deps ? deps.map((d) => d.display) : [],
     });
     // `transactions.legs` names WHICH groups ride the setup, from the same `plan.sending` flags that
@@ -5719,7 +5753,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
   // identical `.gas` sequence ⇒ identical split (see `planCodeSetupBatches`'s own doc for why that
   // can never drift).
   const chunkLegs: SetupLeg[] = scriptChunks.map((chunk, i) =>
-    chunkSetupLeg(i, chunk, encodeFunctionData({abi: seriesCodeAbi, functionName: 'setScriptChunk', args: [BigInt(i), chunk]})),
+    chunkSetupLeg(i, chunk, encodeFunctionData({abi: seriesCodeAbi, functionName: 'setScriptChunk', args: [BigInt(i), chunk]}), chainId),
   );
   const depCallsForEdition = dependencySetupCalls(deps, depRegistry);
   const configLegs: SetupLeg[] = [
@@ -5740,10 +5774,13 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
     );
   // `owner` is irrelevant to the batch SHAPE (see the comment above), so `zeroAddress` here is a
   // placeholder used purely to size `approvals` before a deployer is known — never sent.
-  const editionSetupBatches = planCodeSetupBatches({chunks: chunkLegs, config: configLegs, mints: mintLegsFor(zeroAddress)});
+  const editionSetupBatches = planCodeSetupBatches(
+    {chunks: chunkLegs, config: configLegs, mints: mintLegsFor(zeroAddress)},
+    {chainId},
+  );
   const codeTransactions = (owner: Address, clone: Address, salt: Hex): PreparedTx[] => {
     const setupTxs = codeSetupTxsFromBatches(
-      planCodeSetupBatches({chunks: chunkLegs, config: configLegs, mints: mintLegsFor(owner)}),
+      planCodeSetupBatches({chunks: chunkLegs, config: configLegs, mints: mintLegsFor(owner)}, {chainId}),
       {contract: clone, chainId, deps: deps.map((d) => d.display)},
     );
     return [prepareDeployEditionCode({factory, params: initParamsFor(owner, clone), salt, chainId, clone}), ...setupTxs];

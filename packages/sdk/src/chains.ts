@@ -1,4 +1,15 @@
-import {arbitrum, arbitrumSepolia, base, baseSepolia, mainnet, robinhood, robinhoodTestnet, sepolia} from 'viem/chains';
+import {
+  arbitrum,
+  arbitrumSepolia,
+  base,
+  baseSepolia,
+  mainnet,
+  robinhood,
+  robinhoodTestnet,
+  sepolia,
+  tempo,
+  tempoModerato,
+} from 'viem/chains';
 import type {Chain} from 'viem';
 import {CHAIN_SUPPORT, CHAIN_SUPPORT_REGISTRY, isChainSelectable} from './chain-support.js';
 import {readEnv} from './util.js';
@@ -17,6 +28,8 @@ export const CHAINS: Record<string, Chain> = {
   robinhood,
   ethereum: mainnet,
   arbitrum,
+  'tempo-moderato': tempoModerato,
+  tempo,
 };
 
 for (const support of CHAIN_SUPPORT) {
@@ -56,6 +69,8 @@ const DEFAULT_RPC_URLS: Record<string, readonly string[]> = {
   base: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'],
   ethereum: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org'],
   arbitrum: ['https://arb1.arbitrum.io/rpc', 'https://arbitrum-one-rpc.publicnode.com'],
+  'tempo-moderato': ['https://rpc.moderato.tempo.xyz'],
+  tempo: ['https://rpc.tempo.xyz'],
 };
 
 export interface RuntimeRpcEndpoint {

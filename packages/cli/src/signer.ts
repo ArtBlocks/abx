@@ -6,11 +6,13 @@ import {writeFileSync, renameSync, rmSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {
   chainSupportByKey,
+  isTempoChainId,
   makeHotSender,
   makePublicClient,
   makeWalletClient,
   pinGas,
   resolveChain,
+  resolveTempoFeeToken,
   runPrepared,
   sleep,
   waitForCodeAt,
@@ -106,6 +108,15 @@ export function assertHotWriteApproved(chainKey: string, yes?: boolean): void {
  * never describe gas as free unless the shared chain registry explicitly marks the network testnet. */
 export function walletFundingGuidance(chainKey: string): string[] {
   const chain = resolveChain(chainKey);
+  if (isTempoChainId(chain.id)) {
+    const env = chainSupportByKey(chainKey)?.environment;
+    return [
+      env === 'testnet'
+        ? `Use a wallet holding TIP-20 pathUSD (or your FeeManager fee token) on ${chain.name} — native ETH is not used for gas.`
+        : `Use a wallet holding enough TIP-20 pathUSD (or your FeeManager fee token) on ${chain.name}. This spends real funds.`,
+      `${faucetHint(chainKey)}.`,
+    ];
+  }
   if (chainSupportByKey(chainKey)?.environment === 'testnet') {
     return [
       `Use a wallet holding a little ${chain.name} ETH for gas — this is free test ETH, not real money.`,
@@ -416,7 +427,13 @@ export async function openWalletSession(opts: WalletSessionOptions): Promise<Wal
   // Hex value (a txHash or a signature); only one item is ever in flight.
   // `tx` carries an optional resolved `gas` (hex) the CLI pinned for this item — the page forwards it
   // to `eth_sendTransaction` rather than letting the wallet estimate. See send() below.
-  let current: {index: number; kind: 'tx' | 'msg'; tx?: PreparedTx & {gas?: Hex}; msg?: {messageHex: Hex; summary: string}; consumed: boolean} | null = null;
+  let current: {
+    index: number;
+    kind: 'tx' | 'msg';
+    tx?: PreparedTx & {gas?: Hex; feeToken?: Address};
+    msg?: {messageHex: Hex; summary: string};
+    consumed: boolean;
+  } | null = null;
   let pendingResolve: ((value: Hex) => void) | null = null;
   let pendingReject: ((e: Error) => void) | null = null;
   let index = 0;
@@ -568,7 +585,25 @@ export async function openWalletSession(opts: WalletSessionOptions): Promise<Wal
         const gas = opts.expectedSigner
           ? await pinGas(publicClient, {from: opts.expectedSigner, to: tx.to, data: tx.data, value: tx.value, gasFloor: tx.gasFloor}).catch(() => undefined)
           : undefined;
-        current = {index, kind: 'tx', tx: gas === undefined ? tx : {...tx, gas: `0x${gas.toString(16)}` as Hex}, consumed: false};
+        let feeToken: Address | undefined;
+        if (isTempoChainId(chain.id)) {
+          const value = tx.value && tx.value !== '0x0' ? BigInt(tx.value) : 0n;
+          if (value > 0n) {
+            throw new Error(
+              'Tempo rejects native-value payments (CALLVALUE is always 0). Use a free mint or an ERC-20 sale.',
+            );
+          }
+          feeToken = await resolveTempoFeeToken(publicClient, signer);
+        }
+        current = {
+          index,
+          kind: 'tx',
+          tx: {
+            ...(gas === undefined ? tx : {...tx, gas: `0x${gas.toString(16)}` as Hex}),
+            ...(feeToken ? {feeToken} : {}),
+          },
+          consumed: false,
+        };
         console.log(`  ${dim(`tx ${opts.total ? `${index}/${opts.total}` : index}:`)} ${tx.summary} ${dim('— approve in your wallet …')}`);
         const txHash = await new Promise<Hex>((resolve, reject) => {
           pendingResolve = resolve;
@@ -842,6 +877,8 @@ $('sign').onclick = async () => {
       // a node lagging behind the deploy block send ~200k for a call needing ~941k, and the on-chain
       // content write reverts DeploymentFailed(). The user can still edit it in the wallet UI.
       if (curTx.gas) params.gas = curTx.gas;
+      // Tempo pays fees in TIP-20; wallets that understand the Tempo envelope accept feeToken here.
+      if (curTx.feeToken) params.feeToken = curTx.feeToken;
       const txHash = await window.ethereum.request({method:'eth_sendTransaction', params:[params]});
       await sessionFetch('/signed', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({index: curIndex, txHash})});
       statusSent(txHash);

@@ -90,6 +90,23 @@ test('pinGas: the floor is bare code deposit, with no padding that could be mist
   assert.equal(gas, (712_600n * 125n) / 100n);
 });
 
+test('pinGas: Tempo clamps buffered estimates to the 30M chain cap', async () => {
+  const raw = 28_000_000n; // ×1.25 = 35M, above Tempo's hard cap
+  const {client} = clientSeq(raw);
+  (client as {chain?: {id: number}}).chain = {id: 42_431};
+  const gas = await pinGas(client, {from: FROM, to: TO, data: DATA});
+  assert.equal(gas, 30_000_000n);
+});
+
+test('pinGas: Tempo refuses when the raw estimate already exceeds 30M', async () => {
+  const {client} = clientSeq(30_000_001n);
+  (client as {chain?: {id: number}}).chain = {id: 4_217};
+  await assert.rejects(
+    () => pinGas(client, {from: FROM, to: TO, data: DATA}),
+    /exceeds the 30000000 chain cap/,
+  );
+});
+
 // ── makeHotSender ─────────────────────────────────────────────────────────────
 // A mock wallet/public client pair, following the `clientSeq` mocking style above: only the
 // methods `makeHotSender` actually calls are implemented, cast through `unknown` like the rest of

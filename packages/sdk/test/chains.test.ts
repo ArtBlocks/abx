@@ -23,6 +23,8 @@ test('chain registry separates recognized networks from selectable networks', ()
     'robinhood',
     'ethereum',
     'arbitrum',
+    'tempo-moderato',
+    'tempo',
   ]);
   assert.deepEqual(KNOWN_CHAIN_KEYS, [
     'base-sepolia',
@@ -35,6 +37,12 @@ test('chain registry separates recognized networks from selectable networks', ()
     'arbitrum',
   ]);
   assert.equal(CHAIN_SUPPORT.filter(isChainSelectable).length, 8);
+  assert.equal(chainSupportByKey('tempo-moderato')?.supportLevel, 'disabled');
+  assert.equal(chainSupportByKey('tempo')?.supportLevel, 'disabled');
+  assert.equal(chainSupportByKey('tempo-moderato')?.contractStatus, 'not-deployed');
+  assert.equal(chainSupportByKey('tempo')?.contractStatus, 'not-deployed');
+  assert.equal(chainSupportByKey('tempo-moderato')?.pairedChain, 'tempo');
+  assert.equal(chainSupportByKey('tempo')?.pairedChain, 'tempo-moderato');
   assert.equal(chainSupportByKey('robinhood-testnet')?.contractStatus, 'deployed');
   assert.equal(chainSupportByKey('robinhood-testnet')?.supportLevel, 'experimental');
   assert.equal(chainSupportByKey('arbitrum-sepolia')?.contractStatus, 'deployed');
@@ -90,6 +98,13 @@ test('Robinhood Chain has a keyless default RPC for beta access', () => {
     'https://rpc.mainnet.chain.robinhood.com',
     'https://robinhood-rpc.publicnode.com',
   ]);
+});
+
+test('Tempo networks have keyless default RPCs while remaining disabled', () => {
+  assert.deepEqual(resolveRpcUrls('tempo-moderato'), ['https://rpc.moderato.tempo.xyz']);
+  assert.deepEqual(resolveRpcUrls('tempo'), ['https://rpc.tempo.xyz']);
+  assert.equal(isChainSelectable(chainSupportByKey('tempo-moderato')!), false);
+  assert.equal(isChainSelectable(chainSupportByKey('tempo')!), false);
 });
 
 test('redactRpcUrlsInText removes credential-bearing configured endpoints from upstream errors', () => {

@@ -24,6 +24,7 @@ import type {Account, Address, Hex, PublicClient, TransactionReceipt, WalletClie
 import type {PreparedTx} from './ops.js';
 import {GasEstimateBelowFloorError, TxRevertedError} from './errors.js';
 import {waitForTransactionReceiptResilient} from './clients.js';
+import {isTempoChainId, resolveTempoFeeToken, TEMPO_PIN_GAS_CAP} from './tempo-policy.js';
 
 /**
  * Wait until `address` has code from THIS client's point of view. A deploy receipt proves the
@@ -81,8 +82,19 @@ export async function pinGas(
         data: tx.data,
         ...(tx.value && tx.value !== '0x0' ? {value: BigInt(tx.value)} : {}),
       });
-      // Plausible (or nothing provable to check it against) → trust it.
-      if (estimate >= floor) return (estimate * 125n) / 100n;
+      // Plausible (or nothing provable to check it against) → trust it, with Tempo's hard cap.
+      if (estimate >= floor) {
+        const buffered = (estimate * 125n) / 100n;
+        if (isTempoChainId(client.chain?.id)) {
+          if (estimate > TEMPO_PIN_GAS_CAP) {
+            throw new Error(
+              `Tempo gas estimate ${estimate} exceeds the ${TEMPO_PIN_GAS_CAP} chain cap — refusing to send.`,
+            );
+          }
+          return buffered > TEMPO_PIN_GAS_CAP ? TEMPO_PIN_GAS_CAP : buffered;
+        }
+        return buffered;
+      }
       lastEstimate = estimate;
     } catch (err) {
       lastError = err;
@@ -176,16 +188,29 @@ export function makeHotSender(args: {
     if (sent > 0 && tx.to) await waitForCodeAt(publicClient, tx.to);
     const gas = await pinGas(publicClient, {from: account.address, to: tx.to, data: tx.data, value: tx.value, gasFloor: tx.gasFloor});
 
+    const chainId = publicClient.chain?.id ?? wallet.chain?.id;
+    const value = tx.value && tx.value !== '0x0' ? BigInt(tx.value) : undefined;
+    let feeToken: Address | undefined;
+    if (isTempoChainId(chainId)) {
+      if (value && value > 0n) {
+        throw new Error(
+          'Tempo rejects native-value payments (CALLVALUE is always 0). Use a free mint or an ERC-20 sale.',
+        );
+      }
+      feeToken = await resolveTempoFeeToken(publicClient, account.address);
+    }
+
     notify({kind: 'sending', tx});
     const hash = await wallet.sendTransaction({
       to: tx.to ?? undefined,
       data: tx.data,
-      value: tx.value && tx.value !== '0x0' ? BigInt(tx.value) : undefined,
+      value,
       account,
       chain: wallet.chain,
       nonce,
       gas,
-    });
+      ...(feeToken ? {feeToken} : {}),
+    } as Parameters<WalletClient['sendTransaction']>[0]);
     nonce += 1;
     sent += 1;
     notify({kind: 'submitted', hash, tx});

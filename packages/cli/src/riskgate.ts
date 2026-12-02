@@ -22,10 +22,14 @@ import {createInterface} from 'node:readline';
 import {
   assertChainId,
   envSigningKey,
+  formatTempoFeeCost,
+  isTempoChainId,
   makePublicClient,
   pinGas,
+  readTempoFeeTokenBalance,
   seriesCodeAbi,
   editionCodeAbi,
+  tempoFeeCostInToken,
   GasEstimateBelowFloorError,
   type Address,
   type PreparedTx,
@@ -297,6 +301,47 @@ async function simulateDryRun(
   // On every user-paid lane, what's left is whether the signer can actually PAY for it. This is the
   // check that was missing entirely: a preview that never compares cost against balance is asserting
   // an outcome it has not earned.
+  const value = prepared.value && prepared.value !== '0x0' ? BigInt(prepared.value) : 0n;
+  if (isTempoChainId(client.chain?.id)) {
+    if (value > 0n) {
+      const reason =
+        'Tempo rejects native-value payments (CALLVALUE is always 0). Use a free mint or an ERC-20 sale.';
+      if (narrate) {
+        console.log(`    ${dim(label)} ${C.orange}✗ would FAIL${C.reset} — ${reason}`);
+      }
+      return {status: 'would-revert', reason};
+    }
+    let gasPrice: bigint;
+    let feeToken: Address;
+    let balance: bigint;
+    let decimals: number;
+    try {
+      gasPrice = await client.getGasPrice();
+      ({token: feeToken, balance, decimals} = await readTempoFeeTokenBalance(client, expectedSigner));
+    } catch (err) {
+      return unknown(`the call would succeed, but the Tempo fee-token cost could not be priced (${revertReason(err)})`);
+    }
+    const costUsd = formatTempoFeeCost(gas, gasPrice);
+    const costInToken = tempoFeeCostInToken(gas, gasPrice, decimals);
+    const priced = {estimatedGas: gas.toString(), estimatedCostWei: costInToken.toString(), balanceWei: balance.toString()};
+    if (balance < costInToken) {
+      const reason =
+        `insufficient fee-token funds — this send needs ≈${costUsd} (fee token ${feeToken}) but ${expectedSigner} holds only ` +
+        `${balance.toString()} token units — short by ${(costInToken - balance).toString()} units.`;
+      if (narrate) {
+        console.log(`    ${dim(label)} ${C.orange}✗ would FAIL${C.reset} — ${reason}`);
+        console.log(`    ${dim(''.padEnd(12))} ${dim('sending this now would run out of fee-token funds before it lands.')}`);
+      }
+      return {status: 'would-revert', reason, ...priced};
+    }
+    if (narrate) {
+      console.log(
+        `    ${dim(label)} ${C.green}✓${C.reset} would succeed ${dim(`(≈${gas} gas, ≈${costUsd} — signer holds ${balance.toString()} units of ${feeToken})`)}`,
+      );
+    }
+    return {status: 'would-succeed', ...priced};
+  }
+
   let gasPrice: bigint;
   let balance: bigint;
   try {
@@ -306,7 +351,6 @@ async function simulateDryRun(
     // a bare "would succeed" that quietly drops the affordability question it was just asked.
     return unknown(`the call would succeed, but the cost to send it could not be priced (${revertReason(err)})`);
   }
-  const value = prepared.value && prepared.value !== '0x0' ? BigInt(prepared.value) : 0n;
   const cost = gas * gasPrice + value;
   const priced = {estimatedGas: gas.toString(), estimatedCostWei: cost.toString(), balanceWei: balance.toString()};
 
