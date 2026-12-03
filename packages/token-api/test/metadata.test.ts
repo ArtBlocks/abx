@@ -363,3 +363,51 @@ test('the contract surface applies the same rule', async () => {
   assert.equal(unnamed.name, ADDR);
   assert.match(provOf(unnamed, 'name').note, /returned no value/);
 });
+
+// ── the collection `image` ─────────────────────────────────────────────────────
+// A collection-scope `image` is the collection's own art. `contractURI` used to ignore it whenever
+// any token carried an `image` field, and showed that token's image instead. It now wins, and
+// on-chain bytes are linked through this node's collection data route rather than any one token's.
+
+const collectionDataRoute = (f: string) => `http://node/c/11155111/${ADDR}/data/${f}`;
+const tokenImage = (tokenId: string) => `http://node/t/11155111/${ADDR}/${tokenId}/image`;
+
+test('a set inline collection image wins over token images, linked through the collection data route', async () => {
+  const state = project([field('image', R.inline, '<svg>collection</svg>')], {
+    tokens: [token('0', [field('image', R.inline, '<svg>token 0</svg>')]), token('1', [field('image', R.url, 'https://host/1.png')])],
+  });
+  const json = await buildContractMetadata(client, state, 'http://node', 11155111);
+  assert.equal(json.image, collectionDataRoute('image'));
+  assert.notEqual(json.image, tokenImage('0'));
+  assert.equal(provOf(json, 'image').source, 'inline');
+  assert.doesNotMatch(provOf(json, 'image').note, /\[collection\]/, 'the collection is the primary scope here');
+});
+
+test('a reader or renderer collection image takes the same data route', async () => {
+  const reader = {field: 'image', representation: R.reader, value: encodeAbiParameters([{type: 'address'}, {type: 'address'}], [ADDR, ADDR])} as never;
+  for (const entry of [reader, rendererField('image')]) {
+    const json = await buildContractMetadata(client, project([entry], {tokens: [token('0', [field('image', R.url, 'https://host/0.png')])]}), 'http://node', 11155111);
+    assert.equal(json.image, collectionDataRoute('image'));
+    assert.equal(provOf(json, 'image').status, 'on-chain');
+  }
+});
+
+test('a url collection image is emitted as its locator', async () => {
+  const state = project([field('image', R.url, 'https://host/collection.png')], {tokens: [token('0', [field('image', R.url, 'https://host/0.png')])]});
+  const json = await buildContractMetadata(client, state, 'http://node', 11155111);
+  assert.equal(json.image, 'https://host/collection.png');
+  assert.equal(provOf(json, 'image').source, 'url');
+});
+
+test('no collection image keeps the representative token (first with an image field)', async () => {
+  const state = project([], {tokens: [token('0'), token('1', [field('image', R.url, 'https://host/1.png')])]});
+  const json = await buildContractMetadata(client, state, 'http://node', 11155111);
+  assert.equal(json.image, 'https://host/1.png');
+});
+
+test('a url-template collection image keeps the representative token (it is a per-token directory)', async () => {
+  const state = project([field('image', R.urlTemplate, 'https://cdn/x/{id}.png')], {tokens: [token('0'), token('1')]});
+  const json = await buildContractMetadata(client, state, 'http://node', 11155111);
+  assert.equal(json.image, 'https://cdn/x/0.png');
+  assert.equal(provOf(json, 'image').source, 'url-template');
+});
