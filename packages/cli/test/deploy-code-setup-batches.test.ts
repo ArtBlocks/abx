@@ -20,6 +20,7 @@ import {
   TEMPO_ESTIMATE_GAS_ALLOWANCE,
   TEMPO_TX_GAS_BUDGET,
   estimateChunkGasForBytes,
+  txGasBudgetForChain,
 } from '@artblocks/abx-sdk';
 import {
   chunkSetupLeg,
@@ -138,6 +139,21 @@ test('planCodeSetupBatches: Tempo allowance accepts a 22KB chunk that the defaul
   assert.ok(total > TEMPO_TX_GAS_BUDGET);
   const batches = planCodeSetupBatches({chunks: two, config: [], mints: []}, {chainId: tempoId});
   assert.ok(batches.length > 1);
+});
+
+test('planCodeSetupBatches: Sepolia state gas splits a 30KB script the legacy schedule would send as one ~47M setup', () => {
+  const sepolia = 11_155_111;
+  const legs = (chainId?: number) => ({
+    chunks: [22_000, 8_000].map((n, i) => chunkSetupLeg(i, hexOfBytes(n), toHex(new Uint8Array([i])), chainId)),
+    config: [schemaSetupLeg('palette', '0xbb', chainId)],
+    mints: [mintSetupLeg('0xcc', chainId)],
+  });
+  assert.equal(planCodeSetupBatches(legs()).length, 1, 'sanity: legacy pricing fits one transaction');
+  const batches = planCodeSetupBatches(legs(sepolia), {chainId: sepolia});
+  assert.ok(batches.length > 1);
+  for (const batch of batches) {
+    assert.ok(batch.reduce((g, l) => g + l.gas, 0) <= txGasBudgetForChain(sepolia));
+  }
 });
 
 test('codeSetupTxsFromBatches: rebuilds each batch\'s own chunk/schema/dependency/on-chain-URI labeling', () => {

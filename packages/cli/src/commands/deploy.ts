@@ -46,7 +46,8 @@ import {
   assertChainId,
   checkRegistryDeps,
   dependencySetupCalls,
-  SETUP_LEG_GAS,
+  setupLegGas,
+  gasPolicyForChain,
   estimateChunkGasForBytes,
   estimateGasAllowanceForChain,
   packCallsByGas,
@@ -191,6 +192,7 @@ import {
   gatewayContractFields,
   servingGateway,
   computeContentPlan,
+  primeGasSchedule,
   envStagingSender,
   parseCompress,
   parseSeedSourceValue,
@@ -1200,6 +1202,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   // bytes read here for the tx-count math, hashed/typed locally (no chain read) — never re-derived
   // at the emit site below.
   let planImageFile: DeployPlanImageFile | null = null;
+  if (onchainImage) await primeGasSchedule();
   const approvals = onchainImage
     ? (() => {
         const bytes = readFileSync(resolvePath(flags.image as string));
@@ -1864,6 +1867,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
   // Also captures `custody.image` file metadata — see the 1/1 twin's identical
   // local for why it's computed here rather than re-derived at the emit site.
   let planImageFile: DeployPlanImageFile | null = null;
+  if (onchainImage) await primeGasSchedule();
   const approvals = onchainImage
     ? (() => {
         const bytes = readFileSync(resolvePath(flags.image as string));
@@ -2365,6 +2369,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
   // Settle every file's `abx_image_type` now, so an unstorable file is refused on the dry run and
   // before the first staging tx rather than midway through the batch.
   if (onchainImage) for (const {path} of tokenPaths) storedImageTypeFor(readFileSync(path), path);
+  if (onchainImage) await primeGasSchedule();
   const approvals = onchainImage
     ? tokenPaths.reduce((n, {path}) => {
         const plan = computeContentPlan(readFileSync(path), compress).plan;
@@ -3052,6 +3057,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
   // Settle every file's `abx_image_type` now, so an unstorable file is refused on the dry run and
   // before the first staging tx rather than midway through the batch.
   if (onchainImage) for (const {path} of tokenPaths) storedImageTypeFor(readFileSync(path), path);
+  if (onchainImage) await primeGasSchedule();
   const approvals = onchainImage
     ? tokenPaths.reduce((n, {path}) => {
         const plan = computeContentPlan(readFileSync(path), compress).plan;
@@ -3722,9 +3728,10 @@ export const DEPLOY_SERIES_EDITION_FLAGS = new Set<string>([...DEPLOY_SERIES_FLA
 // A code project's post-deploy setup (script chunks + PostParam schemas + dependency declarations +
 // on-chain-URI legs + reserve mints) used to ride ONE atomic multicall. A 60KB script (3 chunks)
 // produced a setup transaction wanting 17,307,586 gas against the ~16,777,216 (2^24)
-// `eth_estimateGas` ceiling (`MEASURED_ESTIMATE_GAS_ALLOWANCE`) — NOT the block gas limit (Sepolia's
-// is 30M+) — and failed with a useless "gas limit too high", leaving a verifiably half-configured
-// contract on chain.
+// `eth_estimateGas` ceiling (`MEASURED_ESTIMATE_GAS_ALLOWANCE`) — NOT the block gas limit — and
+// failed with a useless "gas limit too high", leaving a verifiably half-configured contract on
+// chain. The ceiling and budget are per gas schedule (`gasPolicyForChain`): Glamsterdam-priced
+// Sepolia answers estimates up to ~50M, while its state gas makes every chunk ~6.5× costlier.
 //
 // The fix below splits the setup into gas-bounded transactions, ORDERED: every script-chunk batch,
 // then every config (schema/dependency/on-chain-URI) batch, then every mint batch — NEVER mixed.
@@ -3758,16 +3765,22 @@ export const chunkSetupLeg = (index: number, hex: Hex, data: Hex, chainId?: numb
   const bytes = (hex.length - 2) / 2;
   return {calls: [data], gas: estimateChunkGasForBytes(bytes, chainId), label: `script chunk [${index}] (${bytes} bytes)`, kind: 'chunk', chunkBytes: [bytes]};
 };
-export const schemaSetupLeg = (key: string, data: Hex): SetupLeg => ({
-  calls: [data], gas: SETUP_LEG_GAS.schema, label: `param schema '${key}'`, kind: 'schema', schemaKey: key,
+export const schemaSetupLeg = (key: string, data: Hex, chainId?: number): SetupLeg => ({
+  calls: [data], gas: setupLegGas('schema', chainId), label: `param schema '${key}'`, kind: 'schema', schemaKey: key,
 });
-export const depsSetupLeg = (calls: Hex[]): SetupLeg => ({
-  calls, gas: calls.length * SETUP_LEG_GAS.dependency, label: `${calls.length} dependency declaration(s)`, kind: 'deps',
+export const depsSetupLeg = (calls: Hex[], chainId?: number): SetupLeg => ({
+  calls, gas: calls.length * setupLegGas('dependency', chainId), label: `${calls.length} dependency declaration(s)`, kind: 'deps',
 });
-export const uriSetupLeg = (calls: Hex[]): SetupLeg => ({
-  calls, gas: calls.length * SETUP_LEG_GAS.onchainUri, label: 'on-chain URI wiring', kind: 'uri',
+export const uriSetupLeg = (calls: Hex[], chainId?: number): SetupLeg => ({
+  calls, gas: calls.length * setupLegGas('onchainUri', chainId), label: 'on-chain URI wiring', kind: 'uri',
 });
-export const mintSetupLeg = (data: Hex): SetupLeg => ({calls: [data], gas: SETUP_LEG_GAS.mint, label: 'reserve mint', kind: 'mint'});
+export const mintSetupLeg = (data: Hex, chainId?: number): SetupLeg => ({calls: [data], gas: setupLegGas('mint', chainId), label: 'reserve mint', kind: 'mint'});
+
+/** Pre-send fee-guidance heuristic for the factory deploy transaction, when no RPC estimate exists. */
+function factoryGasHeuristic(chainId: number, fieldBytes: number, foldedMints = 0): bigint {
+  const policy = gasPolicyForChain(chainId);
+  return BigInt(250_000 * policy.storageScale + policy.codeDepositGasPerByte * fieldBytes + foldedMints * setupLegGas('mint', chainId));
+}
 
 /** `SetupLegsCore` (resume.ts's id-agnostic four leg groups, shared by both 721 and EditionCode) →
  *  the gas-batching shape above — schemas individually (resume diffs them per-key too), deps and
@@ -3778,9 +3791,9 @@ export function coreSetupLegs(legs: SetupLegsCore, chainId?: number): {chunks: S
   return {
     chunks: legs.chunks.map((c) => chunkSetupLeg(c.index, c.hex, c.data, chainId)),
     config: [
-      ...legs.schemas.map((s) => schemaSetupLeg(s.key, s.data)),
-      ...(legs.deps.calls.length ? [depsSetupLeg(legs.deps.calls)] : []),
-      ...(legs.uri.calls.length ? [uriSetupLeg(legs.uri.calls)] : []),
+      ...legs.schemas.map((s) => schemaSetupLeg(s.key, s.data, chainId)),
+      ...(legs.deps.calls.length ? [depsSetupLeg(legs.deps.calls, chainId)] : []),
+      ...(legs.uri.calls.length ? [uriSetupLeg(legs.uri.calls, chainId)] : []),
     ],
   };
 }
@@ -4442,11 +4455,12 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
   // it exists purely so `approvals`/`planSetupLegs` (and the dry-run prose) can report the REAL
   // transaction count before a deployer is even known, with zero risk of drifting from what
   // `preparedFor` below actually builds and sends.
+  await primeGasSchedule();
   const setupBatchChainId = resolveChain(CHAIN).id;
   const freshDeployBatches = planCodeSetupBatches(
     {
       ...coreSetupLegs(setupLegGroups(zeroAddress), setupBatchChainId),
-      mints: Array.from({length: setupMintCount}, () => mintSetupLeg('0x' as Hex)),
+      mints: Array.from({length: setupMintCount}, () => mintSetupLeg('0x' as Hex, setupBatchChainId)),
     },
     {chainId: setupBatchChainId},
   );
@@ -4534,7 +4548,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     const batches = planCodeSetupBatches(
       {
         ...coreSetupLegs(g, cid),
-        mints: Array.from({length: setupMintCount}, () => mintSetupLeg(g.mints.data)),
+        mints: Array.from({length: setupMintCount}, () => mintSetupLeg(g.mints.data, cid)),
       },
       {chainId: cid},
     );
@@ -4637,8 +4651,11 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     );
     info(`approvals   ${approvals} wallet approval(s)`); // TX signatures only; the same number the tx-count line above implies
     // Keep the heuristic for wallet-less previews and for chains outside the Base rollout.
-    const factoryGas = 250_000n + 200n * BigInt(contractFields.reduce((bytes, field) => bytes + (field.value.length - 2) / 2, 0)) +
-      BigInt(foldIntoInit ? mintCount : 0) * 65_000n;
+    const factoryGas = factoryGasHeuristic(
+      chainId,
+      contractFields.reduce((bytes, field) => bytes + (field.value.length - 2) / 2, 0),
+      foldIntoInit ? mintCount : 0,
+    );
     const setupGas = codeSetupGas(freshDeployBatches);
     const planEstimate = await previewCodeDeployFees(publicClient, {
       chainId, lane, deployer, salt, predicted, requiresUpload: !!dirUpload,
@@ -5021,6 +5038,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     // Same gas-bounded batching a fresh deploy uses (`planCodeSetupBatches`) — a `--resume` whose
     // setup never landed AT ALL is missing exactly as much as a fresh deploy would have sent, so it
     // needs the identical split to clear the same `eth_estimateGas` ceiling.
+    await primeGasSchedule();
     const resumeChainId = resolveChain(CHAIN).id;
     const resumeBatches = planCodeSetupBatches(
       {
@@ -5035,11 +5053,11 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
           } satisfies SetupLeg;
         }),
         config: [
-          ...missingSchemaCalls.map((data, i) => schemaSetupLeg(plan.sending.schemaKeys[i], data)),
-          ...(missingDepsCalls.length ? [depsSetupLeg(missingDepsCalls)] : []),
-          ...(missingUriCalls.length ? [uriSetupLeg(missingUriCalls)] : []),
+          ...missingSchemaCalls.map((data, i) => schemaSetupLeg(plan.sending.schemaKeys[i], data, resumeChainId)),
+          ...(missingDepsCalls.length ? [depsSetupLeg(missingDepsCalls, resumeChainId)] : []),
+          ...(missingUriCalls.length ? [uriSetupLeg(missingUriCalls, resumeChainId)] : []),
         ],
-        mints: missingMintCalls.map(mintSetupLeg),
+        mints: missingMintCalls.map((data) => mintSetupLeg(data, resumeChainId)),
       },
       {chainId: resumeChainId},
     );
@@ -5752,6 +5770,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
   // `approvals`/`planSetupLegs` now and to build the real transactions in `preparedFor` below —
   // identical `.gas` sequence ⇒ identical split (see `planCodeSetupBatches`'s own doc for why that
   // can never drift).
+  await primeGasSchedule();
   const chunkLegs: SetupLeg[] = scriptChunks.map((chunk, i) =>
     chunkSetupLeg(i, chunk, encodeFunctionData({abi: seriesCodeAbi, functionName: 'setScriptChunk', args: [BigInt(i), chunk]}), chainId),
   );
@@ -5761,16 +5780,17 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
       schemaSetupLeg(
         s.key,
         encodeFunctionData({abi: seriesCodeAbi, functionName: 'setParamSchema', args: [encodeTag(s.key), s.paramType, s.auth, s.authAddress, s.lockAfter, s.min, s.max, s.selectOptions]}),
+        chainId,
       ),
     ),
-    ...(depCallsForEdition.length ? [depsSetupLeg(depCallsForEdition)] : []),
-    ...(onchainUriLegs.length ? [uriSetupLeg(onchainUriLegs)] : []),
+    ...(depCallsForEdition.length ? [depsSetupLeg(depCallsForEdition, chainId)] : []),
+    ...(onchainUriLegs.length ? [uriSetupLeg(onchainUriLegs, chainId)] : []),
   ];
   // Reserve mints: one `mint(to, id, amount)` per premint id — the edition twin of the 721 lane's N
   // identical `mint(owner)` calls, one id finer (a specific amount of copies, not just "one").
   const mintLegsFor = (owner: Address): SetupLeg[] =>
     Array.from({length: mintCount}, (_, id) =>
-      mintSetupLeg(encodeFunctionData({abi: oneOfOneEditionAbi, functionName: 'mint', args: [owner, BigInt(id), mintAmount]})),
+      mintSetupLeg(encodeFunctionData({abi: oneOfOneEditionAbi, functionName: 'mint', args: [owner, BigInt(id), mintAmount]}), chainId),
     );
   // `owner` is irrelevant to the batch SHAPE (see the comment above), so `zeroAddress` here is a
   // placeholder used purely to size `approvals` before a deployer is known — never sent.
@@ -5850,7 +5870,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
       ? await previewCodeDeployFees(publicClient, {
           chainId, lane, deployer, salt, predicted, requiresUpload: !!dirUpload,
           requiresRenderer: onChainUri && metadataRenderer === zeroAddress,
-          factoryGas: 250_000n + 200n * BigInt(contractFields.reduce((bytes, field) => bytes + (field.value.length - 2) / 2, 0)),
+          factoryGas: factoryGasHeuristic(chainId, contractFields.reduce((bytes, field) => bytes + (field.value.length - 2) / 2, 0)),
           setupGas: codeSetupGas(editionSetupBatches), prepare: codeTransactions,
         })
       : {ethApprox: null, gasApprox: null};

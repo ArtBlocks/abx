@@ -44,6 +44,7 @@
     "check:publish-drift": "node scripts/check-publish-drift.mjs",
     "check:hygiene": "node scripts/check-repo-hygiene.mjs",
     "check:audit": "node scripts/check-production-audit.mjs",
+    "check:gas-schedules": "node --import tsx scripts/check-gas-schedules.ts",
     "test:e2e": "bash scripts/e2e-remote-resolver.sh",
     "test:e2e:wallet": "bash scripts/e2e-wallet-sign.sh",
     "sandbox": "bash scripts/sandbox.sh",

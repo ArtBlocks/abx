@@ -24,7 +24,8 @@ import type {Account, Address, Hex, PublicClient, TransactionReceipt, WalletClie
 import type {PreparedTx} from './ops.js';
 import {GasEstimateBelowFloorError, TxRevertedError} from './errors.js';
 import {waitForTransactionReceiptResilient} from './clients.js';
-import {isTempoChainId, resolveTempoFeeToken, TEMPO_PIN_GAS_CAP} from './tempo-policy.js';
+import {isTempoChainId, resolveTempoFeeToken} from './tempo-policy.js';
+import {gasPolicyForChain} from './gas-policy.js';
 
 /**
  * Wait until `address` has code from THIS client's point of view. A deploy receipt proves the
@@ -82,18 +83,15 @@ export async function pinGas(
         data: tx.data,
         ...(tx.value && tx.value !== '0x0' ? {value: BigInt(tx.value)} : {}),
       });
-      // Plausible (or nothing provable to check it against) → trust it, with Tempo's hard cap.
+      // Plausible (or nothing provable to check it against) → trust it, within any chain hard cap.
       if (estimate >= floor) {
         const buffered = (estimate * 125n) / 100n;
-        if (isTempoChainId(client.chain?.id)) {
-          if (estimate > TEMPO_PIN_GAS_CAP) {
-            throw new Error(
-              `Tempo gas estimate ${estimate} exceeds the ${TEMPO_PIN_GAS_CAP} chain cap — refusing to send.`,
-            );
-          }
-          return buffered > TEMPO_PIN_GAS_CAP ? TEMPO_PIN_GAS_CAP : buffered;
+        const cap = gasPolicyForChain(client.chain?.id).pinGasCap;
+        if (cap === undefined) return buffered;
+        if (estimate > cap) {
+          throw new Error(`Gas estimate ${estimate} exceeds the ${cap} chain cap — refusing to send.`);
         }
-        return buffered;
+        return buffered > cap ? cap : buffered;
       }
       lastEstimate = estimate;
     } catch (err) {

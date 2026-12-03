@@ -3,6 +3,7 @@ import {ensureChunkStore, planChunks, planContentTxs, stageContent, type ChunkSt
 import {encodeReader} from './token.js';
 import {METADATA_REPRESENTATION as R} from './spine.js';
 import type {SendTx} from './execute.js';
+import {detectGasSchedule} from './gas-policy.js';
 
 /**
  * Content staging — putting a field's bytes on-chain behind the shared multi-chunk store/reader
@@ -201,6 +202,7 @@ export interface StageFieldContentArgs {
  */
 export async function stageFieldContent(args: StageFieldContentArgs): Promise<{value: Hex; representation: string}> {
   const notify = args.onEvent ?? (() => {});
+  await detectGasSchedule(args.publicClient, {chainId: args.chainId});
   const p = planStagedContent(args.content, args.compress, args.chainId);
   const resolvedStore =
     args.store ??

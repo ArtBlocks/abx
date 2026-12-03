@@ -15,6 +15,7 @@ import {
   predictFixedPriceMinter1155,
   makeHotSender,
   makePublicClient,
+  detectGasSchedule,
   makeWalletClient,
   oneOfOneImageAbi,
   oneOfOneEditionAbi,
@@ -2140,6 +2141,12 @@ export async function guardOnChainSize(bytesLen: number, label: string): Promise
   return false;
 }
 
+/** Measure the active chain's gas schedule before planning, so the plan uses its real state pricing
+ *  (see `detectGasSchedule`). Probes once per process; an unreachable RPC keeps the static schedule. */
+export async function primeGasSchedule(): Promise<void> {
+  await detectGasSchedule(makePublicClient({chainKey: CHAIN}));
+}
+
 /**
  * Pure staging plan for a piece of content — chunk count + transaction shape — with NO chain
  * writes, no signer, no `ensureChunkStore`. The CLI-facing wrapper over the SDK's pure
@@ -2328,6 +2335,7 @@ export async function previewImageStaging(imagePath: string, compress: Compress)
   const bytes = readFileSync(resolvePath(imagePath));
   refusePrewrappedImage(bytes, basename(resolvePath(imagePath)));
   const type = storedImageTypeFor(bytes, resolvePath(imagePath));
+  await primeGasSchedule();
   const p = computeContentPlan(bytes, compress);
   // The gate runs on the dry-run too: a refusal a creator only meets after the first staging tx has
   // landed is a refusal that already cost them gas.
@@ -2626,6 +2634,7 @@ export async function cmdSetField(address: string | undefined, flags: Flags): Pr
   // path flows through runWrite, which previews there; staging must short-circuit before any upload.)
   if (staging && isDryRun(flags)) {
     const bytes = readFileSync(resolvePath(flags.file as string));
+    await primeGasSchedule();
     const p = computeContentPlan(bytes, parseCompress(flags.compress));
     // Same render-gas gate the real path applies, so a refusal costs a dry run rather than gas.
     await guardOnChainSize(bytes.length, `'${field}'`);
@@ -2684,6 +2693,7 @@ export async function cmdSetField(address: string | undefined, flags: Flags): Pr
   if (staging && lane === 'sign') {
     const compress = parseCompress(flags.compress);
     const bytes = readFileSync(resolvePath(flags.file as string));
+    await primeGasSchedule();
     const p = computeContentPlan(bytes, compress);
     const stagingTxs = p.plan.mode === 'single' ? 1 : p.plan.txCount;
     const session = await openWalletSession({
