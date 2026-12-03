@@ -146,6 +146,13 @@ export type SendEvent =
  *     see `pinGas` above for the full story (and the measured numbers). So every send after the
  *     first waits for its target's code to be visible before estimating.
  *
+ * The local counter resets on error: if `sendTransaction` throws, or the receipt can't be read (the
+ * tx may be mined, pending, or dropped), the sender discards its nonce and the NEXT send re-reads
+ * `max(pending, latest)`. A {@link TxRevertedError} keeps the local increment — a mined revert
+ * consumed its nonce. Use ONE sender per key, serially: two senders on one key race on the nonce.
+ * After an ambiguous error, check the tx hash before sending again; the reset fixes the counter, not
+ * the question of whether the earlier tx landed.
+ *
  * Every send: wait for code at the target when it's not the first send in this sender's sequence
  * (mirrors the exact rule the deploy-code hot lane hand-rolled: every tx after the first, since the
  * first is what creates what the rest target), pin the gas (a provable floor detector, never a
@@ -201,16 +208,24 @@ export function makeHotSender(args: {
     }
 
     notify({kind: 'sending', tx});
-    const hash = await wallet.sendTransaction({
-      to: tx.to ?? undefined,
-      data: tx.data,
-      value,
-      account,
-      chain: wallet.chain,
-      nonce,
-      gas,
-      ...(feeToken ? {feeToken} : {}),
-    } as Parameters<WalletClient['sendTransaction']>[0]);
+    let hash: Hex;
+    try {
+      hash = await wallet.sendTransaction({
+        to: tx.to ?? undefined,
+        data: tx.data,
+        value,
+        account,
+        chain: wallet.chain,
+        nonce,
+        gas,
+        ...(feeToken ? {feeToken} : {}),
+      } as Parameters<WalletClient['sendTransaction']>[0]);
+    } catch (err) {
+      // The broadcast's outcome is unknown (it may have reached the mempool before the error), so the
+      // local counter can no longer be trusted — re-read it on the next send.
+      nonce = undefined;
+      throw err;
+    }
     nonce += 1;
     sent += 1;
     notify({kind: 'submitted', hash, tx});
@@ -219,6 +234,9 @@ export function makeHotSender(args: {
     try {
       receipt = await waitForTransactionReceiptResilient(publicClient, {hash});
     } catch (cause) {
+      // The tx may be mined, pending, or dropped — we can't tell, so the local counter is suspect.
+      // Re-read it on the next send rather than trusting the increment above.
+      nonce = undefined;
       throw new Error(
         `Transaction ${hash} was submitted, but the configured RPCs could not read its receipt. ` +
           `Do not retry it until you check that hash in a block explorer or another RPC.`,
