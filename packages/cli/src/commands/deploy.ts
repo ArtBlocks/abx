@@ -228,6 +228,9 @@ let planWarnings: string[] = [];
 function beginPlanWarnings(): void {
   planWarnings = [];
 }
+function recordPlanWarnings(lines: string[]): void {
+  for (const l of lines) planWarnings.push(stripAnsiForPlan(l));
+}
 function warn(s: string): void {
   planWarnings.push(stripAnsiForPlan(s));
   printWarn(s);
@@ -1007,6 +1010,8 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
 
   // --721c (opt-in ERC-721C): absent → zeroAddress, a plain ERC-721 exactly as before.
   const transferValidator = await resolveTransferValidatorFlag(flags, publicClient, dryRun);
+  const permanentWarnings = permanentChoiceWarnings({maxRoyaltyBps, transferValidator, standard: '721C'});
+  if (!dryRun) recordPlanWarnings(permanentWarnings); // a real run shows them in the --confirm text; the plan still carries them
 
   // `demo` is exempt: its whole job is a zero-argument first token.
   if (!serveAfter) assertRealIdentity(flags, {name, symbol, dryRun});
@@ -1314,6 +1319,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
     info(describeTraits(traits, traitsOnchain));
     info(`royalty ${royaltyBps / 100}% → ${deployer}${flags['royalty-bps'] ? '' : dim('  (default 5%)')}`);
     info(`royalty cap ${maxRoyaltyBps / 100}%${flags['royalty-cap'] !== undefined ? '' : maxRoyaltyBps > 1000 ? dim('  (auto-raised to fit the royalty)') : dim('  (default 10%)')} ${dim('— reduce-only ceiling; lower later with `abx set-royalty-cap`')}`);
+    permanentWarnings.forEach(warn);
     info(`burnable ${burnable ? `yes ${dim('— holders may burn their own token')}` : `no ${dim('(no token can be destroyed)')}`}`);
     info(contentNote);
     info(`tokenURI base   ${params.tokenURIBase || dim('(empty — resolves on-chain via the renderer)')}`);
@@ -1386,7 +1392,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   // opt-in --confirm: a final y/N before the real send (no-op without --confirm; never blocks scripts)
   if (!onchainImage) await confirmSend(
     `About to deploy 1/1 "${name}" (${symbol})${flags.image ? ' with your image' : ' (generative demo content)'}; mint: ${noMint ? 'deferred' : 'token #0 at deploy'}; approvals: ${approvals} wallet approval(s); owner+royalty: your wallet @ ${royaltyBps / 100}%.` +
-      (transferValidator !== zeroAddress ? ` ERC-721C: enrolled at deploy, permanently (validator ${transferValidator}).` : ''),
+      (transferValidator !== zeroAddress ? ` ERC-721C: enrolled at deploy, permanently (validator ${transferValidator}).` : '') + permanentConfirmText(permanentWarnings),
     flags,
   );
 
@@ -1762,6 +1768,8 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
   // --721c reuses the SAME flag + value grammar to enroll ERC-1155C instead — see the locked
   // decision in the parity plan (P0): editions ship 1155C at launch with the 721C UX, unchanged.
   const transferValidator = await resolveTransferValidatorFlag(flags, publicClient, dryRun, '1155C');
+  const permanentWarnings = permanentChoiceWarnings({maxRoyaltyBps, transferValidator, standard: '1155C'});
+  if (!dryRun) recordPlanWarnings(permanentWarnings); // a real run shows them in the --confirm text; the plan still carries them
   assertRealIdentity(flags, {name, symbol, dryRun});
 
   if (!dryRun) {
@@ -1943,6 +1951,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
     info(describeTraits(traits, traitsOnchain));
     info(`royalty ${royaltyBps / 100}% → ${deployer}${flags['royalty-bps'] ? '' : dim('  (default 5%)')}`);
     info(`royalty cap ${maxRoyaltyBps / 100}%${flags['royalty-cap'] !== undefined ? '' : maxRoyaltyBps > 1000 ? dim('  (auto-raised to fit the royalty)') : dim('  (default 10%)')} ${dim('— reduce-only ceiling; lower later with `abx set-royalty-cap`')}`);
+    permanentWarnings.forEach(warn);
     info(`burnable ${burnable ? `yes ${dim('— holders may burn their own token')}` : `no ${dim('(no token can be destroyed)')}`}`);
     info(contentNote);
     info(`tokenURI base   ${params.tokenURIBase || dim('(empty — resolves on-chain via the renderer)')}`);
@@ -1998,7 +2007,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
 
   if (!onchainImage) await confirmSend(
     `About to deploy an edition of "${name}" (${symbol}) — ${editionSize === 0n ? 'open' : editionSize.toString()} copies${flags.image ? ' with your image' : ' (generative demo content)'}; mint: ${mintAmount > 0n ? `${mintAmount} at deploy` : 'deferred'}; approvals: ${approvals} wallet approval(s); owner+royalty: your wallet @ ${royaltyBps / 100}%.` +
-      (transferValidator !== zeroAddress ? ` ERC-1155C: enrolled at deploy, permanently (validator ${transferValidator}).` : ''),
+      (transferValidator !== zeroAddress ? ` ERC-1155C: enrolled at deploy, permanently (validator ${transferValidator}).` : '') + permanentConfirmText(permanentWarnings),
     flags,
   );
 
@@ -2243,6 +2252,8 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
 
   // --721c (opt-in ERC-721C): absent → zeroAddress, a plain ERC-721 exactly as before.
   const transferValidator = await resolveTransferValidatorFlag(flags, publicClient, dryRun);
+  const permanentWarnings = permanentChoiceWarnings({maxRoyaltyBps, transferValidator, standard: '721C'});
+  if (!dryRun) recordPlanWarnings(permanentWarnings); // a real run shows them in the --confirm text; the plan still carries them
 
   // (identity guard already ran above, via the shared assertRealIdentity — before any RPC)
 
@@ -2504,7 +2515,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
       : onChainUri ? 'inline SVG on-chain' : `off-chain custody → ${baseUrl}`;
     await confirmSend(
       `About to deploy Series "${name}" (${symbol}) — ${count} token(s); ${custody}; mint: ${mintCount > 0 ? `${mintCount} at deploy` : 'deferred'}; approvals: ${approvals} wallet approval(s); owner+royalty: your wallet @ ${royaltyBps / 100}%.` +
-        (transferValidator !== zeroAddress ? ` ERC-721C: enrolled at deploy, permanently (validator ${transferValidator}).` : ''),
+        (transferValidator !== zeroAddress ? ` ERC-721C: enrolled at deploy, permanently (validator ${transferValidator}).` : '') + permanentConfirmText(permanentWarnings),
       flags,
     );
   }
@@ -2553,6 +2564,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
     // readout for the no-salt case).
     if (explicitSalt) info(`deterministic address: ${predicted}`);
     info(`name "${name}" · symbol ${symbol} · size ${count} · royalty ${royaltyBps / 100}% · cap ${maxRoyaltyBps / 100}%${burnable ? ' · burnable' : ''}`);
+    permanentWarnings.forEach(warn);
     authorshipReadout(flags).forEach((line) => info(line));
     info(`mint: ${mintCount > 0 ? `${mintCount} token(s) in order → ${deployer} at deploy` : 'deferred (mint later / external minter)'}`);
     if (minter !== zeroAddress) info(`authorized minter: ${minter}`);
@@ -2935,6 +2947,8 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
   await assertChainId(CHAIN, {allowUnreachable: dryRun});
 
   const transferValidator = await resolveTransferValidatorFlag(flags, publicClient, dryRun, '1155C');
+  const permanentWarnings = permanentChoiceWarnings({maxRoyaltyBps, transferValidator, standard: '1155C'});
+  if (!dryRun) recordPlanWarnings(permanentWarnings); // a real run shows them in the --confirm text; the plan still carries them
 
   // Mint timing: `mintCount` ids premint (SAME meaning as the 721 lane's --mint-all/--mint-count —
   // how many DISTINCT ids), `mintAmount` is the NEW knob: copies of EACH premint id.
@@ -3163,7 +3177,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
     await confirmSend(
       `About to deploy an edition series "${name}" (${symbol}) — ${count} id(s) × ${editionSize === 0n ? 'open' : editionSize.toString()} cop${editionSize === 1n ? 'y' : 'ies'} each; ${custody}; ` +
         `mint: ${effectiveMintCount > 0 ? `${effectiveMintCount} id(s) × ${mintAmount} at deploy` : 'deferred'}; approvals: ${approvals} wallet approval(s); owner+royalty: your wallet @ ${royaltyBps / 100}%.` +
-        (transferValidator !== zeroAddress ? ` ERC-1155C: enrolled at deploy, permanently (validator ${transferValidator}).` : ''),
+        (transferValidator !== zeroAddress ? ` ERC-1155C: enrolled at deploy, permanently (validator ${transferValidator}).` : '') + permanentConfirmText(permanentWarnings),
       flags,
     );
   }
@@ -3222,6 +3236,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
     info(`copies  ${editionSize === 0n ? 'open (uncapped) per id' : `${editionSize} per id`}`);
     info(`royalty ${royaltyBps / 100}% → ${deployer}${flags['royalty-bps'] ? '' : dim('  (default 5%)')}`);
     info(`royalty cap ${maxRoyaltyBps / 100}%${flags['royalty-cap'] !== undefined ? '' : maxRoyaltyBps > 1000 ? dim('  (auto-raised to fit the royalty)') : dim('  (default 10%)')} ${dim('— reduce-only ceiling; lower later with `abx set-royalty-cap`')}`);
+    permanentWarnings.forEach(warn);
     info(`burnable ${burnable ? `yes ${dim('— holders may burn their own token')}` : `no ${dim('(no token can be destroyed)')}`}`);
     info(`tokenURI base   ${params.tokenURIBase || dim('(empty — resolves on-chain via the renderer)')}`);
     info(`mint: ${effectiveMintCount > 0 ? `${effectiveMintCount} id(s) × ${mintAmount} cop${mintAmount === 1n ? 'y' : 'ies'} → ${deployer} at deploy` : 'deferred'}`);
@@ -4002,6 +4017,8 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
 
   // --721c (opt-in ERC-721C): absent → zeroAddress, a plain ERC-721 exactly as before.
   const transferValidator = await resolveTransferValidatorFlag(flags, publicClient, dryRun);
+  const permanentWarnings = permanentChoiceWarnings({maxRoyaltyBps, transferValidator, standard: '721C'});
+  if (!dryRun) recordPlanWarnings(permanentWarnings); // a real run shows them in the --confirm text; the plan still carries them
 
   step('Trust anchor');
   let factory: Address;
@@ -4482,7 +4499,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
         `tx count: ${foldIntoInit ? (schemas.length ? '2 (deploy + enable your params)' : '1 (everything in the deploy tx)') : '2 (deploy + setup)'}; ` +
         `approvals: ${approvals} wallet approval(s); ` +
         `owner+royalty: ${flags.for ? `pinned to ${String(flags.for)}` : flags.sign !== undefined ? '⚠ the wallet you connect (NOT pinned — pass --for to enforce)' : 'your wallet'} @ ${royaltyBps / 100}%.` +
-        (transferValidator !== zeroAddress ? ` ERC-721C: enrolled at deploy, permanently (validator ${transferValidator}).` : '') + `\n` +
+        (transferValidator !== zeroAddress ? ` ERC-721C: enrolled at deploy, permanently (validator ${transferValidator}).` : '') + permanentConfirmText(permanentWarnings) + `\n` +
         `  Surfaces — thumbnail: ${imageDisposition}. traits: ${traitsDisposition}. postparams: ${paramsDisposition}.` +
         ((imageOrphaned || traitsBroken)
           ? `\n  ⚠ One or more surfaces resolve to NOTHING marketplaces can see. Settle them now: fixing one after deploy is an owner-signed re-point + re-render, on a collection that showed a placeholder in between. Re-run --dry-run after fixing, or pass --yes to ship as-is.`
@@ -4571,6 +4588,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     else info(`deployer: ${dim('not set')} — pass ${bold('--for 0x..')} (or set a signing key) to preview the exact deterministic address; the plan below is otherwise deployer-independent.`);
     if (shownAddr) info(`deterministic address: ${shownAddr}`);
     info(`name "${name}" · symbol ${symbol} · max ${max}${maxProvided ? '' : ' ⚠ default — set --max N'} · royalty ${royaltyBps / 100}%${royaltyProvided ? '' : ' ⚠ default — set --royalty-bps N'} · cap ${maxRoyaltyBps / 100}%${burnable ? ' · burnable' : ''}`);
+    permanentWarnings.forEach(warn);
     if (!flags.description) warn(`no --description — the on-chain metadata ships with no description (the one creators most often forget). Add --description "…" or deploy bare.`);
     info(`content: ${contentSummary}`);
     printSeedSourcePlan(seedSource, chainId);
@@ -5505,6 +5523,8 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
   const chainId = dryRun ? resolveChain(CHAIN).id : ((await publicClient.getChainId()) as number);
 
   const transferValidator = await resolveTransferValidatorFlag(flags, publicClient, dryRun, '1155C');
+  const permanentWarnings = permanentChoiceWarnings({maxRoyaltyBps, transferValidator, standard: '1155C'});
+  if (!dryRun) recordPlanWarnings(permanentWarnings); // a real run shows them in the --confirm text; the plan still carries them
 
   step('Trust anchor');
   let factory: Address;
@@ -5821,7 +5841,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
         `up to ${max} id(s) × ${editionSize === 0n ? 'open' : editionSize.toString()} cop${editionSize === 1n ? 'y' : 'ies'} each; ` +
         `${onChainUri ? `uri() ON-CHAIN via the renderer${generator === zeroAddress ? ' (no program, no animation_url)' : ` (generator ${generator})`}` : `resolver base ${baseUrl}`}; ` +
         `mint: ${mintCount > 0 ? `${mintCount} id(s) × ${mintAmount} at deploy` : 'deferred'}; approvals: ${approvals} wallet approval(s); owner+royalty: your wallet @ ${royaltyBps / 100}%.` +
-        (transferValidator !== zeroAddress ? ` ERC-1155C: enrolled at deploy, permanently (validator ${transferValidator}).` : ''),
+        (transferValidator !== zeroAddress ? ` ERC-1155C: enrolled at deploy, permanently (validator ${transferValidator}).` : '') + permanentConfirmText(permanentWarnings),
       flags,
     );
   }
@@ -5837,6 +5857,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
     else info(`deployer: ${dim('not set')} — pass ${bold('--for 0x..')} to preview the exact deterministic address.`);
     if (shownAddr) info(`deterministic address: ${shownAddr}`);
     info(`name "${name}" · symbol ${symbol} · max ${max} id(s) · royalty ${royaltyBps / 100}% · cap ${maxRoyaltyBps / 100}%${burnable ? ' · burnable' : ''}`);
+    permanentWarnings.forEach(warn);
     info(`content: ${contentSummary}`);
     printSeedSourcePlan(seedSource, chainId);
     info(`PostParam schema(s): ${schemas.length ? schemas.map((s) => describeSchema(s)).join(', ') : 'none'}`);
@@ -6047,6 +6068,33 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
   if (dirUpload?.backend.id === 'arweave') {
     console.log(`\n  ${c.orange}⚠${c.reset} ${bold('Arweave upload propagates with a delay.')} ${dim('Turbo settles the bundle over minutes (sometimes longer); until then the gateway 404s, so the live view and a render will fail. A render run now correctly reports the content is not servable yet and stores NOTHING (not a garbage 404 thumbnail) — this is expected. Re-run the render once the content is live (the effects service will pick it up on its next sweep).')}`);
   }
+}
+
+/**
+ * The permanent choices a creator can make by omission, as one-line warnings. A `maxRoyaltyBps` of 0
+ * is a royalty cap that can only ever go down, so royalties can never be switched on later; and a
+ * zero `transferValidator` means the collection was deployed without one, and none can be added
+ * after deploy. Both are easy to miss: the defaults (10% cap, no `--721c`) are not warned about.
+ * Printed in every deploy lane's dry-run readout, folded into the `--confirm` text, and carried in
+ * the plan's `warnings`.
+ */
+export function permanentChoiceWarnings(opts: {
+  maxRoyaltyBps: number | bigint;
+  transferValidator: Address;
+  standard: '721C' | '1155C';
+}): string[] {
+  const out: string[] = [];
+  if (Number(opts.maxRoyaltyBps) === 0) {
+    out.push('permanent: royalties can never be enabled on this collection (the cap can only go down)');
+  }
+  if (opts.transferValidator === zeroAddress) {
+    out.push(`ERC-${opts.standard} not enrolled — permanent: a transfer validator can't be added after deploy (pass --721c to enroll)`);
+  }
+  return out;
+}
+
+function permanentConfirmText(warnings: string[]): string {
+  return warnings.length ? ` ${warnings.map((w) => `⚠ ${w}.`).join(' ')}` : '';
 }
 
 /**
