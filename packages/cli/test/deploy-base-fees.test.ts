@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {test} from 'node:test';
 import {promisify} from 'node:util';
-import {seriesCodeAbi, seriesCodeFactoryAbi} from '@artblocks/abx-sdk';
+import {GAS_SCHEDULE_PROBE_ACCOUNT, seriesCodeAbi, seriesCodeFactoryAbi} from '@artblocks/abx-sdk';
 import {decodeFunctionData, encodeAbiParameters, parseAbi, parseTransaction, toFunctionSelector, type Hex} from 'viem';
 
 const run = promisify(execFile);
@@ -28,6 +28,11 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
       let body = '';
       for await (const chunk of req) body += chunk;
       const {id, method, params} = JSON.parse(body);
+      if (method === 'eth_estimateGas' && params[0].from?.toLowerCase() === GAS_SCHEDULE_PROBE_ACCOUNT.toLowerCase()) {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({jsonrpc: '2.0', id, result: '0x493e0'}));
+        return;
+      }
       methods.push(method);
       let result: Hex | undefined;
       if (method === 'eth_chainId') result = `0x${chainId.toString(16)}`;

@@ -593,7 +593,7 @@ const COMMAND_HELP: Record<string, string> = {
                             one or more staging txs BEFORE the deploy, so at least 2 tx total; no post-deploy write (implies --onchain-uri)
                             For a small SVG, bare ${g('--onchain-uri')} can inline the bytes in the single deploy tx. ${g('--onchain-image')}
                             keeps a separately staged, hash-committed reader instead. Dry-run both lanes before choosing.
-                            ${dim('WRITE is chunked (~200 gas/byte, no block-limit issue at any size). READ is one eth_call, and its')}
+                            ${dim('Writes are split using the chain’s gas schedule. Reading takes one eth_call, and its')}
                             ${dim('cost is what varies: tokenURI reassembles the whole document per call at ~360-405k gas/KB, climbing')}
                             ${dim('with size. NO SIZE IS REFUSED. Under ~50M gas (~117KB) every endpoint measured serves it; above that')}
                             ${dim('abx probes YOUR rpc and reports its real cap (sepolia.base.org allows 600M ~= 729KB; publicnode/drpc')}
@@ -642,7 +642,7 @@ const COMMAND_HELP: Record<string, string> = {
     --name <s> --symbol <s>   identity   --royalty-bps <0-10000> (default 500)   --royalty-cap <0-10000> (default 10%, reduce-only)   ${g('--burnable')} (opt-in)
     mint timing: ${g('--mint-all')} (mint every token at deploy) · ${g('--mint-count')} N (first N) · ${g('--no-mint')} (defer)
     ${bold('image custody')} — how the work is stored + resolved:
-      ${g('--onchain-image')} [--compress fastlz]   bytes ON-CHAIN (chunk store) — small content (~200 gas/byte to write, and
+      ${g('--onchain-image')} [--compress fastlz]   bytes ON-CHAIN (chunk store) — small content (write costs depend on the chain, and
                             ${dim('~360-405k gas/KB per tokenURI to READ, climbing with size. No size is refused: under ~117KB every endpoint')}
                             ${dim('serves the read, above it abx measures your RPC and says who else can. Per token — a big collection of small files reads fine.)')}
       ${g('--onchain-uri --backend arweave|ipfs|cloud')}   image OFF-CHAIN, JSON on-chain via the renderer — ${bold('NO server')};
@@ -938,7 +938,7 @@ const COMMAND_HELP: Record<string, string> = {
     ${g('--script')} <path>        the replacement program (same file shape as ${g('deploy-code --script')})
     ${g('--chunk-size')} <bytes>   override the default SSTORE2 split size (rarely needed)
     Refuses outright (never warns-and-proceeds) on a ${bold('locked')} script or a target that isn't SeriesCode/EditionCode.
-    Diffs by CONTENT against what's on-chain now — an index that already matches is never re-sent (200 gas/byte).
+    Diffs by CONTENT against what's on-chain now — an index that already matches is never re-sent.
     Fewer chunks than what's on-chain ⇒ the tail is popped with ${g('removeLastScriptChunk')} (no "remove N"; N queued calls).
     Every write + remove rides in ONE ${g('multicall')} — all-or-nothing, so a revert can never leave a HALF-APPLIED script.
     Reads the completed script back and verifies it reassembles EXACTLY to the file ${bold('before')} reporting success.
@@ -1064,7 +1064,7 @@ const COMMAND_HELP: Record<string, string> = {
     ${bold('Several pairs in one invocation become ONE transaction')} ${dim('— all-or-nothing, so a revert lands NONE of them. Attaching')}
     ${dim('artifacts one command at a time is what leaves a half-written token on a failure partway through, and a mint')}
     ${dim('cannot be undone. Every pair is validated before anything is sent, and a key repeated in one batch is refused.')}
-    ${g('--file')} <path>          instead of a URI: store TINY bytes on-chain (SSTORE2, ≈200 gas/byte) — locators are the norm otherwise.
+    ${g('--file')} <path>          instead of a URI: store TINY bytes on-chain (SSTORE2, chain-specific gas costs) — locators are the norm otherwise.
                           ${bold('Mutually exclusive with URI pairs')} — pass EITHER ${g('<key> <uri> […]')} OR ${g('--file')}, not both.
     --collection          attach to the collection scope · else --token <id> (default 0)
     ${g('--dry-run')}             preview the tx, send nothing   ·   signing: ${g('--send')} (default, needs a hot key) · ${g('--sign')} (browser wallet, no key) · ${g('--unsigned')}
