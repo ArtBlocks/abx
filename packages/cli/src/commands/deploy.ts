@@ -110,7 +110,7 @@ import {
   validateRenderStorageCombo,
 } from '@artblocks/abx-storage';
 import {DEFAULT_PORT, contentHash, generateContent, resolveBaseUrl, startTokenApiServer} from '@artblocks/abx-token-api';
-import {type Hex, encodeFunctionData, getAddress, toHex, zeroAddress} from 'viem';
+import {type Hex, decodeFunctionData, encodeFunctionData, getAddress, toHex, zeroAddress} from 'viem';
 import {
   CHAIN,
   explorerBase,
@@ -3765,9 +3765,27 @@ export const chunkSetupLeg = (index: number, hex: Hex, data: Hex, chainId?: numb
   const bytes = (hex.length - 2) / 2;
   return {calls: [data], gas: estimateChunkGasForBytes(bytes, chainId), label: `script chunk [${index}] (${bytes} bytes)`, kind: 'chunk', chunkBytes: [bytes]};
 };
-export const schemaSetupLeg = (key: string, data: Hex, chainId?: number): SetupLeg => ({
-  calls: [data], gas: setupLegGas('schema', chainId), label: `param schema '${key}'`, kind: 'schema', schemaKey: key,
-});
+export function schemaSetupLeg(key: string, data: Hex, chainId?: number): SetupLeg {
+  let gas = setupLegGas('schema', chainId);
+  if (gasPolicyForChain(chainId).schedule === 'state-gas') {
+    // Both code families and resume use the same schema ABI. Price the encoded call so the options
+    // counted here can't diverge from what will actually be written.
+    const decoded = decodeFunctionData({abi: seriesCodeAbi, data});
+    if (decoded.functionName !== 'setParamSchema') throw new Error(`expected setParamSchema calldata for '${key}'`);
+    const options = decoded.args[7];
+    // Fresh schema upper bound: key-list length and entry, packed schema head, min, max, and
+    // option-array length. A short string uses its own slot; a long one also uses ceil(bytes/32)
+    // slots at a separate location. Some fixed slots may stay zero; count them anyway.
+    const slots = options.reduce((total, option) => {
+      const bytes = Buffer.byteLength(option, 'utf8');
+      return total + 1 + (bytes <= 31 ? 0 : Math.ceil(bytes / 32));
+    }, 6);
+    // EIP-8037 charges 97,920 state gas per fresh slot; include execution overhead and leave room
+    // over the measured ~111k all-in per new slot. Account for calldata as well as dispatch.
+    gas += slots * 115_000 + ((data.length - 2) / 2) * 40;
+  }
+  return {calls: [data], gas, label: `param schema '${key}'`, kind: 'schema', schemaKey: key};
+}
 export const depsSetupLeg = (calls: Hex[], chainId?: number): SetupLeg => ({
   calls, gas: calls.length * setupLegGas('dependency', chainId), label: `${calls.length} dependency declaration(s)`, kind: 'deps',
 });
@@ -3798,6 +3816,8 @@ export function coreSetupLegs(legs: SetupLegsCore, chainId?: number): {chunks: S
   };
 }
 
+const CODE_SETUP_TX_BASE_GAS = 21_000;
+
 /**
  * Split three ordered leg groups into gas-bounded batches — chunks, then config, then mints, NEVER
  * mixed (see the module note above). Refuses BEFORE building anything if a single leg's own gas
@@ -3814,15 +3834,15 @@ export function planCodeSetupBatches(
   const all = [...groups.chunks, ...groups.config, ...groups.mints];
   if (all.length === 0) return [];
   const allowance = estimateGasAllowanceForChain(opts.chainId);
-  const budget = txGasBudgetForChain(opts.chainId);
-  const oversized = all.find((leg) => leg.gas > allowance);
+  const budget = txGasBudgetForChain(opts.chainId) - CODE_SETUP_TX_BASE_GAS;
+  const oversized = all.find((leg) => leg.gas + CODE_SETUP_TX_BASE_GAS > allowance);
   if (oversized) {
     throw new Error(
-      `setup leg — ${oversized.label} — needs ~${oversized.gas.toLocaleString()} gas on its own, which exceeds the ` +
+      `setup leg — ${oversized.label} — needs ~${(oversized.gas + CODE_SETUP_TX_BASE_GAS).toLocaleString()} gas on its own, which exceeds the ` +
         `~${allowance.toLocaleString()} eth_estimateGas ceiling every transaction is bound by ` +
-        `(that RPC allowance is the binding constraint — not the higher block gas limit). No amount of batching can ` +
-        `make ONE leg fit a transaction by itself — shrink it before deploying (a smaller chunk size, fewer items in ` +
-        `this leg), then re-run.`,
+      `(that RPC allowance is the binding constraint — not the higher block gas limit). No amount of batching can ` +
+      `make ONE leg fit a transaction by itself — shrink it before retrying (a smaller chunk size, fewer items in ` +
+      `this leg, or fewer/shorter Select options).`,
     );
   }
   const total = all.reduce((g, l) => g + l.gas, 0);
@@ -3854,7 +3874,7 @@ export function codeSetupTxsFromBatches(batches: SetupLeg[][], args: {contract: 
 }
 
 function codeSetupGas(batches: SetupLeg[][]): bigint[] {
-  return batches.map((batch) => BigInt(batch.reduce((gas, leg) => gas + leg.gas, 21_000)));
+  return batches.map((batch) => BigInt(batch.reduce((gas, leg) => gas + leg.gas, CODE_SETUP_TX_BASE_GAS)));
 }
 
 async function previewCodeDeployFees(client: PublicClient, plan: {
@@ -4455,9 +4475,12 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
   // it exists purely so `approvals`/`planSetupLegs` (and the dry-run prose) can report the REAL
   // transaction count before a deployer is even known, with zero risk of drifting from what
   // `preparedFor` below actually builds and sends.
-  await primeGasSchedule();
+  const isResume = flags.resume !== undefined;
+  if (!isResume) await primeGasSchedule();
   const setupBatchChainId = resolveChain(CHAIN).id;
-  const freshDeployBatches = planCodeSetupBatches(
+  // Resume must size only the diff: an oversized schema that's already on-chain should not
+  // prevent an unrelated missing setup leg from being repaired.
+  const freshDeployBatches = isResume ? [] : planCodeSetupBatches(
     {
       ...coreSetupLegs(setupLegGroups(zeroAddress), setupBatchChainId),
       mints: Array.from({length: setupMintCount}, () => mintSetupLeg('0x' as Hex, setupBatchChainId)),
@@ -4483,7 +4506,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     : null;
 
   // opt-in --confirm: one y/N before ANY upload or send (no-op without --confirm; never blocks scripts).
-  if (!dryRun) {
+  if (!dryRun && !isResume) {
     const renderHome = process.env.ABX_STORAGE_BACKEND || 'fs'; // empty string counts as unset (=fs)
     await confirmSend(
       `About to deploy code project "${name}" (${symbol}) — ${contentSummary}; ` +

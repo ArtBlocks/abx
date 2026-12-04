@@ -3,4 +3,4 @@
 '@artblocks/abx-cli': patch
 ---
 
-Plan on-chain content and code-setup transactions with a per-chain gas schedule (`gasPolicyForChain`). Before planning, ABX measures whether the chain uses EIP-8037 (Glamsterdam) state-gas pricing with one read-only probe (`detectGasSchedule`), falling back to a built-in list when the RPC cannot answer. On Ethereum Sepolia, ABX FS uploads of roughly 31–33KB no longer exceed the 50M `eth_estimateGas` ceiling of the default RPC, and setup batches and fee guidance reflect the ~6.5× higher storage cost. Other chains are unchanged.
+Plan on-chain content and code-setup transactions with a per-chain gas schedule (`gasPolicyForChain`). Known EIP-8037 (Glamsterdam) chains use state-gas pricing without a runtime probe. For other non-Tempo chains, a read-only probe (`detectGasSchedule`) can discover an upgrade. On Ethereum Sepolia, ABX FS uploads of roughly 31–33KB no longer exceed the default RPC's 50M `eth_estimateGas` ceiling. Code setup also accounts for the storage used by PostParam schemas and their Select options, so configuration can split across transactions before hitting the RPC limit.

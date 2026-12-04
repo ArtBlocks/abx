@@ -196,8 +196,11 @@ contains the signing lane, transaction groups, roles, royalties, custody, mint p
 warnings, required public surfaces, dependencies, and resume state. Unknown values are `null`.
 
 `transactions.approvals` is the number of wallet approvals. `transactions.legs` names the logical
-groups they contain. Large code deployments may split setup across transactions. `deploy-code
---resume` continues the idempotent setup steps, and reserve mints run last.
+groups they contain. Large code deployments may split setup across transactions. On chains with
+Glamsterdam state pricing, such as Ethereum Sepolia, a schema with many or long `Select` options
+can also cause setup to split. If one schema cannot fit in a single transaction, shorten its
+options or use fewer of them. `deploy-code --resume` plans only the remaining setup calls, and
+reserve mints run last.
 
 On Base and Base Sepolia, fresh deploy dry runs include `estimate.feeBreakdown` for standard wallet
 transactions. It reports the execution fee, L1 data fee, operator fee, and total as decimal strings

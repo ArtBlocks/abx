@@ -79,8 +79,8 @@ export const TEMPO_GAS_POLICY: ChainGasPolicy = {
   pinGasCap: TEMPO_PIN_GAS_CAP,
 };
 
-/** Chains known to run EIP-8037 — the fallback when {@link detectGasSchedule} has not measured the
- *  chain. `pnpm check:gas-schedules` fails when a live chain disagrees with this list. */
+/** Chains known to run EIP-8037. Runtime detection cannot downgrade them. The independent
+ *  `pnpm check:gas-schedules` probe still reports when a live chain disagrees with this list. */
 export const STATE_GAS_CHAIN_IDS = new Set<number>([11_155_111]);
 
 const POLICIES: Record<GasSchedule, ChainGasPolicy> = {
@@ -89,8 +89,9 @@ const POLICIES: Record<GasSchedule, ChainGasPolicy> = {
   tempo: TEMPO_GAS_POLICY,
 };
 
-/** Measured schedule per chain; `null` records a probe that could not classify the chain. */
-const detected = new Map<number, GasSchedule | null>();
+/** Successful runtime upgrades and in-flight/completed probes for chains not yet on the list. */
+const detectedStateGas = new Set<number>();
+const detection = new Map<number, Promise<GasSchedule>>();
 
 /** The schedule from the static lists alone, ignoring anything {@link detectGasSchedule} measured. */
 export function staticGasSchedule(chainId?: number | null): GasSchedule {
@@ -100,9 +101,9 @@ export function staticGasSchedule(chainId?: number | null): GasSchedule {
 }
 
 export function gasPolicyForChain(chainId?: number | null): ChainGasPolicy {
-  if (isTempoChainId(chainId)) return TEMPO_GAS_POLICY;
-  const measured = typeof chainId === 'number' ? detected.get(chainId) : undefined;
-  return POLICIES[measured ?? staticGasSchedule(chainId)];
+  const known = staticGasSchedule(chainId);
+  if (known !== 'legacy' || typeof chainId !== 'number') return POLICIES[known];
+  return detectedStateGas.has(chainId) ? STATE_GAS_POLICY : LEGACY_GAS_POLICY;
 }
 
 /** Initcode deploying `n` bytes of `0x01` runtime code. */
@@ -146,16 +147,23 @@ export async function probeGasSchedule(
 }
 
 /**
- * Resolve and remember the chain's gas schedule so every later {@link gasPolicyForChain} call for
- * it plans with measured pricing. Probes at most once per chain per process; a probe that cannot
- * classify the chain leaves the static fallback in place.
+ * Use the known schedule for Tempo and confirmed state-gas chains. Otherwise, try to discover an
+ * upgrade once per chain per process. A legacy or inconclusive result leaves the default in place.
  */
 export async function detectGasSchedule(
   client: PublicClient,
   opts: {chainId?: number; timeoutMs?: number} = {},
 ): Promise<GasSchedule> {
   const chainId = opts.chainId ?? client.chain?.id;
-  if (chainId === undefined || isTempoChainId(chainId)) return staticGasSchedule(chainId);
-  if (!detected.has(chainId)) detected.set(chainId, (await probeGasSchedule(client, {timeoutMs: opts.timeoutMs})) ?? null);
-  return detected.get(chainId) ?? staticGasSchedule(chainId);
+  const known = staticGasSchedule(chainId);
+  if (chainId === undefined || known !== 'legacy') return known;
+  const pending = detection.get(chainId);
+  if (pending) return pending;
+  const probe = probeGasSchedule(client, {timeoutMs: opts.timeoutMs}).then((measured) => {
+    if (measured !== 'state-gas') return 'legacy' as const;
+    detectedStateGas.add(chainId);
+    return measured;
+  });
+  detection.set(chainId, probe);
+  return probe;
 }

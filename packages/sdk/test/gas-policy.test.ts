@@ -77,10 +77,21 @@ test('detectGasSchedule measures state-gas pricing on a chain the static list ca
   const id = 900_001;
   assert.equal(gasPolicyForChain(id).schedule, 'legacy');
   const calls = {n: 0};
-  assert.equal(await detectGasSchedule(pricedClient(id, 210_580, 1_559, calls)), 'state-gas');
+  const client = pricedClient(id, 210_580, 1_559, calls);
+  assert.deepEqual(await Promise.all([detectGasSchedule(client), detectGasSchedule(client)]), ['state-gas', 'state-gas']);
   assert.equal(gasPolicyForChain(id).schedule, 'state-gas');
-  await detectGasSchedule(pricedClient(id, 210_580, 1_559, calls));
-  assert.equal(calls.n, 2, 'a detected chain is probed once');
+  await detectGasSchedule(client);
+  assert.equal(calls.n, 2, 'concurrent and subsequent callers share one pair of estimates');
+});
+
+test('a known state-gas chain keeps its schedule, even if a diagnostic probe sees legacy pricing', async () => {
+  const calls = {n: 0};
+  const client = pricedClient(SEPOLIA, 53_958, 218, calls);
+  assert.equal(await probeGasSchedule(client), 'legacy', 'the independent drift check can still see a discrepancy');
+  assert.equal(await detectGasSchedule(client), 'state-gas');
+  assert.equal(calls.n, 2, 'runtime detection skips confirmed chains');
+  const chunks = planChunks(incompressible(32_000), {fastlz: false});
+  assert.equal(planContentTxs(chunks, {chainId: SEPOLIA}).mode, 'split');
 });
 
 test('an Arbitrum-style L1 surcharge on every estimate is not mistaken for state gas', async () => {
@@ -92,8 +103,8 @@ test('an Arbitrum-style L1 surcharge on every estimate is not mistaken for state
 test('detection keeps the static schedule when the RPC gives no usable answer', async () => {
   const flat = {chain: {id: 900_002}, estimateGas: async () => 21_000n} as unknown as PublicClient;
   assert.equal(await detectGasSchedule(flat), 'legacy');
-  const failing = {chain: {id: SEPOLIA}, estimateGas: async () => Promise.reject(new Error('down'))} as unknown as PublicClient;
-  assert.equal(await detectGasSchedule(failing), 'state-gas');
+  const failing = {chain: {id: 900_004}, estimateGas: async () => Promise.reject(new Error('down'))} as unknown as PublicClient;
+  assert.equal(await detectGasSchedule(failing), 'legacy');
   const hung = {chain: {id: 900_003}, estimateGas: () => new Promise(() => {})} as unknown as PublicClient;
   const started = Date.now();
   assert.equal(await detectGasSchedule(hung, {timeoutMs: 50}), 'legacy');
