@@ -15,6 +15,10 @@ Fields live at two scopes:
 
 A token field overrides a collection field with the same name.
 
+The token contract's `name()` and `symbol()` are set at deployment. Updating the collection metadata
+`name` changes the name served through `contractURI` and can affect tokens that inherit that field.
+Wallets or explorers that read `name()` can still show the original contract name.
+
 The CLI's `--traits` shorthand preserves 20-byte `0x` hexadecimal addresses as strings with their
 original casing and leading zeros. Ordinary numeric values such as `Edition=3` become JSON numbers.
 

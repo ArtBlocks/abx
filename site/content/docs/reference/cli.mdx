@@ -159,7 +159,9 @@ Every write uses one lane:
 | `--sign` | Open a browser wallet |
 | `--send` | Sign with the configured hot key |
 | `--unsigned` | Print an unsigned transaction |
-| `--dry-run` | Simulate without sending |
+
+Add `--dry-run` to preview a supported write without sending it. Keep the same signing lane when you
+review the preview and execute the write.
 
 If the creator has not chosen a signer, use the live remote descriptor to prefer the creator wallet when the
 chain and transaction group are eligible. Otherwise choose the appropriate bring-your-own lane.
