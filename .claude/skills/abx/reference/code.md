@@ -37,16 +37,17 @@ a tiny test script rather than needing a large real one. `abx replace-script`
 
 There is no fixed supported script-size ceiling. Post-deploy setup (chunks, PostParam schemas,
 dependency declarations, on-chain-URI legs, reserve mints) rides one combined transaction when it
-fits; large scripts, dependency lists, or storage-heavy `Select` schemas on a state-gas chain such as Sepolia can
-split it into several gas-bounded transactions instead — chunks first, then the remaining config,
-mints strictly last. If one schema cannot fit, use fewer or shorter options. The dry run's
+fits; large scripts, dependency lists, or storage-heavy `Select` schemas on Tempo or Sepolia can
+split it into several gas-bounded transactions — chunks first, then config, mints strictly last.
+If one schema exceeds the transaction ceiling, deploy refuses; use fewer or shorter options. The dry run's
 `transactions`/`approvals` reports the real count for the whole plan; if any single one is
 interrupted mid-sequence, `--resume` finishes it (see
 [diagnose.md](diagnose.md#incomplete-deployments)) — every non-mint leg is idempotent, so re-running
 resume is always safe.
 
-When a Tempo code-deploy fee quote is available, `estimate.usdApprox` reports the rough USD fee;
-the fee is paid in a TIP-20 token, not ETH. With `--sign`, Tempo uses the wallet's on-chain
+For both SeriesCode and EditionCode on Tempo, `estimate.usdApprox` uses local gas estimates and
+the RPC gas price, without sending deployment calldata or inline artwork during a dry run.
+The fee is paid in a TIP-20 token, not ETH. With `--sign`, Tempo uses the wallet's on-chain
 fee-token preference or pathUSD by default for deployments. Check `abx capabilities --json` for
 chain availability.
 

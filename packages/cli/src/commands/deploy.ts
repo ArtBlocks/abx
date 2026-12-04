@@ -3765,9 +3765,24 @@ export const chunkSetupLeg = (index: number, hex: Hex, data: Hex, chainId?: numb
   const bytes = (hex.length - 2) / 2;
   return {calls: [data], gas: estimateChunkGasForBytes(bytes, chainId), label: `script chunk [${index}] (${bytes} bytes)`, kind: 'chunk', chunkBytes: [bytes]};
 };
+function codeSchemaCalls(schemas: ReturnType<typeof parseSchemaSpecs>): SetupLegsCore['schemas'] {
+  return schemas.map(({key, paramType, auth, authAddress, lockAfter, min, max, selectOptions}) => ({
+    key,
+    data: encodeFunctionData({abi: seriesCodeAbi, functionName: 'setParamSchema', args: [encodeTag(key), paramType, auth, authAddress, lockAfter, min, max, selectOptions]}),
+  }));
+}
+
+// TIP-1000 charges 250,000 per fresh slot; leave room for access and execution overhead
+// (Moderato measured ~276k all-in per short Select option).
+const TEMPO_SETUP_GAS_PER_FRESH_SLOT = 277_000;
+
+/** Storage for a Solidity bytes/string value, including its head slot. */
+const dynamicValueSlots = (bytes: number) => 1 + (bytes <= 31 ? 0 : Math.ceil(bytes / 32));
+
 export function schemaSetupLeg(key: string, data: Hex, chainId?: number): SetupLeg {
   let gas = setupLegGas('schema', chainId);
-  if (gasPolicyForChain(chainId).schedule === 'state-gas') {
+  const {schedule} = gasPolicyForChain(chainId);
+  if (schedule === 'state-gas' || schedule === 'tempo') {
     // Both code families and resume use the same schema ABI. Price the encoded call so the options
     // counted here can't diverge from what will actually be written.
     const decoded = decodeFunctionData({abi: seriesCodeAbi, data});
@@ -3776,30 +3791,42 @@ export function schemaSetupLeg(key: string, data: Hex, chainId?: number): SetupL
     // Fresh schema upper bound: key-list length and entry, packed schema head, min, max, and
     // option-array length. A short string uses its own slot; a long one also uses ceil(bytes/32)
     // slots at a separate location. Some fixed slots may stay zero; count them anyway.
-    const slots = options.reduce((total, option) => {
-      const bytes = Buffer.byteLength(option, 'utf8');
-      return total + 1 + (bytes <= 31 ? 0 : Math.ceil(bytes / 32));
-    }, 6);
-    // EIP-8037 charges 97,920 state gas per fresh slot; include execution overhead and leave room
-    // over the measured ~111k all-in per new slot. Account for calldata as well as dispatch.
-    gas += slots * 115_000 + ((data.length - 2) / 2) * 40;
+    const slots = options.reduce((total, option) => total + dynamicValueSlots(Buffer.byteLength(option, 'utf8')), 6);
+    // EIP-8037 charges 97,920 per fresh slot (~111k measured all-in). Also allow for dispatch
+    // and calldata, including the multicall wrapper.
+    const gasPerSlot = schedule === 'tempo' ? TEMPO_SETUP_GAS_PER_FRESH_SLOT : 115_000;
+    gas += slots * gasPerSlot + ((data.length - 2) / 2) * 40;
   }
   return {calls: [data], gas, label: `param schema '${key}'`, kind: 'schema', schemaKey: key};
 }
 const CODE_SETUP_TX_BASE_GAS = 21_000;
 
+// On Tempo an individual schema can exceed the transaction ceiling. Check fresh schemas before
+// factory/renderer bootstrap or uploads. Resume instead checks only the missing on-chain calls.
+function preflightTempoCodeSchemas(schemas: SetupLegsCore['schemas'], chainId: number) {
+  if (isTempoChainId(chainId)) {
+    assertCodeSetupLegsFit(schemas.map(({key, data}) => schemaSetupLeg(key, data, chainId)), chainId);
+  }
+}
+
 export function depsSetupLegs(calls: Hex[], chainId?: number): SetupLeg[] {
   if (calls.length === 0) return [];
   const perCall = setupLegGas('dependency', chainId);
-  const gas = calls.length * perCall;
-  if (gas + CODE_SETUP_TX_BASE_GAS <= txGasBudgetForChain(chainId)) {
-    return [{calls, gas, label: `${calls.length} dependency declaration(s)`, kind: 'deps'}];
+  const tempo = isTempoChainId(chainId);
+  if (!tempo && calls.length * perCall + CODE_SETUP_TX_BASE_GAS <= txGasBudgetForChain(chainId)) {
+    return [{calls, gas: calls.length * perCall, label: `${calls.length} dependency declaration(s)`, kind: 'deps'}];
   }
+  // Keep Tempo writes individually packable so they can share the space left by a schema
+  // without forcing the entire dependency list into one transaction.
   return calls.map((data) => {
     const decoded = decodeFunctionData({abi: seriesCodeAbi, data});
     const dependencyIndex = decoded.functionName === 'setDependency' ? Number(decoded.args[0]) : undefined;
     const label = dependencyIndex === undefined ? 'dependency registry' : `dependency [${dependencyIndex}]`;
-    return {calls: [data], gas: perCall, label, kind: 'deps', dependencyIndexes: dependencyIndex === undefined ? [] : [dependencyIndex]};
+    // Registry pointer: one slot. Each dependency can write a resolution and a ref; appending
+    // index zero can also create the array-length slot. Price updates on resume as fresh writes.
+    const slots = dependencyIndex === undefined ? 1 : dependencyIndex === 0 ? 3 : 2;
+    const gas = perCall + (tempo ? slots * TEMPO_SETUP_GAS_PER_FRESH_SLOT : 0);
+    return {calls: [data], gas, label, kind: 'deps', dependencyIndexes: dependencyIndex === undefined ? [] : [dependencyIndex]};
   });
 }
 export const uriSetupLeg = (calls: Hex[], chainId?: number): SetupLeg => ({
@@ -3807,8 +3834,17 @@ export const uriSetupLeg = (calls: Hex[], chainId?: number): SetupLeg => ({
 });
 export const mintSetupLeg = (data: Hex, chainId?: number): SetupLeg => ({calls: [data], gas: setupLegGas('mint', chainId), label: 'reserve mint', kind: 'mint'});
 
-/** Pre-send fee-guidance heuristic for the factory deploy transaction, when no RPC estimate exists. */
-function factoryGasHeuristic(chainId: number, fieldBytes: number, foldedMints = 0): bigint {
+/** Local fee guidance for the factory transaction, not a gas limit. */
+function factoryGasHeuristic(chainId: number, fields: readonly OnChainFieldInput[], foldedMints = 0): bigint {
+  const byteLengths = fields.map(({value}) => (value.length - 2) / 2);
+  if (isTempoChainId(chainId)) {
+    // Typical Moderato factory calls without extra fields or mints measured 6.7–7.0M.
+    // Each additional collection field writes a representation and a Solidity bytes value.
+    const fieldGas = byteLengths.reduce((total, bytes) =>
+      total + (1 + dynamicValueSlots(bytes)) * TEMPO_SETUP_GAS_PER_FRESH_SLOT + bytes * 40, 0);
+    return BigInt(7_000_000 + fieldGas + foldedMints * 2_500_000);
+  }
+  const fieldBytes = byteLengths.reduce((total, bytes) => total + bytes, 0);
   const policy = gasPolicyForChain(chainId);
   return BigInt(250_000 * policy.storageScale + policy.codeDepositGasPerByte * fieldBytes + foldedMints * setupLegGas('mint', chainId));
 }
@@ -3827,6 +3863,20 @@ export function coreSetupLegs(legs: SetupLegsCore, chainId?: number): {chunks: S
   };
 }
 
+function assertCodeSetupLegsFit(legs: SetupLeg[], chainId?: number) {
+  const allowance = estimateGasAllowanceForChain(chainId);
+  const oversized = legs.find((leg) => leg.gas + CODE_SETUP_TX_BASE_GAS > allowance);
+  if (oversized) {
+    throw new Error(
+      `setup leg — ${oversized.label} — needs ~${(oversized.gas + CODE_SETUP_TX_BASE_GAS).toLocaleString()} gas on its own, which exceeds the ` +
+        `~${allowance.toLocaleString()} eth_estimateGas ceiling every transaction is bound by ` +
+        `(that RPC allowance is the binding constraint — not the higher block gas limit). No amount of batching can ` +
+        `make ONE leg fit a transaction by itself — shrink it before retrying (a smaller chunk size, fewer items in ` +
+        `this leg, or fewer/shorter Select options).`,
+    );
+  }
+}
+
 /**
  * Split three ordered leg groups into gas-bounded batches — chunks, then config, then mints, NEVER
  * mixed (see the module note above). Refuses BEFORE building anything if a single leg's own gas
@@ -3842,18 +3892,8 @@ export function planCodeSetupBatches(
 ): SetupLeg[][] {
   const all = [...groups.chunks, ...groups.config, ...groups.mints];
   if (all.length === 0) return [];
-  const allowance = estimateGasAllowanceForChain(opts.chainId);
+  assertCodeSetupLegsFit(all, opts.chainId);
   const budget = txGasBudgetForChain(opts.chainId) - CODE_SETUP_TX_BASE_GAS;
-  const oversized = all.find((leg) => leg.gas + CODE_SETUP_TX_BASE_GAS > allowance);
-  if (oversized) {
-    throw new Error(
-      `setup leg — ${oversized.label} — needs ~${(oversized.gas + CODE_SETUP_TX_BASE_GAS).toLocaleString()} gas on its own, which exceeds the ` +
-        `~${allowance.toLocaleString()} eth_estimateGas ceiling every transaction is bound by ` +
-      `(that RPC allowance is the binding constraint — not the higher block gas limit). No amount of batching can ` +
-      `make ONE leg fit a transaction by itself — shrink it before retrying (a smaller chunk size, fewer items in ` +
-      `this leg, or fewer/shorter Select options).`,
-    );
-  }
   const total = all.reduce((g, l) => g + l.gas, 0);
   if (total <= budget) return [all]; // fits one tx — unchanged common-case behavior
   const packOpts = {chainId: opts.chainId, gasBudget: budget};
@@ -3908,8 +3948,9 @@ async function previewCodeDeployFees(client: PublicClient, plan: {
       : !deployer
         ? 'Pass --for with the deployer address to estimate fees from the prepared transactions.'
         : undefined;
-  const transactions = (usesBaseFeeBreakdown(chainId) || isTempoChainId(chainId)) &&
-    !unavailableReason && deployer && salt && predicted
+  // Tempo only needs the gas price for its USD quote. Keep factory calldata (which can include
+  // unpublished collection artwork) local. Base's L1 data fee quote still needs the actual bytes.
+  const transactions = usesBaseFeeBreakdown(chainId) && !unavailableReason && deployer && salt && predicted
     ? plan.prepare(deployer, predicted, salt)
     : undefined;
   const estimate = await estimateDeployFees(client, {
@@ -4045,6 +4086,12 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
   await assertChainId(CHAIN, {allowUnreachable: dryRun});
   const chainId = dryRun ? resolveChain(CHAIN).id : ((await publicClient.getChainId()) as number);
 
+  // key:Type:Auth, with optional Select options or Range bounds carried by the type.
+  const schemas = parseSchemaSpecs(flags.schema as string | undefined);
+  const schemaCalls = codeSchemaCalls(schemas);
+  const isResume = flags.resume !== undefined;
+  if (!isResume) preflightTempoCodeSchemas(schemaCalls, chainId);
+
   // --721c (opt-in ERC-721C): absent → zeroAddress, a plain ERC-721 exactly as before.
   const transferValidator = await resolveTransferValidatorFlag(flags, publicClient, dryRun);
 
@@ -4113,9 +4160,6 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     if (!hasPublicUrl) info('off-chain fallback pointer left empty (the renderer is authoritative); set --public-base-url to bake one anyway.');
   }
 
-  // schemas: key:Type:Auth (comma-separated), Type carrying optional Select options / Range bounds
-  // (Select[A|B|C], Uint256Range[0..100], …) → key, enum indices, bytes32 min/max, selectOptions.
-  const schemas = parseSchemaSpecs(flags.schema as string | undefined);
   // Say it where the decision is made, not in a doc the creator may never open: on an edition, a
   // holder-writable param is SHARED by every holder of that id. See `editionSchemaAdvisory`.
   if (flags.copies !== undefined) {
@@ -4469,10 +4513,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
       hex: chunk,
       data: encodeFunctionData({abi: seriesCodeAbi, functionName: 'setScriptChunk', args: [BigInt(i), chunk]}),
     })),
-    schemas: schemas.map(({key, paramType, auth, authAddress, lockAfter, min, max, selectOptions}) => ({
-      key,
-      data: encodeFunctionData({abi: seriesCodeAbi, functionName: 'setParamSchema', args: [encodeTag(key), paramType, auth, authAddress, lockAfter, min, max, selectOptions]}),
-    })),
+    schemas: schemaCalls,
     deps: {count: deps.length, registry: depRegistry ?? null, calls: dependencySetupCalls(deps, depRegistry)},
     // program lane only: animation_url field · the URI renderers (before the mints)
     uri: {calls: onchainUriLegs ?? [], animationField: onchainUriLegs?.length ? F.animationUrl : null},
@@ -4487,7 +4528,6 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
   // it exists purely so `approvals`/`planSetupLegs` (and the dry-run prose) can report the REAL
   // transaction count before a deployer is even known, with zero risk of drifting from what
   // `preparedFor` below actually builds and sends.
-  const isResume = flags.resume !== undefined;
   if (!isResume) await primeGasSchedule();
   const setupBatchChainId = resolveChain(CHAIN).id;
   // Resume must size only the diff: an oversized schema that's already on-chain should not
@@ -4686,11 +4726,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     );
     info(`approvals   ${approvals} wallet approval(s)`); // TX signatures only; the same number the tx-count line above implies
     // Keep the heuristic for wallet-less previews and for chains outside the Base rollout.
-    const factoryGas = factoryGasHeuristic(
-      chainId,
-      contractFields.reduce((bytes, field) => bytes + (field.value.length - 2) / 2, 0),
-      foldIntoInit ? mintCount : 0,
-    );
+    const factoryGas = factoryGasHeuristic(chainId, contractFields, foldIntoInit ? mintCount : 0);
     const setupGas = codeSetupGas(freshDeployBatches);
     const planEstimate = await previewCodeDeployFees(publicClient, {
       chainId, lane, deployer, salt, predicted, requiresUpload: !!dirUpload,
@@ -5557,6 +5593,10 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
   await assertChainId(CHAIN, {allowUnreachable: dryRun});
   const chainId = dryRun ? resolveChain(CHAIN).id : ((await publicClient.getChainId()) as number);
 
+  const schemas = parseSchemaSpecs(flags.schema as string | undefined);
+  const schemaCalls = codeSchemaCalls(schemas);
+  preflightTempoCodeSchemas(schemaCalls, chainId);
+
   const transferValidator = await resolveTransferValidatorFlag(flags, publicClient, dryRun, '1155C');
 
   step('Trust anchor');
@@ -5608,7 +5648,6 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
     if (!hasPublicUrl) info('off-chain fallback pointer left empty (the renderer is authoritative); set --public-base-url to bake one anyway.');
   }
 
-  const schemas = parseSchemaSpecs(flags.schema as string | undefined);
   // Say it where the decision is made, not in a doc the creator may never open: on an edition, a
   // holder-writable param is SHARED by every holder of that id. See `editionSchemaAdvisory`.
   if (flags.copies !== undefined) {
@@ -5811,13 +5850,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
   );
   const depCallsForEdition = dependencySetupCalls(deps, depRegistry);
   const configLegs: SetupLeg[] = [
-    ...schemas.map((s) =>
-      schemaSetupLeg(
-        s.key,
-        encodeFunctionData({abi: seriesCodeAbi, functionName: 'setParamSchema', args: [encodeTag(s.key), s.paramType, s.auth, s.authAddress, s.lockAfter, s.min, s.max, s.selectOptions]}),
-        chainId,
-      ),
-    ),
+    ...schemaCalls.map(({key, data}) => schemaSetupLeg(key, data, chainId)),
     ...depsSetupLegs(depCallsForEdition, chainId),
     ...(onchainUriLegs.length ? [uriSetupLeg(onchainUriLegs, chainId)] : []),
   ];
@@ -5901,11 +5934,11 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
         `(${[scriptChunks.length ? 'script chunks' : null, schemas.length ? 'schemas' : null, onChainUri ? 'on-chain URI wiring' : null, mintCount > 0 ? 'reserve mints' : null].filter(Boolean).join(' + ') || 'nothing else'})`,
     );
     info(`approvals   ${approvals} wallet approval(s)`); // parity with the 721 code twin — it had this only in the --confirm sentence
-    const estimate = usesBaseFeeBreakdown(chainId)
+    const estimate = usesBaseFeeBreakdown(chainId) || isTempoChainId(chainId)
       ? await previewCodeDeployFees(publicClient, {
           chainId, lane, deployer, salt, predicted, requiresUpload: !!dirUpload,
           requiresRenderer: onChainUri && metadataRenderer === zeroAddress,
-          factoryGas: factoryGasHeuristic(chainId, contractFields.reduce((bytes, field) => bytes + (field.value.length - 2) / 2, 0)),
+          factoryGas: factoryGasHeuristic(chainId, contractFields),
           setupGas: codeSetupGas(editionSetupBatches), prepare: codeTransactions,
         })
       : {ethApprox: null, gasApprox: null};

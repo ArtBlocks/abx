@@ -12,7 +12,7 @@
  * `eth_estimateGas` ceiling refuses BEFORE building anything, with real numbers. A mocked Sepolia
  * RPC checks that fresh and resume CLI previews actually use the same schema pricing.
  */
-import {test} from 'node:test';
+import {test, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {mkdtemp, rm, writeFile} from 'node:fs/promises';
@@ -20,15 +20,18 @@ import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {promisify} from 'node:util';
-import {encodeAbiParameters, encodeFunctionData, encodeFunctionResult, toFunctionSelector, toHex, zeroAddress, type Hex} from 'viem';
+import {encodeAbiParameters, encodeFunctionData, encodeFunctionResult, formatUnits, toFunctionSelector, toHex, zeroAddress, type Hex} from 'viem';
 import {
   DEFAULT_TX_GAS_BUDGET,
   MEASURED_ESTIMATE_GAS_ALLOWANCE,
   TEMPO_ESTIMATE_GAS_ALLOWANCE,
   TEMPO_TX_GAS_BUDGET,
+  dependencySetupCalls,
   encodeTag,
   estimateChunkGasForBytes,
   estimateGasAllowanceForChain,
+  parseDependencyRef,
+  rpcEnvVar,
   seriesCodeAbi,
   txGasBudgetForChain,
 } from '@artblocks/abx-sdk';
@@ -46,7 +49,9 @@ import {parseSchemaSpec} from '../src/schema.js';
 
 const CONTRACT = '0x1111111111111111111111111111111111111111' as const;
 const CHAIN_ID = 11155111;
+const TEMPO_ID = 42_431;
 const choices = (n: number) => Array.from({length: n}, (_, i) => `choice${i}`).join('|');
+const onchainDeps = (n: number) => Array.from({length: n}, (_, i) => toHex(i + 1, {size: 20}));
 
 /** A throwaway calldata blob of `n` zero bytes — content never matters for these tests, only length
  *  (which drives the chunk's gas estimate) and identity (so batch membership is checkable). */
@@ -147,17 +152,54 @@ test('planCodeSetupBatches: refuses BEFORE building anything when a single leg a
 });
 
 test('planCodeSetupBatches: Tempo allowance accepts a 22KB chunk that the default 16.7M ceiling would refuse', () => {
-  const tempoId = 42_431;
-  const leg = chunkSetupLeg(0, hexOfBytes(22_000), '0xaa', tempoId);
+  const leg = chunkSetupLeg(0, hexOfBytes(22_000), '0xaa', TEMPO_ID);
   assert.ok(leg.gas > MEASURED_ESTIMATE_GAS_ALLOWANCE, 'sanity: default ceiling would refuse this Tempo-priced chunk');
   assert.ok(leg.gas <= TEMPO_ESTIMATE_GAS_ALLOWANCE, 'sanity: Tempo allowance must accept one 22KB chunk');
-  assert.doesNotThrow(() => planCodeSetupBatches({chunks: [leg], config: [], mints: []}, {chainId: tempoId}));
+  assert.doesNotThrow(() => planCodeSetupBatches({chunks: [leg], config: [], mints: []}, {chainId: TEMPO_ID}));
   // Two 22KB chunks exceed Tempo's 24M packing budget and must split.
-  const two = [0, 1].map((i) => chunkSetupLeg(i, hexOfBytes(22_000), toHex(new Uint8Array([i])), tempoId));
+  const two = [0, 1].map((i) => chunkSetupLeg(i, hexOfBytes(22_000), toHex(new Uint8Array([i])), TEMPO_ID));
   const total = two.reduce((g, l) => g + l.gas, 0);
   assert.ok(total > TEMPO_TX_GAS_BUDGET);
-  const batches = planCodeSetupBatches({chunks: two, config: [], mints: []}, {chainId: tempoId});
+  const batches = planCodeSetupBatches({chunks: two, config: [], mints: []}, {chainId: TEMPO_ID});
   assert.ok(batches.length > 1);
+});
+
+test('Tempo schema gas covers measured short options and accounts for long UTF-8 options', () => {
+  const leg = (options: string) => schemaSetupLeg('mood', schemaCall(`mood:Select[${options}]:Creator`), TEMPO_ID);
+  const short = leg('a'.repeat(31));
+  const oneWord = leg('é'.repeat(16)); // 32 bytes, not 16
+  const twoWords = leg('é'.repeat(17)); // 34 bytes
+  assert.ok(oneWord.gas >= short.gas + 250_000);
+  assert.ok(twoWords.gas >= oneWord.gas + 250_000);
+
+  const plan = (config: SetupLeg[]) =>
+    planCodeSetupBatches({chunks: [], config, mints: []}, {chainId: TEMPO_ID});
+  const first = leg(choices(60));
+  const second = schemaSetupLeg('palette', schemaCall(`palette:Select[${choices(60)}]:Creator`), TEMPO_ID);
+  assert.ok(first.gas + 21_000 >= 17_481_705, 'covers the Moderato single-schema multicall estimate');
+  assert.deepEqual(plan([first, second]), [[first], [second]]);
+  const nearCeiling = leg(choices(100));
+  assert.ok(nearCeiling.gas + 21_000 >= 28_512_389, 'covers the measured gas even near the ceiling');
+  assert.deepEqual(plan([nearCeiling]), [[nearCeiling]], 'an indivisible leg can use headroom above the packing budget');
+  assert.throws(() => plan([leg(choices(110))]), /param schema 'mood'.*exceeds.*eth_estimateGas ceiling/);
+});
+
+test('Tempo prices dependency writes alongside schemas and preserves dependency order across batches', () => {
+  const deps = onchainDeps(32);
+  const calls = dependencySetupCalls(deps.map(parseDependencyRef), CONTRACT);
+  const schema = schemaSetupLeg('mood', schemaCall(`mood:Select[${choices(60)}]:Creator`), TEMPO_ID);
+  const config = [schema, ...depsSetupLegs(calls, TEMPO_ID)];
+  // The actual 60 option slots + 32 two-slot dependency records already exceed 30M,
+  // before the registry pointer, array lengths, schema head, calldata, or execution.
+  assert.ok((60 + 32 * 2) * 250_000 > TEMPO_ESTIMATE_GAS_ALLOWANCE);
+  const batches = planCodeSetupBatches({chunks: [], config, mints: []}, {chainId: TEMPO_ID});
+  assert.equal(batches.length, 2);
+  assert.deepEqual(batches.flatMap((batch) => batch.flatMap(({calls}) => calls)), [...schema.calls, ...calls]);
+  for (const batch of batches) {
+    assert.ok(21_000 + batch.reduce((gas, leg) => gas + leg.gas, 0) <= TEMPO_TX_GAS_BUDGET);
+  }
+  const txs = codeSetupTxsFromBatches(batches, {contract: CONTRACT, chainId: TEMPO_ID, deps});
+  assert.deepEqual(txs.flatMap((tx) => tx.fields!.dependencies.split(',')), deps);
 });
 
 test('planCodeSetupBatches: Sepolia state gas splits a 30KB script the legacy schedule would send as one ~47M setup', () => {
@@ -218,7 +260,7 @@ test('Sepolia splits large dependency sets in index order and labels each transa
   assert.equal(txs.map((tx) => tx.fields?.dependencies).join(','), deps.join(','));
 });
 
-test('Sepolia previews split schema-heavy 721 and edition deploys, and resume prices only missing schemas', async (t) => {
+async function mockSchemaGasCli(t: TestContext, chain: string, chainId: number) {
   const dir = await mkdtemp(join(tmpdir(), 'abx-schema-gas-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
   const script = join(dir, 'sketch.js');
@@ -227,16 +269,18 @@ test('Sepolia previews split schema-heavy 721 and edition deploys, and resume pr
   const zeroWord = toHex(0n, {size: 32});
   const addressWord = encodeAbiParameters([{type: 'address'}], [CONTRACT]);
   const methods: string[] = [];
+  const requestBodies: string[] = [];
   const server = createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
+    requestBodies.push(body);
     const {id, method, params} = JSON.parse(body);
     methods.push(method);
     let result: Hex | undefined;
-    if (method === 'eth_chainId') result = toHex(CHAIN_ID);
+    if (method === 'eth_chainId') result = toHex(chainId);
     if (method === 'eth_getCode') result = '0x01';
     if (method === 'eth_gasPrice') result = '0x2';
-    if (method === 'eth_estimateGas') result = toHex(30_000_000);
+    if (method === 'eth_estimateGas') result = toHex(300_000);
     if (method === 'eth_getBalance') result = toHex(10n ** 18n);
     if (method === 'eth_call') {
       const data: Hex = params[0].data ?? params[0].input;
@@ -264,24 +308,76 @@ test('Sepolia previews split schema-heavy 721 and edition deploys, and resume pr
   assert.ok(endpoint && typeof endpoint === 'object');
   const env = {
     ...process.env,
-    ABX_CHAIN: 'sepolia', ABX_DEPLOYER_PK: '', ABX_NO_UPDATE_CHECK: '1', ABX_DATA_DIR: dir,
-    ABX_RPC_URLS_SEPOLIA: `http://127.0.0.1:${endpoint.port}`,
+    ABX_CHAIN: chain, ABX_DEPLOYER_PK: '', ABX_NO_UPDATE_CHECK: '1', ABX_DATA_DIR: dir,
+    [rpcEnvVar(chain)]: `http://127.0.0.1:${endpoint.port}`,
   };
-  const schemaFlags = Array.from({length: 6}, (_, i) => ['--schema', `variant${i}:Select[${choices(100)}]:Creator`]).flat();
+  const run = (...extra: string[]) => promisify(execFile)(process.execPath, ['--import', import.meta.resolve('tsx'),
+    resolve(import.meta.dirname, '../src/main.ts'), 'deploy-code', '--script', script,
+    '--for', CONTRACT, '--name', 'Schema Test', '--symbol', 'TEST', '--public-base-url', 'https://example.test',
+    '--unsigned', '--json', ...extra], {env, cwd: dir, timeout: 30_000});
   const preview = async (...extra: string[]) => {
-    const {stdout} = await promisify(execFile)(process.execPath, ['--import', import.meta.resolve('tsx'),
-      resolve(import.meta.dirname, '../src/main.ts'), 'deploy-code', '--script', script, ...schemaFlags,
-      '--for', CONTRACT, '--name', 'Schema Test', '--symbol', 'TEST', '--public-base-url', 'https://example.test',
-      '--unsigned', '--dry-run', '--json', ...extra], {env, cwd: dir, timeout: 30_000});
+    const {stdout} = await run('--dry-run', ...extra);
     const output = JSON.parse(stdout);
     assert.equal(output.sent, false);
     return output;
   };
-  assert.equal((await preview()).plan.transactions.approvals, 4); // factory + chunk + two schema batches
-  assert.equal((await preview('--copies', '2')).plan.transactions.approvals, 4);
-  const resume = await preview('--resume', CONTRACT, '--schema', `existing:Select[${choices(535)}]:Creator`);
+  return {methods, requestBodies, preview, run};
+}
+
+test('Sepolia previews split schema-heavy 721 and edition deploys, and resume prices only missing schemas', async (t) => {
+  const {methods, preview} = await mockSchemaGasCli(t, 'sepolia', CHAIN_ID);
+  const schemaFlags = Array.from({length: 6}, (_, i) => ['--schema', `variant${i}:Select[${choices(100)}]:Creator`]).flat();
+  assert.equal((await preview(...schemaFlags)).plan.transactions.approvals, 4); // factory + chunk + two schema batches
+  assert.equal((await preview(...schemaFlags, '--copies', '2')).plan.transactions.approvals, 4);
+  const resume = await preview(...schemaFlags, '--resume', CONTRACT, '--schema', `existing:Select[${choices(535)}]:Creator`);
   assert.equal(resume.plan.transactions.approvals, 3); // no factory or already-stored schema
   assert.equal(resume.plan.resume.sentLegs, 7);
+  assert.ok(methods.every((method) => !method.startsWith('eth_send')));
+});
+
+test('Tempo code previews split 60 + 60 options and quote USD without sending artwork to RPCs', async (t) => {
+  const {methods, requestBodies, preview} = await mockSchemaGasCli(t, 'tempo-moderato', TEMPO_ID);
+  const schemaFlags = ['--schema', `mood:Select[${choices(60)}]:Creator`, '--schema', `palette:Select[${choices(60)}]:Creator`];
+  const artwork = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><title>Unpublished test artwork</title></svg>').toString('base64');
+  for (const [family, extra] of [['code', []], ['code-edition', ['--copies', '3']]] as const) {
+    const {plan} = await preview(...schemaFlags, '--banner-image', artwork, ...extra);
+    assert.equal(plan.family, family);
+    assert.equal(plan.transactions.approvals, 4); // factory + chunk + one batch per schema
+    const {gasApprox, ethApprox, usdApprox} = plan.estimate;
+    assert.ok(BigInt(gasApprox) > 2n * 17_481_705n, 'quote includes both setup batches');
+    assert.equal(ethApprox, null);
+    assert.equal(usdApprox, formatUnits(BigInt(gasApprox) * 2n, 18));
+  }
+  assert.equal(methods.filter((method) => method === 'eth_gasPrice').length, 2);
+  assert.ok(!methods.includes('eth_estimateGas'), 'Tempo code previews price gas locally');
+  for (const body of requestBodies) {
+    assert.ok(!body.includes(artwork) && !body.toLowerCase().includes(toHex(artwork).slice(2)));
+  }
+  assert.ok(methods.every((method) => !method.startsWith('eth_send')));
+});
+
+test('Tempo CLI previews split mixed schema and dependency setup for both token standards', async (t) => {
+  const {methods, preview} = await mockSchemaGasCli(t, 'tempo-moderato', TEMPO_ID);
+  const mixed = ['--schema', `mood:Select[${choices(60)}]:Creator`, '--dep', onchainDeps(32).join(',')];
+  assert.equal((await preview(...mixed)).plan.transactions.approvals, 4); // factory + chunk + two config batches
+  assert.equal((await preview(...mixed, '--copies', '3')).plan.transactions.approvals, 4);
+  assert.ok(methods.every((method) => !method.startsWith('eth_send')));
+});
+
+test('Tempo refuses an indivisible oversized schema before deploy preparation and only prices missing schemas on resume', async (t) => {
+  const {methods, preview, run} = await mockSchemaGasCli(t, 'tempo-moderato', TEMPO_ID);
+  const oversized = `existing:Select[${choices(110)}]:Creator`;
+  const refusal = /param schema 'existing'.*exceeds.*eth_estimateGas ceiling.*fewer\/shorter Select options/;
+  for (const copies of [[], ['--copies', '3']]) {
+    for (const mode of [[], ['--dry-run']]) {
+      await assert.rejects(run('--bootstrap-factory', '--schema', oversized, ...copies, ...mode), refusal);
+    }
+  }
+  assert.ok(methods.every((method) => method === 'eth_chainId'), 'refusal precedes any factory or renderer access');
+
+  const resume = await preview('--resume', CONTRACT, '--schema', oversized);
+  assert.equal(resume.plan.transactions.approvals, 1); // just the missing script chunk
+  assert.equal(resume.plan.resume.sentLegs, 1);
   assert.ok(methods.every((method) => !method.startsWith('eth_send')));
 });
 
