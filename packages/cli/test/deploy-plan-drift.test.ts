@@ -128,7 +128,7 @@ test('deploy-code --dry-run --json: royalty/burnable/mint/approvals/on-chain-cus
   assert.match(stderr, /royalty 2\.5%/, `fixture drifted — expected a 2.5% royalty:\n${stderr}`);
   assert.equal(plan.royalty.bps, 250, DRIFT_MSG);
 
-  assert.match(stderr, /burnable/i, `fixture drifted — no burnable mention:\n${stderr}`);
+  assert.match(stderr, /burnable yes.*permanent/, `fixture drifted — permanent burn choice missing:\n${stderr}`);
   assert.equal(plan.royalty.burnable, true, DRIFT_MSG);
 
   assert.match(stderr, /mint: 1 token\(s\) in order → 0x[0-9a-fA-F]{40} at deploy/, `fixture drifted — expected an immediate mint line:\n${stderr}`);
@@ -220,7 +220,7 @@ const FAMILIES: Array<{args: string[]; family: DeployPlanFamily}> = [
   {args: ['deploy-code', '--script', tmpSketch(), '--copies', '3', '--for', FOR, '--name', 'X', '--symbol', 'XX', '--onchain-uri'], family: 'code-edition'},
 ];
 
-test('every deploy lane emits the same schemaVersion and a closed-union family', async () => {
+test('every deploy lane emits its family, schema version and permanent burn choice', async () => {
   for (const {args, family} of FAMILIES) {
     const {code, stdout, stderr} = await runCliSplit([...args, '--banner-image', 'https://example.com/banner.png', '--featured-image', 'https://example.com/featured.png', '--dry-run', '--json'], NO_KEY);
     assert.equal(code, 0, `${args.join(' ')}:\n${stderr}`);
@@ -232,5 +232,7 @@ test('every deploy lane emits the same schemaVersion and a closed-union family',
     assert.equal(plan.schemaVersion, DEPLOY_PLAN_SCHEMA_VERSION, `${family}: schemaVersion drifted`);
     assert.equal(plan.paymentPolicy, null, `${family}: paymentPolicy must be explicit`);
     assert.equal(plan.family, family, `${family}: family discriminator drifted`);
+    assert.match(stderr, /burnable no.*permanent/, family);
+    assert.equal(plan.royalty.burnable, false, family);
   }
 });
