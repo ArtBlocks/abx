@@ -199,7 +199,9 @@ warnings, required public surfaces, dependencies, and resume state. Unknown valu
 groups they contain. Large scripts and dependency lists may split setup across transactions. On
 Tempo and chains with Glamsterdam state pricing (such as Ethereum Sepolia), schemas with many or
 long `Select` options can also cause setup to split. Tempo batches account for the storage cost
-of both schemas and dependency declarations. If one schema exceeds the estimated
+of schemas, dependency declarations, and reserve mints. Large renderer-only ERC-721 reserves
+move from the factory transaction into setup batches when they exceed Tempo's planning budget.
+If one schema exceeds the estimated
 per-transaction ceiling, the CLI refuses the deploy; shorten its options or use fewer of them.
 `deploy-code --resume` plans only the remaining setup calls, and reserve mints run last. On-chain
 content previews use the chain’s code-deposit rate for write-cost guidance.

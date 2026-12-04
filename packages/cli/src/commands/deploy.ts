@@ -3832,17 +3832,38 @@ export function depsSetupLegs(calls: Hex[], chainId?: number): SetupLeg[] {
 export const uriSetupLeg = (calls: Hex[], chainId?: number): SetupLeg => ({
   calls, gas: calls.length * setupLegGas('onchainUri', chainId), label: 'on-chain URI wiring', kind: 'uri',
 });
-export const mintSetupLeg = (data: Hex, chainId?: number): SetupLeg => ({calls: [data], gas: setupLegGas('mint', chainId), label: 'reserve mint', kind: 'mint'});
+
+type CodeMintGasProfile = {edition?: boolean; seeded?: boolean};
+// Leave room for first-mint work (recipient balance, issuance cursor/watermark, seed latch)
+// and for those slots to be cold again in later transactions.
+const TEMPO_MINT_BATCH_OVERHEAD = 1_200_000;
+
+function codeMintGas(chainId?: number, {edition = false, seeded = true}: CodeMintGasProfile = {}): number {
+  if (!isTempoChainId(chainId)) return setupLegGas('mint', chainId);
+  // A new ERC-721 id writes ownership; a new ERC-1155 id writes balance and supply.
+  // The canonical seed adds two fresh slots per id. Moderato measured later mints at
+  // ~267k/785k for 721 and ~529k/1,046k for 1155 (without/with the canonical seed).
+  const slots = (edition ? 2 : 1) + (seeded ? 2 : 0);
+  return slots * TEMPO_SETUP_GAS_PER_FRESH_SLOT + 45_000;
+}
+
+export const mintSetupLeg = (data: Hex, chainId?: number, profile?: CodeMintGasProfile): SetupLeg =>
+  ({calls: [data], gas: codeMintGas(chainId, profile), label: 'reserve mint', kind: 'mint'});
 
 /** Local fee guidance for the factory transaction, not a gas limit. */
-function factoryGasHeuristic(chainId: number, fields: readonly OnChainFieldInput[], foldedMints = 0): bigint {
+function factoryGasHeuristic(chainId: number, fields: readonly OnChainFieldInput[], opts: {
+  foldedMints?: number; rendererInInit?: boolean; mintProfile?: CodeMintGasProfile;
+} = {}): bigint {
+  const {foldedMints = 0, rendererInInit = false, mintProfile} = opts;
   const byteLengths = fields.map(({value}) => (value.length - 2) / 2);
   if (isTempoChainId(chainId)) {
     // Typical Moderato factory calls without extra fields or mints measured 6.7–7.0M.
     // Each additional collection field writes a representation and a Solidity bytes value.
     const fieldGas = byteLengths.reduce((total, bytes) =>
       total + (1 + dynamicValueSlots(bytes)) * TEMPO_SETUP_GAS_PER_FRESH_SLOT + bytes * 40, 0);
-    return BigInt(7_000_000 + fieldGas + foldedMints * 2_500_000);
+    const rendererGas = rendererInInit ? 2 * TEMPO_SETUP_GAS_PER_FRESH_SLOT : 0;
+    const mintGas = foldedMints > 0 ? TEMPO_MINT_BATCH_OVERHEAD + foldedMints * codeMintGas(chainId, mintProfile) : 0;
+    return BigInt(7_000_000 + rendererGas + fieldGas + mintGas);
   }
   const fieldBytes = byteLengths.reduce((total, bytes) => total + bytes, 0);
   const policy = gasPolicyForChain(chainId);
@@ -3863,12 +3884,16 @@ export function coreSetupLegs(legs: SetupLegsCore, chainId?: number): {chunks: S
   };
 }
 
+const codeSetupTxOverhead = (chainId: number | undefined, hasMints: boolean) =>
+  CODE_SETUP_TX_BASE_GAS + (hasMints && isTempoChainId(chainId) ? TEMPO_MINT_BATCH_OVERHEAD : 0);
+
 function assertCodeSetupLegsFit(legs: SetupLeg[], chainId?: number) {
   const allowance = estimateGasAllowanceForChain(chainId);
-  const oversized = legs.find((leg) => leg.gas + CODE_SETUP_TX_BASE_GAS > allowance);
+  const txGas = (leg: SetupLeg) => leg.gas + codeSetupTxOverhead(chainId, leg.kind === 'mint');
+  const oversized = legs.find((leg) => txGas(leg) > allowance);
   if (oversized) {
     throw new Error(
-      `setup leg — ${oversized.label} — needs ~${(oversized.gas + CODE_SETUP_TX_BASE_GAS).toLocaleString()} gas on its own, which exceeds the ` +
+      `setup leg — ${oversized.label} — needs ~${txGas(oversized).toLocaleString()} gas on its own, which exceeds the ` +
         `~${allowance.toLocaleString()} eth_estimateGas ceiling every transaction is bound by ` +
         `(that RPC allowance is the binding constraint — not the higher block gas limit). No amount of batching can ` +
         `make ONE leg fit a transaction by itself — shrink it before retrying (a smaller chunk size, fewer items in ` +
@@ -3893,14 +3918,16 @@ export function planCodeSetupBatches(
   const all = [...groups.chunks, ...groups.config, ...groups.mints];
   if (all.length === 0) return [];
   assertCodeSetupLegsFit(all, opts.chainId);
-  const budget = txGasBudgetForChain(opts.chainId) - CODE_SETUP_TX_BASE_GAS;
+  const txBudget = txGasBudgetForChain(opts.chainId);
+  const budget = txBudget - codeSetupTxOverhead(opts.chainId, false);
+  const mintBudget = txBudget - codeSetupTxOverhead(opts.chainId, groups.mints.length > 0);
   const total = all.reduce((g, l) => g + l.gas, 0);
-  if (total <= budget) return [all]; // fits one tx — unchanged common-case behavior
+  if (total <= mintBudget) return [all]; // fits one tx — unchanged common-case behavior
   const packOpts = {chainId: opts.chainId, gasBudget: budget};
   return [
     ...packCallsByGas(groups.chunks, packOpts),
     ...packCallsByGas(groups.config, packOpts),
-    ...packCallsByGas(groups.mints, packOpts),
+    ...packCallsByGas(groups.mints, {...packOpts, gasBudget: mintBudget}),
   ].filter((b) => b.length > 0);
 }
 
@@ -3924,8 +3951,11 @@ export function codeSetupTxsFromBatches(batches: SetupLeg[][], args: {contract: 
   );
 }
 
-function codeSetupGas(batches: SetupLeg[][]): bigint[] {
-  return batches.map((batch) => BigInt(batch.reduce((gas, leg) => gas + leg.gas, CODE_SETUP_TX_BASE_GAS)));
+function codeSetupGas(batches: SetupLeg[][], chainId: number): bigint[] {
+  return batches.map((batch) => BigInt(batch.reduce(
+    (gas, leg) => gas + leg.gas,
+    codeSetupTxOverhead(chainId, batch.some((leg) => leg.kind === 'mint')),
+  )));
 }
 
 async function previewCodeDeployFees(client: PublicClient, plan: {
@@ -4480,18 +4510,16 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
   // generator enumerates it from the token on-chain (`contractParamKeys`/`tokenParamKeys`, kept in
   // step by the write paths themselves), so there is nothing for a deploy to declare and nothing to
   // drift. (The retired `params.keys` CSV convention is gone; a legacy project keeps its old generator.)
-  // THE FOLD: on the renderer-only in-chain lane (no program), the on-chain-URI wiring (tokenURI/
-  // contractURI renderers) + the reserve mint move INTO the deploy tx's init params — the token is
-  // fully configured at deploy (the renderers already exist on-chain), so the setup multicall is
-  // needed ONLY for a PostParam schema (and is skipped entirely when there's none → a 1-tx drop).
-  // The script/dir lane is UNCHANGED: its chunks always need the multicall, and its mint must ride
-  // AFTER the chunks (a mint-before-chunks token would be transiently unresolvable), so its
-  // URI-renderers + animation + mint stay in the multicall exactly as before.
+  // Renderer-only on-chain projects can wire their existing renderers in the factory transaction.
+  // Reserve mints can go there too, unless the combined Tempo estimate exceeds the packing budget.
+  // Program lanes always mint in setup, after the chunks and URI wiring.
   const foldIntoInit = onChainUri && !hasProgram;
-  // The URI-renderer/animation legs only ride the multicall for a PROGRAM (renderer-only has no
-  // generator and folds the renderers into init).
+  const mintGasProfile = {seeded: seedSource !== zeroAddress};
+  const foldMintsIntoInit = foldIntoInit && (!isTempoChainId(chainId) || factoryGasHeuristic(chainId, contractFields, {
+    foldedMints: mintCount, rendererInInit: true, mintProfile: mintGasProfile,
+  }) <= BigInt(txGasBudgetForChain(chainId)));
   const onchainUriLegs = onChainUri && hasProgram ? onchainUriSetupCalls({generator, metadataRenderer}) : null;
-  const setupMintCount = foldIntoInit ? 0 : mintCount; // folded mints ride init, not the multicall
+  const setupMintCount = foldMintsIntoInit ? 0 : mintCount;
   // Hoisted once so the confirm text, the dry-run's `transactions:`
   // line, and the wallet-lane sign session's `total` (further down) all read the SAME number —
   // previously each re-derived it, and the confirm text's own formula silently disagreed with this
@@ -4535,7 +4563,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
   const freshDeployBatches = isResume ? [] : planCodeSetupBatches(
     {
       ...coreSetupLegs(setupLegGroups(zeroAddress), setupBatchChainId),
-      mints: Array.from({length: setupMintCount}, () => mintSetupLeg('0x' as Hex, setupBatchChainId)),
+      mints: Array.from({length: setupMintCount}, () => mintSetupLeg('0x', setupBatchChainId, mintGasProfile)),
     },
     {chainId: setupBatchChainId},
   );
@@ -4567,8 +4595,8 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
           ? `tokenURI ON-CHAIN via renderer ${metadataRenderer}${hasProgram ? ` (generator ${generator})` : ' (renderer-only — image + traits from your Solidity renderers, no animation)'}; `
           : `resolver base ${baseUrl}; `) +
         `dependencies: ${deps.length ? deps.map((d) => d.display).join(', ') + (depRegistry ? ` (registry ${depRegistry})` : '') : 'none'}; ` +
-        `mint: ${mintCount > 0 ? `${mintCount} at deploy${foldIntoInit ? ' (in the deploy tx)' : ''}` : 'deferred'}; ` +
-        `tx count: ${foldIntoInit ? (schemas.length ? '2 (deploy + enable your params)' : '1 (everything in the deploy tx)') : '2 (deploy + setup)'}; ` +
+        `mint: ${mintCount > 0 ? `${mintCount} at deploy${foldMintsIntoInit ? ' (in the deploy tx)' : ''}` : 'deferred'}; ` +
+        `tx count: ${approvals} (deploy${freshDeployBatches.length ? ` + ${freshDeployBatches.length} setup` : ''}); ` +
         `approvals: ${approvals} wallet approval(s); ` +
         `owner+royalty: ${flags.for ? `pinned to ${String(flags.for)}` : flags.sign !== undefined ? '⚠ the wallet you connect (NOT pinned — pass --for to enforce)' : 'your wallet'} @ ${royaltyBps / 100}%.` +
         (transferValidator !== zeroAddress ? ` ERC-721C: enrolled at deploy, permanently (validator ${transferValidator}).` : '') + `\n` +
@@ -4607,9 +4635,8 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     paused,
     seedSource,
     disableTokenOwnerDelegation: flags['no-delegation'] !== undefined,
-    // Reserve mints fold into init ONLY for renderer-only (the token is fully configured at deploy).
-    mintTo: foldIntoInit && mintCount > 0 ? owner : zeroAddress,
-    mintCount: foldIntoInit ? BigInt(mintCount) : 0n,
+    mintTo: foldMintsIntoInit && mintCount > 0 ? owner : zeroAddress,
+    mintCount: foldMintsIntoInit ? BigInt(mintCount) : 0n,
     tokenFields: [],
     contractFields: resolveImageNamespace(contractFields, clone),
   });
@@ -4623,7 +4650,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     const batches = planCodeSetupBatches(
       {
         ...coreSetupLegs(g, cid),
-        mints: Array.from({length: setupMintCount}, () => mintSetupLeg(g.mints.data, cid)),
+        mints: Array.from({length: setupMintCount}, () => mintSetupLeg(g.mints.data, cid, mintGasProfile)),
       },
       {chainId: cid},
     );
@@ -4683,7 +4710,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
             `setTokenURIRenderer · setContractURIRenderer ${dim('(the param surface enumerates on-chain — no leg, nothing to maintain)')}`,
         );
       } else {
-        info(`  on-chain URI wiring rides the ${bold('deploy tx')} itself (tokenURI/contractURI renderers${mintCount > 0 ? ' + the reserve mint' : ''} in init) — no separate setup tx for it.`);
+        info(`  on-chain URI wiring rides the ${bold('deploy tx')} itself (tokenURI/contractURI renderers${foldMintsIntoInit && mintCount > 0 ? ' + the reserve mint' : ''} in init) — no separate setup tx for it.`);
       }
       if (hasProgram && !codeDir) {
         const expectation = expectedChainComplete(deps, depChecks);
@@ -4717,7 +4744,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
       setupMintCount ? 'mints' : '',
     ].filter(Boolean).join('/');
     info(
-      `transactions: ${approvals} (deploy${foldIntoInit ? ' — on-chain-uri wiring + mint fold into it' : ''}` +
+      `transactions: ${approvals} (deploy${foldIntoInit ? ` — on-chain-uri wiring${foldMintsIntoInit && mintCount > 0 ? ' + mint' : ''} in init` : ''}` +
         (freshDeployBatches.length > 0
           ? ` + ${freshDeployBatches.length} setup ${freshDeployBatches.length === 1 ? 'transaction' : 'transactions (gas-bounded)'}: ${setupBits}`
           : '') +
@@ -4726,8 +4753,10 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     );
     info(`approvals   ${approvals} wallet approval(s)`); // TX signatures only; the same number the tx-count line above implies
     // Keep the heuristic for wallet-less previews and for chains outside the Base rollout.
-    const factoryGas = factoryGasHeuristic(chainId, contractFields, foldIntoInit ? mintCount : 0);
-    const setupGas = codeSetupGas(freshDeployBatches);
+    const factoryGas = factoryGasHeuristic(chainId, contractFields, {
+      foldedMints: foldMintsIntoInit ? mintCount : 0, rendererInInit: foldIntoInit, mintProfile: mintGasProfile,
+    });
+    const setupGas = codeSetupGas(freshDeployBatches, chainId);
     const planEstimate = await previewCodeDeployFees(publicClient, {
       chainId, lane, deployer, salt, predicted, requiresUpload: !!dirUpload,
       requiresRenderer: onChainUri && metadataRenderer === zeroAddress,
@@ -5111,6 +5140,12 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     // needs the identical split to clear the same `eth_estimateGas` ceiling.
     await primeGasSchedule();
     const resumeChainId = resolveChain(CHAIN).id;
+    // Resume reuses the deployed seed source, regardless of creation-time flags. On a
+    // failed read, use the seeded budget so a missing response can't make batches larger.
+    const resumeSeedSource = missingMintCalls.length && isTempoChainId(resumeChainId)
+      ? await readAt<Address>('seedSource')
+      : null;
+    const resumeMintProfile = {edition: isEdition, seeded: resumeSeedSource !== zeroAddress};
     const resumeBatches = planCodeSetupBatches(
       {
         chunks: missingChunkCalls.map((data, i) => {
@@ -5128,7 +5163,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
           ...depsSetupLegs(missingDepsCalls, resumeChainId),
           ...(missingUriCalls.length ? [uriSetupLeg(missingUriCalls, resumeChainId)] : []),
         ],
-        mints: missingMintCalls.map((data) => mintSetupLeg(data, resumeChainId)),
+        mints: missingMintCalls.map((data) => mintSetupLeg(data, resumeChainId, resumeMintProfile)),
       },
       {chainId: resumeChainId},
     );
@@ -5146,6 +5181,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
       plan.sending.schemaKeys.length ? 'param-schemas' : null,
       plan.sending.deps ? 'dependencies' : null,
       plan.sending.uri ? 'onchain-uri' : null,
+      plan.sending.mints ? 'mints' : null,
     ].filter((leg): leg is string => leg !== null);
     // Routed through the shared risk gate — the same choke point ownerops.ts's `runWrite` uses for
     // every owner-op: --dry-run preview / --confirm prompt / lane selection / signing, all one way.
@@ -5858,7 +5894,10 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
   // identical `mint(owner)` calls, one id finer (a specific amount of copies, not just "one").
   const mintLegsFor = (owner: Address): SetupLeg[] =>
     Array.from({length: mintCount}, (_, id) =>
-      mintSetupLeg(encodeFunctionData({abi: oneOfOneEditionAbi, functionName: 'mint', args: [owner, BigInt(id), mintAmount]}), chainId),
+      mintSetupLeg(
+        encodeFunctionData({abi: oneOfOneEditionAbi, functionName: 'mint', args: [owner, BigInt(id), mintAmount]}),
+        chainId, {edition: true, seeded: seedSource !== zeroAddress},
+      ),
     );
   // `owner` is irrelevant to the batch SHAPE (see the comment above), so `zeroAddress` here is a
   // placeholder used purely to size `approvals` before a deployer is known — never sent.
@@ -5939,7 +5978,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
           chainId, lane, deployer, salt, predicted, requiresUpload: !!dirUpload,
           requiresRenderer: onChainUri && metadataRenderer === zeroAddress,
           factoryGas: factoryGasHeuristic(chainId, contractFields),
-          setupGas: codeSetupGas(editionSetupBatches), prepare: codeTransactions,
+          setupGas: codeSetupGas(editionSetupBatches, chainId), prepare: codeTransactions,
         })
       : {ethApprox: null, gasApprox: null};
     if (!explicitSalt && deployer) {

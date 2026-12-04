@@ -37,8 +37,9 @@ a tiny test script rather than needing a large real one. `abx replace-script`
 
 There is no fixed supported script-size ceiling. Post-deploy setup (chunks, PostParam schemas,
 dependency declarations, on-chain-URI legs, reserve mints) rides one combined transaction when it
-fits; large scripts, dependency lists, or storage-heavy `Select` schemas on Tempo or Sepolia can
+fits; large scripts, dependency lists, storage-heavy `Select` schemas, or many reserve mints can
 split it into several gas-bounded transactions — chunks first, then config, mints strictly last.
+On Tempo, renderer-only ERC-721 projects move large reserves out of the factory transaction and into setup batches.
 If one schema exceeds the transaction ceiling, deploy refuses; use fewer or shorter options. The dry run's
 `transactions`/`approvals` reports the real count for the whole plan; if any single one is
 interrupted mid-sequence, `--resume` finishes it (see

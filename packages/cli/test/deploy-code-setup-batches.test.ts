@@ -20,19 +20,21 @@ import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {promisify} from 'node:util';
-import {encodeAbiParameters, encodeFunctionData, encodeFunctionResult, formatUnits, toFunctionSelector, toHex, zeroAddress, type Hex} from 'viem';
+import {decodeFunctionData, encodeAbiParameters, encodeFunctionData, encodeFunctionResult, formatUnits, toFunctionSelector, toHex, zeroAddress, type Hex} from 'viem';
 import {
   DEFAULT_TX_GAS_BUDGET,
   MEASURED_ESTIMATE_GAS_ALLOWANCE,
   TEMPO_ESTIMATE_GAS_ALLOWANCE,
   TEMPO_TX_GAS_BUDGET,
   dependencySetupCalls,
+  editionCodeAbi,
   encodeTag,
   estimateChunkGasForBytes,
   estimateGasAllowanceForChain,
   parseDependencyRef,
   rpcEnvVar,
   seriesCodeAbi,
+  seriesCodeFactoryAbi,
   txGasBudgetForChain,
 } from '@artblocks/abx-sdk';
 import {
@@ -260,7 +262,9 @@ test('Sepolia splits large dependency sets in index order and labels each transa
   assert.equal(txs.map((tx) => tx.fields?.dependencies).join(','), deps.join(','));
 });
 
-async function mockSchemaGasCli(t: TestContext, chain: string, chainId: number) {
+async function mockSetupCli(t: TestContext, chain: string, chainId: number, opts: {
+  editionResume?: boolean; rendererOnly?: boolean; alreadyMinted?: number;
+} = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'abx-schema-gas-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
   const script = join(dir, 'sketch.js');
@@ -287,8 +291,14 @@ async function mockSchemaGasCli(t: TestContext, chain: string, chainId: number) 
       const selector = data.slice(0, 10);
       if (selector === toFunctionSelector('predictDeterministicAddress(bytes32)')) result = addressWord;
       if (selector === toFunctionSelector('owner()')) result = addressWord;
-      if (selector === toFunctionSelector('supportsInterface(bytes4)')) result = zeroWord;
+      if (selector === toFunctionSelector('supportsInterface(bytes4)')) result = toHex(opts.editionResume ? 1 : 0, {size: 32});
       if (selector === toFunctionSelector('scriptChunkCount()')) result = zeroWord;
+      if (selector === toFunctionSelector('specVersion()')) result = toHex(13, {size: 32});
+      if (selector === toFunctionSelector('seedSource()')) result = addressWord;
+      if (selector === toFunctionSelector('totalSupply()')) result = toHex(opts.alreadyMinted ?? 0, {size: 32});
+      if (selector === toFunctionSelector('totalSupply(uint256)')) {
+        result = toHex(BigInt(`0x${data.slice(10)}`) < BigInt(opts.alreadyMinted ?? 0) ? 2 : 0, {size: 32});
+      }
       if (selector === toFunctionSelector('paramSchema(bytes32)')) {
         result = encodeFunctionResult({
           abi: seriesCodeAbi,
@@ -311,8 +321,9 @@ async function mockSchemaGasCli(t: TestContext, chain: string, chainId: number) 
     ABX_CHAIN: chain, ABX_DEPLOYER_PK: '', ABX_NO_UPDATE_CHECK: '1', ABX_DATA_DIR: dir,
     [rpcEnvVar(chain)]: `http://127.0.0.1:${endpoint.port}`,
   };
+  const content = opts.rendererOnly ? ['--image-renderer', CONTRACT, '--onchain-uri'] : ['--script', script];
   const run = (...extra: string[]) => promisify(execFile)(process.execPath, ['--import', import.meta.resolve('tsx'),
-    resolve(import.meta.dirname, '../src/main.ts'), 'deploy-code', '--script', script,
+    resolve(import.meta.dirname, '../src/main.ts'), 'deploy-code', ...content,
     '--for', CONTRACT, '--name', 'Schema Test', '--symbol', 'TEST', '--public-base-url', 'https://example.test',
     '--unsigned', '--json', ...extra], {env, cwd: dir, timeout: 30_000});
   const preview = async (...extra: string[]) => {
@@ -325,7 +336,7 @@ async function mockSchemaGasCli(t: TestContext, chain: string, chainId: number) 
 }
 
 test('Sepolia previews split schema-heavy 721 and edition deploys, and resume prices only missing schemas', async (t) => {
-  const {methods, preview} = await mockSchemaGasCli(t, 'sepolia', CHAIN_ID);
+  const {methods, preview} = await mockSetupCli(t, 'sepolia', CHAIN_ID);
   const schemaFlags = Array.from({length: 6}, (_, i) => ['--schema', `variant${i}:Select[${choices(100)}]:Creator`]).flat();
   assert.equal((await preview(...schemaFlags)).plan.transactions.approvals, 4); // factory + chunk + two schema batches
   assert.equal((await preview(...schemaFlags, '--copies', '2')).plan.transactions.approvals, 4);
@@ -336,7 +347,7 @@ test('Sepolia previews split schema-heavy 721 and edition deploys, and resume pr
 });
 
 test('Tempo code previews split 60 + 60 options and quote USD without sending artwork to RPCs', async (t) => {
-  const {methods, requestBodies, preview} = await mockSchemaGasCli(t, 'tempo-moderato', TEMPO_ID);
+  const {methods, requestBodies, preview} = await mockSetupCli(t, 'tempo-moderato', TEMPO_ID);
   const schemaFlags = ['--schema', `mood:Select[${choices(60)}]:Creator`, '--schema', `palette:Select[${choices(60)}]:Creator`];
   const artwork = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><title>Unpublished test artwork</title></svg>').toString('base64');
   for (const [family, extra] of [['code', []], ['code-edition', ['--copies', '3']]] as const) {
@@ -357,7 +368,7 @@ test('Tempo code previews split 60 + 60 options and quote USD without sending ar
 });
 
 test('Tempo CLI previews split mixed schema and dependency setup for both token standards', async (t) => {
-  const {methods, preview} = await mockSchemaGasCli(t, 'tempo-moderato', TEMPO_ID);
+  const {methods, preview} = await mockSetupCli(t, 'tempo-moderato', TEMPO_ID);
   const mixed = ['--schema', `mood:Select[${choices(60)}]:Creator`, '--dep', onchainDeps(32).join(',')];
   assert.equal((await preview(...mixed)).plan.transactions.approvals, 4); // factory + chunk + two config batches
   assert.equal((await preview(...mixed, '--copies', '3')).plan.transactions.approvals, 4);
@@ -365,7 +376,7 @@ test('Tempo CLI previews split mixed schema and dependency setup for both token 
 });
 
 test('Tempo refuses an indivisible oversized schema before deploy preparation and only prices missing schemas on resume', async (t) => {
-  const {methods, preview, run} = await mockSchemaGasCli(t, 'tempo-moderato', TEMPO_ID);
+  const {methods, preview, run} = await mockSetupCli(t, 'tempo-moderato', TEMPO_ID);
   const oversized = `existing:Select[${choices(110)}]:Creator`;
   const refusal = /param schema 'existing'.*exceeds.*eth_estimateGas ceiling.*fewer\/shorter Select options/;
   for (const copies of [[], ['--copies', '3']]) {
@@ -378,6 +389,62 @@ test('Tempo refuses an indivisible oversized schema before deploy preparation an
   const resume = await preview('--resume', CONTRACT, '--schema', oversized);
   assert.equal(resume.plan.transactions.approvals, 1); // just the missing script chunk
   assert.equal(resume.plan.resume.sentLegs, 1);
+  assert.ok(methods.every((method) => !method.startsWith('eth_send')));
+});
+
+for (const edition of [false, true]) {
+  test(`Tempo ${edition ? 'ERC-1155' : 'ERC-721'} previews and resumes gas-bounded reserve mints`, async (t) => {
+    const {methods, preview, run} = await mockSetupCli(t, 'tempo-moderato', TEMPO_ID, {editionResume: edition, alreadyMinted: 5});
+    const counts = ['--max', '100', '--mint-count', '40', ...(edition ? ['--mint-amount', '2'] : [])];
+    const freshFlags = edition ? ['--copies', '3', ...counts] : counts;
+    const {plan} = await preview(...freshFlags);
+    const {stdout} = await run('--yes', ...freshFlags);
+    const {txs, sent} = JSON.parse(stdout);
+    assert.equal(sent, false);
+    assert.equal(plan.transactions.approvals, txs.length);
+    const abi = edition ? editionCodeAbi : seriesCodeAbi;
+    const batchCalls = (data: Hex) => {
+      const {functionName, args} = decodeFunctionData({abi, data});
+      assert.equal(functionName, 'multicall');
+      return args![0] as readonly Hex[];
+    };
+    assert.equal(decodeFunctionData({abi, data: batchCalls(txs[1].data)[0]}).functionName, 'setScriptChunk');
+    const mintBatches = txs.slice(2).map((tx: {data: Hex}) => batchCalls(tx.data));
+    assert.deepEqual(mintBatches.map((batch: readonly Hex[]) => batch.length), edition ? [19, 19, 2] : [26, 14]);
+    mintBatches.flat().forEach((data: Hex, i: number) => {
+      assert.deepEqual(decodeFunctionData({abi, data}), {functionName: 'mint', args: edition ? [CONTRACT, BigInt(i), 2n] : [CONTRACT]});
+    });
+
+    // Five ids already minted. The contradictory --no-seed is a creation-time flag; resume
+    // must read the deployed (seeded) configuration and use it to size the remaining 35 mints.
+    const resumed = await preview(...counts, '--resume', CONTRACT, '--no-seed');
+    assert.equal(resumed.plan.transactions.approvals, 3); // chunk + two mint batches
+    assert.deepEqual(resumed.plan.transactions.legs, ['chunks', 'mints']);
+    assert.equal(resumed.plan.resume.sentLegs, 36);
+    assert.ok(methods.every((method) => !method.startsWith('eth_send')));
+  });
+}
+
+test('Tempo renderer-only keeps small mints in init but batches a large reserve after factory deployment', async (t) => {
+  const {methods, preview, run} = await mockSetupCli(t, 'tempo-moderato', TEMPO_ID, {rendererOnly: true});
+  for (const [count, batchCount] of [['1', 1], ['40', 3]] as const) {
+    const flags = ['--max', '100', '--mint-count', count];
+    assert.equal((await preview(...flags)).plan.transactions.approvals, batchCount);
+    const {stdout} = await run('--yes', ...flags);
+    const {txs} = JSON.parse(stdout);
+    assert.equal(txs.length, batchCount);
+    const deploy = decodeFunctionData({abi: seriesCodeFactoryAbi, data: txs[0].data});
+    assert.equal(deploy.functionName, 'deployDeterministic');
+    assert.ok(deploy.args[0].tokenURIRenderer !== zeroAddress, 'the renderer still rides factory init');
+    assert.equal(deploy.args[0].mintCount, count === '1' ? 1n : 0n);
+    if (count === '40') {
+      assert.deepEqual(txs.slice(1).map((tx: {data: Hex}) => {
+        const batch = decodeFunctionData({abi: seriesCodeAbi, data: tx.data});
+        assert.equal(batch.functionName, 'multicall');
+        return (batch.args![0] as readonly Hex[]).length;
+      }), [26, 14]);
+    }
+  }
   assert.ok(methods.every((method) => !method.startsWith('eth_send')));
 });
 
