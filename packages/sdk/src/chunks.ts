@@ -5,12 +5,7 @@ import {predictChunkStore} from './create2.js';
 import {flzCompress} from './fastlz.js';
 import {ABX_SALT, CREATE2_PROXY, create2Calldata, predictCreate2Address} from './create2.js';
 import type {SendTx} from './execute.js';
-import {
-  isTempoChainId,
-  TEMPO_CHUNK_GAS_PER_BYTE,
-  TEMPO_ESTIMATE_GAS_ALLOWANCE,
-  TEMPO_TX_GAS_BUDGET,
-} from './tempo-policy.js';
+import {gasPolicyForChain, LEGACY_GAS_POLICY} from './gas-policy.js';
 
 /**
  * Multi-chunk on-chain content — the off-chain side of {@link AbxChunkStore}.
@@ -77,15 +72,16 @@ const toHex = (b: Uint8Array): Hex => bytesToHex(b);
  *
  * 8M leaves room for the base + calldata cost under that 16.7M ceiling. **Do not raise it toward a
  * block limit.** If you raise it at all, measure the estimate allowance first — and note that these
- * are third-party numbers that move.
+ * are third-party numbers that move. This is the legacy-schedule value; chains that price state
+ * differently use their own (see `gas-policy.ts`).
  */
-export const DEFAULT_TX_GAS_BUDGET = 8_000_000;
+export const DEFAULT_TX_GAS_BUDGET = LEGACY_GAS_POLICY.txGasBudget;
 
 /**
  * Reference `eth_estimateGas` allowance — 2^24 — used to justify
  * {@link DEFAULT_TX_GAS_BUDGET} against the limit that binds it rather than the block limit.
  */
-export const MEASURED_ESTIMATE_GAS_ALLOWANCE = 16_777_216;
+export const MEASURED_ESTIMATE_GAS_ALLOWANCE = LEGACY_GAS_POLICY.estimateGasAllowance;
 
 /**
  * Rough gas for writing `byteLength` bytes as an SSTORE2 data contract: a fixed CREATE + base
@@ -97,23 +93,24 @@ export const MEASURED_ESTIMATE_GAS_ALLOWANCE = 16_777_216;
  * the same SSTORE2 write as a content chunk, so it reuses this estimate rather than inventing a
  * second one — see `commands/deploy.ts`'s code-setup transaction splitting.
  */
-/** Per-byte packing cost — Tempo uses a denser 1000 gas/byte so a 22KB chunk still fits its cap. */
+/** Per-byte packing cost for the active chain's gas schedule. */
 export function chunkGasPerByte(chainId?: number): number {
-  return isTempoChainId(chainId) ? TEMPO_CHUNK_GAS_PER_BYTE : 240;
+  return gasPolicyForChain(chainId).chunkGasPerByte;
 }
 
-/** Tx packing budget for the active chain (default 8M; Tempo 24M). */
+/** Tx packing budget for the active chain's gas schedule. */
 export function txGasBudgetForChain(chainId?: number): number {
-  return isTempoChainId(chainId) ? TEMPO_TX_GAS_BUDGET : DEFAULT_TX_GAS_BUDGET;
+  return gasPolicyForChain(chainId).txGasBudget;
 }
 
-/** Binding `eth_estimateGas` allowance for the active chain (default 2^24; Tempo 30M). */
+/** Binding `eth_estimateGas` allowance for the active chain's gas schedule. */
 export function estimateGasAllowanceForChain(chainId?: number): number {
-  return isTempoChainId(chainId) ? TEMPO_ESTIMATE_GAS_ALLOWANCE : MEASURED_ESTIMATE_GAS_ALLOWANCE;
+  return gasPolicyForChain(chainId).estimateGasAllowance;
 }
 
 export function estimateChunkGasForBytes(byteLength: number, chainId?: number): number {
-  return 40_000 + byteLength * chunkGasPerByte(chainId);
+  const policy = gasPolicyForChain(chainId);
+  return policy.chunkBaseGas + byteLength * policy.chunkGasPerByte;
 }
 
 /** {@link estimateChunkGasForBytes}, from a {@link PlannedChunk} already in hand. */
@@ -135,6 +132,11 @@ export const SETUP_LEG_GAS = {
   onchainUri: 60_000,
   mint: 65_000,
 } as const;
+
+/** {@link SETUP_LEG_GAS} scaled for the active chain's storage pricing — these legs are SSTORE-bound. */
+export function setupLegGas(kind: keyof typeof SETUP_LEG_GAS, chainId?: number): number {
+  return SETUP_LEG_GAS[kind] * gasPolicyForChain(chainId).storageScale;
+}
 
 /**
  * Pack arbitrary gas-costed items into gas-bounded batches, preserving order — the call-level
@@ -185,8 +187,7 @@ export function planContentTxs(
 ): ContentTxPlan {
   const budget = opts.gasBudget ?? txGasBudgetForChain(opts.chainId);
   const total = chunks.reduce((g, c) => g + estimateChunkGas(c, opts.chainId), 0);
-  // writeContent also pays for the manifest write; approximate it as one more chunk.
-  if (total + 60_000 <= budget) return {mode: 'single', chunks, txCount: 1};
+  if (total + gasPolicyForChain(opts.chainId).manifestGas <= budget) return {mode: 'single', chunks, txCount: 1};
 
   const batches: PlannedChunk[][] = [];
   let cur: PlannedChunk[] = [];
