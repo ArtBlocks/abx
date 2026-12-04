@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 
 const MAIN = resolve(dirname(fileURLToPath(import.meta.url)), '../src/main.ts');
 
-test('abx remote reports an advertised managed-renderer no-GPU constraint', async () => {
+async function inspectRemote(constraints: Record<string, unknown>): Promise<string> {
   const server = createServer((req, res) => {
     if (req.url !== '/.well-known/abx-service') {
       res.writeHead(404).end();
@@ -20,7 +20,7 @@ test('abx remote reports an advertised managed-renderer no-GPU constraint', asyn
       chains: [11155111],
       render: {
         attached: true,
-        constraints: {hardwareAcceleration: false, maxCaptureDelayMs: 45_000},
+        constraints,
         effects: [{key: 'render', outputs: [{key: 'image', mimeType: 'image/png'}]}],
       },
     }));
@@ -37,10 +37,24 @@ test('abx remote reports an advertised managed-renderer no-GPU constraint', asyn
         (_err, stdout, stderr) => resolveRun(`${stdout}\n${stderr}`),
       );
     });
-    assert.match(out, /CPU\/headless/i);
-    assert.match(out, /render\.captureDelay up to 45000ms/i);
-    assert.match(out, /GPU-capable effects worker/i);
+    return out;
   } finally {
     server.close();
   }
+}
+
+test('abx remote reports an advertised managed-renderer no-GPU constraint', async () => {
+  const out = await inspectRemote({hardwareAcceleration: false, maxCaptureDelayMs: 45_000});
+  assert.match(out, /CPU\/headless/i);
+  assert.match(out, /render\.captureDelay up to 45000ms/i);
+  assert.match(out, /GPU-capable effects worker/i);
+  // an older service that declares no load limit: say nothing about one
+  assert.doesNotMatch(out, /finish loading/i);
+});
+
+test('abx remote reports the declared page-load limit as a separate clock from the capture delay', async () => {
+  const out = await inspectRemote({hardwareAcceleration: false, maxCaptureDelayMs: 45_000, maxLoadMs: 30_000});
+  assert.match(out, /render\.captureDelay up to 45000ms/i);
+  assert.match(out, /must finish loading \(DOMContentLoaded, including synchronous script work\) within 30000ms/i);
+  assert.match(out, /render\.captureDelay starts after that and does not extend it/i);
 });
