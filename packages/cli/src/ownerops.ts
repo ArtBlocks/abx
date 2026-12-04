@@ -78,6 +78,10 @@ import {
   resolveChain,
   resolveRpcUrl,
   redactRpcUrl,
+  redactRpcUrlsInText,
+  resolveRpcUrls,
+  rpcEnvVar,
+  GetLogsScanTooLargeError,
   type SendTx,
   encodeTag,
   decodeTag,
@@ -304,13 +308,36 @@ function writeNarration(flags: Flags, message: string): void {
   else console.log(message);
 }
 
+/** The warning for a post-write re-index that could not finish. The signed tx has already
+ *  confirmed, so this is a heads-up about the LOCAL index only — never an error. The reason is
+ *  passed through `redactRpcUrlsInText` because transport errors echo their request URL (and RPC
+ *  keys live in URLs). Exported for tests. */
+export function reindexFailureWarning(address: Address, err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const reason = redactRpcUrlsInText(raw, resolveRpcUrls(CHAIN));
+  const detail = err instanceof GetLogsScanTooLargeError
+    ? `the scan covers ${err.spanBlocks} blocks at about ${err.window} blocks per eth_getLogs call, which needs ~${err.estimatedRequests} requests (cap ${err.cap})`
+    : reason;
+  return yellow(
+    `  Warning: the transaction confirmed and the on-chain change is done, but the local index for ${address} was not refreshed: ${detail}\n` +
+      `  To refresh it: abx index ${address} (add --yes to chunk past the request cap),\n` +
+      `  or put a wide-range RPC first in ${rpcEnvVar(CHAIN)} (abx doctor grades them).`,
+  );
+}
+
 async function reindexIfKnown(address: Address, flags: Flags): Promise<void> {
   const indexer = localIndexer();
   if (indexer.store.getRegistration(address)) {
-    const {state, elapsedMs} = await indexer.reindex(address);
-    console.log(`  ${green('✓')} re-indexed ${state.name ?? address}: ${state.eventCount} events in ${elapsedMs}ms`);
+    // The signed tx has already confirmed, so a re-index failure (an RPC error, the getLogs scan cap)
+    // must not turn an on-chain success into a failing command: warn, keep the exit code, and carry on.
+    try {
+      const {state, elapsedMs} = await indexer.reindex(address);
+      writeNarration(flags, `  ${green('✓')} re-indexed ${state.name ?? address}: ${state.eventCount} events in ${elapsedMs}ms`);
+    } catch (err) {
+      writeNarration(flags, reindexFailureWarning(address, err));
+    }
   } else {
-    console.log(dim(`  (not indexed by this node — run \`abx add ${address}\` then \`abx index\` to serve it)`));
+    writeNarration(flags, dim(`  (not indexed by this node — run \`abx add ${address}\` then \`abx index\` to serve it)`));
   }
   // Remote-resolver nudge. A remote resolver serves from ITS OWN store, so the LOCAL reindex above
   // never reaches it: after an owner-op — especially a PostParam change — it stays stale, and its

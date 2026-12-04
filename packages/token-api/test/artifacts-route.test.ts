@@ -180,3 +180,21 @@ test('field failures keep transport details off both public data routes', async 
     assert.equal(res.status, 200); assert.doesNotMatch(await res.text(), /DUMMY_OPERATOR_KEY|rpcUrl/);
   }, storage);
 });
+
+// The collection document links a set on-chain collection `image` to `/c/…/data/image`, so that
+// route must serve the reserved `image` field itself, typed by the collection's `abx_image_type`.
+test('the collection data route serves the collection image bytes with the declared type', async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  await withNode(async (base, indexer) => {
+    const state = seriesState([tok('0', 'live')]);
+    state.collectionFields.push(
+      {field: 'image', representation: 'inline', value: `0x${Buffer.from(png).toString('hex')}`},
+      {field: 'abx_image_type', representation: 'inline', value: `0x${Buffer.from('image/png').toString('hex')}`},
+    );
+    indexer.store.putProject(state);
+    const res = await fetch(`${base}/c/${CHAIN_ID}/${ADDR}/data/image`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'image/png');
+    assert.deepEqual(new Uint8Array(await res.arrayBuffer()), png);
+  });
+});

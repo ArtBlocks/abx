@@ -129,6 +129,10 @@ function mockChain(opts: {
   pendingNonce?: number;
   codeAtTarget?: boolean;
   receiptError?: Error;
+  /** Reject only the first `sendTransaction` call with this error. */
+  sendErrorOnce?: Error;
+  /** Fail only the first receipt wait with this error. */
+  receiptErrorOnce?: Error;
 }): MockChain {
   const sent: MockChain['sent'] = [];
   const estimateResults = opts.estimateGasResults ?? [100_000n];
@@ -136,6 +140,8 @@ function mockChain(opts: {
   let getTransactionCountCalls = 0;
   let getCodeCalls = 0;
   let hashCounter = 0;
+  let sendErrorPending = opts.sendErrorOnce;
+  let receiptErrorPending = opts.receiptErrorOnce;
 
   const publicClient = {
     getTransactionCount: async ({blockTag}: {blockTag?: string} = {}) => {
@@ -154,6 +160,11 @@ function mockChain(opts: {
     },
     waitForTransactionReceipt: async ({hash}: {hash: Hex}) => {
       if (opts.receiptError) throw opts.receiptError;
+      if (receiptErrorPending) {
+        const e = receiptErrorPending;
+        receiptErrorPending = undefined;
+        throw e;
+      }
       return {
         transactionHash: hash,
         blockNumber: 100n,
@@ -166,6 +177,11 @@ function mockChain(opts: {
   const wallet = {
     chain: {id: 11155111},
     sendTransaction: async (args: {to?: Address; data: Hex; value?: bigint; nonce?: number; gas?: bigint}) => {
+      if (sendErrorPending) {
+        const e = sendErrorPending;
+        sendErrorPending = undefined;
+        throw e;
+      }
       sent.push(args);
       hashCounter++;
       return `0x${hashCounter.toString().padStart(64, '0')}` as Hex;
@@ -281,4 +297,33 @@ test('makeHotSender: a reverted receipt throws TxRevertedError carrying the op +
       return true;
     },
   );
+});
+
+test('makeHotSender: a sendTransaction rejection makes the next send re-read both nonce counts', async () => {
+  const m = mockChain({estimateGasResults: [100_000n], startNonce: 42, sendErrorOnce: new Error('connection reset')});
+  const send = makeHotSender({wallet: m.wallet, account: m.account, publicClient: m.publicClient});
+  await assert.rejects(() => send(tx({op: 'first'})), /connection reset/);
+  assert.equal(m.getTransactionCountCalls, 2);
+  await send(tx({op: 'second'}));
+  assert.equal(m.getTransactionCountCalls, 4, 'pending + latest were read again after the error');
+  assert.equal(m.sent[0].nonce, 42);
+});
+
+test('makeHotSender: an unreadable receipt makes the next send re-read the nonce', async () => {
+  const m = mockChain({estimateGasResults: [100_000n], startNonce: 42, receiptErrorOnce: new Error('rate limited')});
+  const send = makeHotSender({wallet: m.wallet, account: m.account, publicClient: m.publicClient});
+  await assert.rejects(() => send(tx({op: 'first'})), /was submitted, but/);
+  assert.equal(m.getTransactionCountCalls, 2);
+  await send(tx({op: 'second'}));
+  assert.equal(m.getTransactionCountCalls, 4, 'the local increment is not trusted after an ambiguous outcome');
+  assert.equal(m.sent[1].nonce, 42, 'the re-read value is used, not the stale local increment');
+});
+
+test('makeHotSender: a mined revert keeps the local nonce increment — no re-read', async () => {
+  const m = mockChain({estimateGasResults: [100_000n], startNonce: 42, receiptStatus: 'reverted'});
+  const send = makeHotSender({wallet: m.wallet, account: m.account, publicClient: m.publicClient});
+  await assert.rejects(() => send(tx({op: 'first'})), TxRevertedError);
+  await assert.rejects(() => send(tx({op: 'second'})), TxRevertedError);
+  assert.equal(m.getTransactionCountCalls, 2, 'a mined revert consumed its nonce; the counter is still right');
+  assert.equal(m.sent[1].nonce, 43);
 });

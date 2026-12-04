@@ -41,6 +41,7 @@ Useful choices:
 - `--no-mint` deploys without minting token 0.
 - `--royalty-bps` defaults to 500, or 5%. `--royalty-cap` defaults to 1000, or 10%, and can only fall.
 - `--burnable` lets holders burn. This choice is fixed at deployment.
+- Two more choices are fixed at deployment. `--royalty-cap 0` means royalties can never be enabled. Omitting `--721c` means a transfer validator can never be added. The deploy preview warns about both.
 
 A plain 1/1 has no primary-sale minter. Use a one-token series for a unique work sold through the
 shared minter, or an edition when buyers receive copies.
