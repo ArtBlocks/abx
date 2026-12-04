@@ -37,9 +37,11 @@ a tiny test script rather than needing a large real one. `abx replace-script`
 
 There is no fixed supported script-size ceiling. Post-deploy setup (chunks, PostParam schemas,
 dependency declarations, on-chain-URI legs, reserve mints) rides one combined transaction when it
-fits; a large script splits it into several gas-bounded transactions instead — chunks first, then the
-remaining config, mints strictly last. The dry run's `transactions`/`approvals` reports the real
-count for the whole plan; if any single one is interrupted mid-sequence, `--resume` finishes it (see
+fits; large scripts, dependency lists, or storage-heavy `Select` schemas on a state-gas chain such as Sepolia can
+split it into several gas-bounded transactions instead — chunks first, then the remaining config,
+mints strictly last. If one schema cannot fit, use fewer or shorter options. The dry run's
+`transactions`/`approvals` reports the real count for the whole plan; if any single one is
+interrupted mid-sequence, `--resume` finishes it (see
 [diagnose.md](diagnose.md#incomplete-deployments)) — every non-mint leg is idempotent, so re-running
 resume is always safe.
 

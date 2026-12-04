@@ -46,7 +46,8 @@ import {
   assertChainId,
   checkRegistryDeps,
   dependencySetupCalls,
-  SETUP_LEG_GAS,
+  setupLegGas,
+  gasPolicyForChain,
   estimateChunkGasForBytes,
   estimateGasAllowanceForChain,
   packCallsByGas,
@@ -109,7 +110,7 @@ import {
   validateRenderStorageCombo,
 } from '@artblocks/abx-storage';
 import {DEFAULT_PORT, contentHash, generateContent, resolveBaseUrl, startTokenApiServer} from '@artblocks/abx-token-api';
-import {type Hex, encodeFunctionData, getAddress, toHex, zeroAddress} from 'viem';
+import {type Hex, decodeFunctionData, encodeFunctionData, getAddress, toHex, zeroAddress} from 'viem';
 import {
   CHAIN,
   explorerBase,
@@ -191,6 +192,7 @@ import {
   gatewayContractFields,
   servingGateway,
   computeContentPlan,
+  primeGasSchedule,
   envStagingSender,
   parseCompress,
   parseSeedSourceValue,
@@ -1205,6 +1207,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   // bytes read here for the tx-count math, hashed/typed locally (no chain read) — never re-derived
   // at the emit site below.
   let planImageFile: DeployPlanImageFile | null = null;
+  if (onchainImage) await primeGasSchedule();
   const approvals = onchainImage
     ? (() => {
         const bytes = readFileSync(resolvePath(flags.image as string));
@@ -1872,6 +1875,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
   // Also captures `custody.image` file metadata — see the 1/1 twin's identical
   // local for why it's computed here rather than re-derived at the emit site.
   let planImageFile: DeployPlanImageFile | null = null;
+  if (onchainImage) await primeGasSchedule();
   const approvals = onchainImage
     ? (() => {
         const bytes = readFileSync(resolvePath(flags.image as string));
@@ -2280,10 +2284,12 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
   // per token (`guardOnChainSize`, fired per file during staging/preview), because each token's
   // `tokenURI` assembles only its own content, so a 300-file collection of 5KB pieces reads fine.
   if (onchainImage) {
+    await primeGasSchedule();
     const totalBytes = slots.reduce((n, s) => n + statSync(joinPath(dirPath, s)).size, 0);
     if (totalBytes > ONCHAIN_PROJECT_SOFT_LIMIT) {
+      const {codeDepositGasPerByte} = gasPolicyForChain(resolveChain(CHAIN).id);
       warn(
-        `on-chain collection total is ${Math.round(totalBytes / 1024)}KB across ${slots.length} file(s) — on-chain costs ~200 gas/byte to WRITE, so this is expensive, not cheaper. ` +
+        `on-chain collection total is ${Math.round(totalBytes / 1024)}KB across ${slots.length} file(s) — code deposit costs ~${codeDepositGasPerByte.toLocaleString()} gas per stored byte. ` +
           `Past ~${Math.round(ONCHAIN_PROJECT_SOFT_LIMIT / 1024)}KB total, prefer off-chain: --backend arweave (pay-once, permanent) or a hosted resolver + IPFS. ` +
           `(Per-token readability is judged per file, not on this total.)`,
       );
@@ -3033,6 +3039,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
   const offchainImageOnchainJson = onChainUri && !onchainImage && directUrlBackend;
   const backend = (offchainImageOnchainJson || (!onChainUri && !onchainImage)) && !dryRun ? resolveBackend(opts) : undefined;
   const tokenPaths = slots.map((s, i) => ({tokenId: i, name: s, path: joinPath(dirPath, s)}));
+  if (onchainImage) await primeGasSchedule();
   // The render-gas gate on the dry run. Unlike the 721 Series twin this lane has no per-id
   // `previewImageStaging` line to hang it off, so without this an oversized edition would only be
   // refused once `buildFields` reached the first real staging call — i.e. after the chunk store was
@@ -3737,9 +3744,10 @@ export const DEPLOY_SERIES_EDITION_FLAGS = new Set<string>([...DEPLOY_SERIES_FLA
 // A code project's post-deploy setup (script chunks + PostParam schemas + dependency declarations +
 // on-chain-URI legs + reserve mints) used to ride ONE atomic multicall. A 60KB script (3 chunks)
 // produced a setup transaction wanting 17,307,586 gas against the ~16,777,216 (2^24)
-// `eth_estimateGas` ceiling (`MEASURED_ESTIMATE_GAS_ALLOWANCE`) — NOT the block gas limit (Sepolia's
-// is 30M+) — and failed with a useless "gas limit too high", leaving a verifiably half-configured
-// contract on chain.
+// `eth_estimateGas` ceiling (`MEASURED_ESTIMATE_GAS_ALLOWANCE`) — NOT the block gas limit — and
+// failed with a useless "gas limit too high", leaving a verifiably half-configured contract on
+// chain. The ceiling and budget are per gas schedule (`gasPolicyForChain`): Glamsterdam-priced
+// Sepolia answers estimates up to ~50M, while its state gas makes every chunk ~6.5× costlier.
 //
 // The fix below splits the setup into gas-bounded transactions, ORDERED: every script-chunk batch,
 // then every config (schema/dependency/on-chain-URI) batch, then every mint batch — NEVER mixed.
@@ -3756,10 +3764,8 @@ export const DEPLOY_SERIES_EDITION_FLAGS = new Set<string>([...DEPLOY_SERIES_FLA
 
 /** One leg of a code-project setup multicall — enough to (a) estimate its own gas conservatively,
  *  (b) label an indivisible-leg refusal, and (c) let a batch rebuild `prepareCodeSetup`'s own
- *  labeling args after a leg group gets split. `calls` carries more than one entry only for a leg
- *  that must always land in the SAME transaction as its siblings (the dependency group, the
- *  on-chain-URI group) — see resume.ts's `planCoreLegs` for why those two ride as one atomic unit
- *  apiece; every other leg (a script chunk, a param schema, a reserve mint) is exactly one call. */
+ *  labeling args after a leg group gets split. URI wiring stays atomic. Dependency declarations
+ *  are grouped when they fit and can otherwise be batched in index order. */
 export interface SetupLeg {
   calls: Hex[];
   gas: number;
@@ -3767,35 +3773,71 @@ export interface SetupLeg {
   kind: 'chunk' | 'schema' | 'deps' | 'uri' | 'mint';
   chunkBytes?: number[];
   schemaKey?: string;
+  dependencyIndexes?: number[];
 }
 
 export const chunkSetupLeg = (index: number, hex: Hex, data: Hex, chainId?: number): SetupLeg => {
   const bytes = (hex.length - 2) / 2;
   return {calls: [data], gas: estimateChunkGasForBytes(bytes, chainId), label: `script chunk [${index}] (${bytes} bytes)`, kind: 'chunk', chunkBytes: [bytes]};
 };
-export const schemaSetupLeg = (key: string, data: Hex): SetupLeg => ({
-  calls: [data], gas: SETUP_LEG_GAS.schema, label: `param schema '${key}'`, kind: 'schema', schemaKey: key,
+export function schemaSetupLeg(key: string, data: Hex, chainId?: number): SetupLeg {
+  let gas = setupLegGas('schema', chainId);
+  if (gasPolicyForChain(chainId).schedule === 'state-gas') {
+    // Both code families and resume use the same schema ABI. Price the encoded call so the options
+    // counted here can't diverge from what will actually be written.
+    const decoded = decodeFunctionData({abi: seriesCodeAbi, data});
+    if (decoded.functionName !== 'setParamSchema') throw new Error(`expected setParamSchema calldata for '${key}'`);
+    const options = decoded.args[7];
+    // Fresh schema upper bound: key-list length and entry, packed schema head, min, max, and
+    // option-array length. A short string uses its own slot; a long one also uses ceil(bytes/32)
+    // slots at a separate location. Some fixed slots may stay zero; count them anyway.
+    const slots = options.reduce((total, option) => {
+      const bytes = Buffer.byteLength(option, 'utf8');
+      return total + 1 + (bytes <= 31 ? 0 : Math.ceil(bytes / 32));
+    }, 6);
+    // EIP-8037 charges 97,920 state gas per fresh slot; include execution overhead and leave room
+    // over the measured ~111k all-in per new slot. Account for calldata as well as dispatch.
+    gas += slots * 115_000 + ((data.length - 2) / 2) * 40;
+  }
+  return {calls: [data], gas, label: `param schema '${key}'`, kind: 'schema', schemaKey: key};
+}
+const CODE_SETUP_TX_BASE_GAS = 21_000;
+
+export function depsSetupLegs(calls: Hex[], chainId?: number): SetupLeg[] {
+  if (calls.length === 0) return [];
+  const perCall = setupLegGas('dependency', chainId);
+  const gas = calls.length * perCall;
+  if (gas + CODE_SETUP_TX_BASE_GAS <= txGasBudgetForChain(chainId)) {
+    return [{calls, gas, label: `${calls.length} dependency declaration(s)`, kind: 'deps'}];
+  }
+  return calls.map((data) => {
+    const decoded = decodeFunctionData({abi: seriesCodeAbi, data});
+    const dependencyIndex = decoded.functionName === 'setDependency' ? Number(decoded.args[0]) : undefined;
+    const label = dependencyIndex === undefined ? 'dependency registry' : `dependency [${dependencyIndex}]`;
+    return {calls: [data], gas: perCall, label, kind: 'deps', dependencyIndexes: dependencyIndex === undefined ? [] : [dependencyIndex]};
+  });
+}
+export const uriSetupLeg = (calls: Hex[], chainId?: number): SetupLeg => ({
+  calls, gas: calls.length * setupLegGas('onchainUri', chainId), label: 'on-chain URI wiring', kind: 'uri',
 });
-export const depsSetupLeg = (calls: Hex[]): SetupLeg => ({
-  calls, gas: calls.length * SETUP_LEG_GAS.dependency, label: `${calls.length} dependency declaration(s)`, kind: 'deps',
-});
-export const uriSetupLeg = (calls: Hex[]): SetupLeg => ({
-  calls, gas: calls.length * SETUP_LEG_GAS.onchainUri, label: 'on-chain URI wiring', kind: 'uri',
-});
-export const mintSetupLeg = (data: Hex): SetupLeg => ({calls: [data], gas: SETUP_LEG_GAS.mint, label: 'reserve mint', kind: 'mint'});
+export const mintSetupLeg = (data: Hex, chainId?: number): SetupLeg => ({calls: [data], gas: setupLegGas('mint', chainId), label: 'reserve mint', kind: 'mint'});
+
+/** Pre-send fee-guidance heuristic for the factory deploy transaction, when no RPC estimate exists. */
+function factoryGasHeuristic(chainId: number, fieldBytes: number, foldedMints = 0): bigint {
+  const policy = gasPolicyForChain(chainId);
+  return BigInt(250_000 * policy.storageScale + policy.codeDepositGasPerByte * fieldBytes + foldedMints * setupLegGas('mint', chainId));
+}
 
 /** `SetupLegsCore` (resume.ts's id-agnostic four leg groups, shared by both 721 and EditionCode) →
- *  the gas-batching shape above — schemas individually (resume diffs them per-key too), deps and
- *  on-chain-URI as one atomic leg apiece (resume diffs them as one group too — see resume.ts's
- *  `planCoreLegs`). Mints are NOT included here: their shape differs by lane (721 whole-total vs
- *  EditionCode per-id vs a `--resume` shortfall) — every caller builds its own mint legs. */
+ *  the gas-batching shape above. Schemas are individual and URI wiring stays atomic.
+ *  Dependencies can split in index order. Each caller handles its own mint legs. */
 export function coreSetupLegs(legs: SetupLegsCore, chainId?: number): {chunks: SetupLeg[]; config: SetupLeg[]} {
   return {
     chunks: legs.chunks.map((c) => chunkSetupLeg(c.index, c.hex, c.data, chainId)),
     config: [
-      ...legs.schemas.map((s) => schemaSetupLeg(s.key, s.data)),
-      ...(legs.deps.calls.length ? [depsSetupLeg(legs.deps.calls)] : []),
-      ...(legs.uri.calls.length ? [uriSetupLeg(legs.uri.calls)] : []),
+      ...legs.schemas.map((s) => schemaSetupLeg(s.key, s.data, chainId)),
+      ...depsSetupLegs(legs.deps.calls, chainId),
+      ...(legs.uri.calls.length ? [uriSetupLeg(legs.uri.calls, chainId)] : []),
     ],
   };
 }
@@ -3816,15 +3858,15 @@ export function planCodeSetupBatches(
   const all = [...groups.chunks, ...groups.config, ...groups.mints];
   if (all.length === 0) return [];
   const allowance = estimateGasAllowanceForChain(opts.chainId);
-  const budget = txGasBudgetForChain(opts.chainId);
-  const oversized = all.find((leg) => leg.gas > allowance);
+  const budget = txGasBudgetForChain(opts.chainId) - CODE_SETUP_TX_BASE_GAS;
+  const oversized = all.find((leg) => leg.gas + CODE_SETUP_TX_BASE_GAS > allowance);
   if (oversized) {
     throw new Error(
-      `setup leg — ${oversized.label} — needs ~${oversized.gas.toLocaleString()} gas on its own, which exceeds the ` +
+      `setup leg — ${oversized.label} — needs ~${(oversized.gas + CODE_SETUP_TX_BASE_GAS).toLocaleString()} gas on its own, which exceeds the ` +
         `~${allowance.toLocaleString()} eth_estimateGas ceiling every transaction is bound by ` +
-        `(that RPC allowance is the binding constraint — not the higher block gas limit). No amount of batching can ` +
-        `make ONE leg fit a transaction by itself — shrink it before deploying (a smaller chunk size, fewer items in ` +
-        `this leg), then re-run.`,
+      `(that RPC allowance is the binding constraint — not the higher block gas limit). No amount of batching can ` +
+      `make ONE leg fit a transaction by itself — shrink it before retrying (a smaller chunk size, fewer items in ` +
+      `this leg, or fewer/shorter Select options).`,
     );
   }
   const total = all.reduce((g, l) => g + l.gas, 0);
@@ -3849,14 +3891,16 @@ export function codeSetupTxsFromBatches(batches: SetupLeg[][], args: {contract: 
       chunkCount: batch.filter((l) => l.kind === 'chunk').length,
       chunkBytes: batch.filter((l) => l.kind === 'chunk').flatMap((l) => l.chunkBytes ?? []),
       schemaKeys: batch.filter((l) => l.kind === 'schema').map((l) => l.schemaKey as string),
-      deps: batch.some((l) => l.kind === 'deps') ? args.deps : [],
+      deps: batch.filter((leg) => leg.kind === 'deps').flatMap((leg) =>
+        leg.dependencyIndexes?.map((index) => args.deps[index]) ?? args.deps,
+      ),
       onchainUri: batch.some((l) => l.kind === 'uri'),
     }),
   );
 }
 
 function codeSetupGas(batches: SetupLeg[][]): bigint[] {
-  return batches.map((batch) => BigInt(batch.reduce((gas, leg) => gas + leg.gas, 21_000)));
+  return batches.map((batch) => BigInt(batch.reduce((gas, leg) => gas + leg.gas, CODE_SETUP_TX_BASE_GAS)));
 }
 
 async function previewCodeDeployFees(client: PublicClient, plan: {
@@ -4459,11 +4503,15 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
   // it exists purely so `approvals`/`planSetupLegs` (and the dry-run prose) can report the REAL
   // transaction count before a deployer is even known, with zero risk of drifting from what
   // `preparedFor` below actually builds and sends.
+  const isResume = flags.resume !== undefined;
+  if (!isResume) await primeGasSchedule();
   const setupBatchChainId = resolveChain(CHAIN).id;
-  const freshDeployBatches = planCodeSetupBatches(
+  // Resume must size only the diff: an oversized schema that's already on-chain should not
+  // prevent an unrelated missing setup leg from being repaired.
+  const freshDeployBatches = isResume ? [] : planCodeSetupBatches(
     {
       ...coreSetupLegs(setupLegGroups(zeroAddress), setupBatchChainId),
-      mints: Array.from({length: setupMintCount}, () => mintSetupLeg('0x' as Hex)),
+      mints: Array.from({length: setupMintCount}, () => mintSetupLeg('0x' as Hex, setupBatchChainId)),
     },
     {chainId: setupBatchChainId},
   );
@@ -4486,7 +4534,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     : null;
 
   // opt-in --confirm: one y/N before ANY upload or send (no-op without --confirm; never blocks scripts).
-  if (!dryRun) {
+  if (!dryRun && !isResume) {
     const renderHome = process.env.ABX_STORAGE_BACKEND || 'fs'; // empty string counts as unset (=fs)
     await confirmSend(
       `About to deploy code project "${name}" (${symbol}) — ${contentSummary}; ` +
@@ -4551,7 +4599,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     const batches = planCodeSetupBatches(
       {
         ...coreSetupLegs(g, cid),
-        mints: Array.from({length: setupMintCount}, () => mintSetupLeg(g.mints.data)),
+        mints: Array.from({length: setupMintCount}, () => mintSetupLeg(g.mints.data, cid)),
       },
       {chainId: cid},
     );
@@ -4655,8 +4703,11 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     );
     info(`approvals   ${approvals} wallet approval(s)`); // TX signatures only; the same number the tx-count line above implies
     // Keep the heuristic for wallet-less previews and for chains outside the Base rollout.
-    const factoryGas = 250_000n + 200n * BigInt(contractFields.reduce((bytes, field) => bytes + (field.value.length - 2) / 2, 0)) +
-      BigInt(foldIntoInit ? mintCount : 0) * 65_000n;
+    const factoryGas = factoryGasHeuristic(
+      chainId,
+      contractFields.reduce((bytes, field) => bytes + (field.value.length - 2) / 2, 0),
+      foldIntoInit ? mintCount : 0,
+    );
     const setupGas = codeSetupGas(freshDeployBatches);
     const planEstimate = await previewCodeDeployFees(publicClient, {
       chainId, lane, deployer, salt, predicted, requiresUpload: !!dirUpload,
@@ -5039,6 +5090,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     // Same gas-bounded batching a fresh deploy uses (`planCodeSetupBatches`) — a `--resume` whose
     // setup never landed AT ALL is missing exactly as much as a fresh deploy would have sent, so it
     // needs the identical split to clear the same `eth_estimateGas` ceiling.
+    await primeGasSchedule();
     const resumeChainId = resolveChain(CHAIN).id;
     const resumeBatches = planCodeSetupBatches(
       {
@@ -5053,11 +5105,11 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
           } satisfies SetupLeg;
         }),
         config: [
-          ...missingSchemaCalls.map((data, i) => schemaSetupLeg(plan.sending.schemaKeys[i], data)),
-          ...(missingDepsCalls.length ? [depsSetupLeg(missingDepsCalls)] : []),
-          ...(missingUriCalls.length ? [uriSetupLeg(missingUriCalls)] : []),
+          ...missingSchemaCalls.map((data, i) => schemaSetupLeg(plan.sending.schemaKeys[i], data, resumeChainId)),
+          ...depsSetupLegs(missingDepsCalls, resumeChainId),
+          ...(missingUriCalls.length ? [uriSetupLeg(missingUriCalls, resumeChainId)] : []),
         ],
-        mints: missingMintCalls.map(mintSetupLeg),
+        mints: missingMintCalls.map((data) => mintSetupLeg(data, resumeChainId)),
       },
       {chainId: resumeChainId},
     );
@@ -5772,6 +5824,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
   // `approvals`/`planSetupLegs` now and to build the real transactions in `preparedFor` below —
   // identical `.gas` sequence ⇒ identical split (see `planCodeSetupBatches`'s own doc for why that
   // can never drift).
+  await primeGasSchedule();
   const chunkLegs: SetupLeg[] = scriptChunks.map((chunk, i) =>
     chunkSetupLeg(i, chunk, encodeFunctionData({abi: seriesCodeAbi, functionName: 'setScriptChunk', args: [BigInt(i), chunk]}), chainId),
   );
@@ -5781,16 +5834,17 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
       schemaSetupLeg(
         s.key,
         encodeFunctionData({abi: seriesCodeAbi, functionName: 'setParamSchema', args: [encodeTag(s.key), s.paramType, s.auth, s.authAddress, s.lockAfter, s.min, s.max, s.selectOptions]}),
+        chainId,
       ),
     ),
-    ...(depCallsForEdition.length ? [depsSetupLeg(depCallsForEdition)] : []),
-    ...(onchainUriLegs.length ? [uriSetupLeg(onchainUriLegs)] : []),
+    ...depsSetupLegs(depCallsForEdition, chainId),
+    ...(onchainUriLegs.length ? [uriSetupLeg(onchainUriLegs, chainId)] : []),
   ];
   // Reserve mints: one `mint(to, id, amount)` per premint id — the edition twin of the 721 lane's N
   // identical `mint(owner)` calls, one id finer (a specific amount of copies, not just "one").
   const mintLegsFor = (owner: Address): SetupLeg[] =>
     Array.from({length: mintCount}, (_, id) =>
-      mintSetupLeg(encodeFunctionData({abi: oneOfOneEditionAbi, functionName: 'mint', args: [owner, BigInt(id), mintAmount]})),
+      mintSetupLeg(encodeFunctionData({abi: oneOfOneEditionAbi, functionName: 'mint', args: [owner, BigInt(id), mintAmount]}), chainId),
     );
   // `owner` is irrelevant to the batch SHAPE (see the comment above), so `zeroAddress` here is a
   // placeholder used purely to size `approvals` before a deployer is known — never sent.
@@ -5871,7 +5925,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
       ? await previewCodeDeployFees(publicClient, {
           chainId, lane, deployer, salt, predicted, requiresUpload: !!dirUpload,
           requiresRenderer: onChainUri && metadataRenderer === zeroAddress,
-          factoryGas: 250_000n + 200n * BigInt(contractFields.reduce((bytes, field) => bytes + (field.value.length - 2) / 2, 0)),
+          factoryGas: factoryGasHeuristic(chainId, contractFields.reduce((bytes, field) => bytes + (field.value.length - 2) / 2, 0)),
           setupGas: codeSetupGas(editionSetupBatches), prepare: codeTransactions,
         })
       : {ethApprox: null, gasApprox: null};

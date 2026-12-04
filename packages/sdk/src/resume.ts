@@ -76,7 +76,7 @@ export interface SetupLegsCore {
   /** One entry per script chunk, in index order. `hex` is the intended content, for comparison. */
   chunks: Array<{index: number; hex: Hex; data: Hex}>;
   schemas: Array<{key: string; data: Hex}>;
-  /** Dependency legs ride as one group — `count` is how many `setDependency` calls it carries. */
+  /** Dependency legs are checked as one group — `count` is how many `setDependency` calls it carries. */
   deps: {count: number; registry: Address | null; calls: Hex[]};
   /** The on-chain-URI legs. `animationField` names the collection field they set, when they set one. */
   uri: {calls: Hex[]; animationField: string | null};
@@ -168,7 +168,8 @@ async function planCoreLegs(read: ResumeReaderCore, legs: SetupLegsCore): Promis
 
   // ── dependencies ────────────────────────────────────────────────────────────
   // One group: the legs are index-addressed and the registry pointer rides with them, so "as many as
-  // intended, pointing at the intended registry" is the honest test.
+  // intended, pointing at the intended registry" is the completion check. If several batches were
+  // interrupted, replaying the same index-addressed setters restores the remaining declarations.
   if (legs.deps.calls.length) {
     const count = await read.dependencyCount();
     const registry = await read.dependencyRegistry();
