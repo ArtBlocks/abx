@@ -139,6 +139,11 @@ and summarize the active chain, creator-wallet address, native value, transactio
 fees and permanent choices. Honor an explicit bring-your-own signer choice. Repeat production risks
 and prove the same flow on the paired testnet before production.
 
+Human-readable creator-wallet deploy dry runs show the eligible target network's remaining
+sponsorship budget in USD and when it was checked. Treat `unknown` as unavailable information.
+A zero balance is a known snapshot. The service rechecks on submit if sponsorship is used, and
+self-payment uses the wallet's funds.
+
 The CLI independently checks the service-returned payload against its local intent, including the
 wallet, chain, recipient, calldata, value, gas limit, payer and native fee ceilings. A mismatch must
 stop before signing. Fees on Base include estimated L1/operator charges in the funding reserve;

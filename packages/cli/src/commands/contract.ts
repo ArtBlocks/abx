@@ -12,10 +12,11 @@ import {
   type PreparedTx,
 } from '@artblocks/abx-sdk';
 import {CHAIN, explorerBase} from '../config.js';
-import {sponsoredWalletAddress} from '@artblocks/abx-creator-wallet';
+import {sponsoredWalletAddress, sponsoredPreviewAccount} from '@artblocks/abx-creator-wallet';
 import {assertSaltGuardForDeployer, type Flags, isDryRun, parseSaltFlag} from '../flags.js';
 import {bold, dim, info, ok} from '../output.js';
 import {gatedSend, laneFromFlags} from '../riskgate.js';
+import {deploySponsorship, printDeploySponsorship} from '../deploy-sponsorship.js';
 
 const MAX_INITCODE_BYTES = 49_152;
 
@@ -127,14 +128,23 @@ export async function cmdDeployContract(flags: Flags): Promise<void> {
   const label = flags.label?.trim() || 'custom contract';
   const lane = laneFromFlags(flags);
   const expectedSigner = flags.for as Address | undefined;
-  const sponsoredSigner = lane === 'sponsor'
-    ? await sponsoredWalletAddress(CHAIN, {provision: !isDryRun(flags)})
-    : undefined;
+  const chainId = resolveChain(CHAIN).id;
+  let sponsoredSigner: Address | undefined;
+  let sponsorshipBudget: ReturnType<typeof deploySponsorship>;
+  if (lane === 'sponsor') {
+    if (isDryRun(flags)) {
+      const account = await sponsoredPreviewAccount(CHAIN);
+      sponsoredSigner = account.wallet.address;
+      sponsorshipBudget = deploySponsorship(chainId, account);
+    } else {
+      sponsoredSigner = await sponsoredWalletAddress(CHAIN, {provision: true});
+    }
+  }
   if (sponsoredSigner && expectedSigner && sponsoredSigner.toLowerCase() !== expectedSigner.toLowerCase()) {
     throw new Error(`The ABX creator wallet ${sponsoredSigner} is not the required signer ${expectedSigner}.`);
   }
+  if (flags.json === undefined) printDeploySponsorship(sponsorshipBudget);
   const previewSigner = sponsoredSigner ?? expectedSigner;
-  const chainId = resolveChain(CHAIN).id;
   const explicitSalt = parseSaltFlag(flags.salt);
   if (explicitSalt && lane !== 'sponsor') {
     throw new Error('--salt applies only to --sponsor, whose provider-backed lane deploys through CREATE2.');
@@ -163,7 +173,7 @@ export async function cmdDeployContract(flags: Flags): Promise<void> {
     },
   };
 
-  info(`${bold(sponsored ? 'sponsored CREATE2' : 'direct CREATE')} · ${bytes} initcode bytes · ${dim(keccak256(data))}`);
+  info(`${bold(sponsored ? 'creator-wallet CREATE2' : 'direct CREATE')} · ${bytes} initcode bytes · ${dim(keccak256(data))}`);
   info('ABX sends these exact bytes; it does not compile, link, or infer constructor arguments.');
   if (sponsored) {
     info(`salt ${sponsored.salt}`);
@@ -177,6 +187,7 @@ export async function cmdDeployContract(flags: Flags): Promise<void> {
   const result = await gatedSend(prepared, flags, {
     chainKey: CHAIN,
     expectedSigner: previewSigner,
+    sponsorshipBudget,
   });
   if (!result) return;
   let address = result.contractAddress;
