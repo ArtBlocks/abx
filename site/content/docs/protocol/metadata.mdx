@@ -30,7 +30,20 @@ keys `artifacts` and `abx_provenance` cannot be set as fields.
 All deploy families accept `--banner-image <uri>` and `--featured-image <uri>` alongside
 `--description` and `--external-url`. These write collection URL fields in the deployment transaction;
 dry runs name the artwork fields. The flags do not set collection `image` or override token art.
-The collection image continues to resolve from its existing image fields or representative token.
+
+The collection document's `image` follows a fixed precedence:
+
+1. A collection-scope `image` field, when set, is the collection image. A `url` field is emitted as
+   its locator, and `ipfs` or `arweave` resolve through the collection's preferred gateway. Stored or
+   computed bytes (`inline`, `inline-gzip`, `reader`, `reader-gzip`, `renderer`) are linked as an
+   `https` URL to `/c/{chainId}/{contract}/data/image`, which serves them with the declared
+   `abx_image_type`.
+2. Otherwise, the image of a representative token: the first token with its own `image` field, else
+   the first token. A `url-template` collection image is a per-token pattern, so it also falls back
+   to the representative token.
+
+A stored collection `image` is therefore never embedded as a `data:` URI in the collection document.
+The onchain renderer omits the collection `image`.
 
 Before handing over admin, inspect the actual collection document:
 
