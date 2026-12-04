@@ -79,6 +79,7 @@ import {
   CREATOR_RPC_INTERFACE,
   DEFAULT_CHAIN_KEY,
   KNOWN_CHAIN_KEYS,
+  isTempoChainId,
   redactRpcUrl,
   redactRpcUrlsInText,
   resolveChain,
@@ -233,9 +234,10 @@ function warnActiveChainRisk(cmd: string | undefined): void {
   const support = chainSupportByKey(CHAIN);
   if (!support || !['experimental', 'beta'].includes(support.supportLevel)) return;
   if (support.supportLevel === 'experimental') {
+    const funds = isTempoChainId(support.chainId) ? 'test TIP-20 fees and payments' : 'test ETH value';
     process.stderr.write(
       `\n${c.orange}⚠${c.reset} ${support.name} experimental (chain ${support.chainId}).\n` +
-        `  This testnet integration is under qualification. Verify the network, signer, actions, test ETH value, and irreversible choices before sending.\n\n`,
+        `  This testnet integration is under qualification. Verify the network, signer, actions, ${funds}, and irreversible choices before sending.\n\n`,
     );
     return;
   }

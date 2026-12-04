@@ -28,7 +28,14 @@ export const CHAINS: Record<string, Chain> = {
   robinhood,
   ethereum: mainnet,
   arbitrum,
-  'tempo-moderato': tempoModerato,
+  'tempo-moderato': {
+    ...tempoModerato,
+    contracts: {
+      ...tempoModerato.contracts,
+      // Moderato has the standard Multicall3 at genesis; viem 2.57.16 omits it.
+      multicall3: {address: '0xcA11bde05977b3631167028862bE2a173976CA11', blockCreated: 0},
+    },
+  },
   tempo,
 };
 

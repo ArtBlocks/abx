@@ -80,8 +80,8 @@
       "name": "Tempo Moderato",
       "environment": "testnet",
       "pairedChain": "tempo",
-      "contractStatus": "not-deployed",
-      "supportLevel": "disabled"
+      "contractStatus": "deployed",
+      "supportLevel": "experimental"
     },
     {
       "key": "tempo",
