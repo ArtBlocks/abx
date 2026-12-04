@@ -24,7 +24,24 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
     const l1Requests: Hex[] = [];
     const methods: string[] = [];
     let failL1 = false;
+    let accountReads = 0;
+    const checkedAt = new Date().toISOString();
+    const balances = [
+      {chainIds: [8453, 42161], remainingMicros: 1_250_001},
+      {chainIds: [84532, 421614], remainingMicros: 0},
+    ];
     const server = createServer(async (req, res) => {
+      if (req.url === '/v1/account' && req.method === 'GET') {
+        accountReads++;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({
+          accountId: 'creator', emailVerified: true,
+          wallet: {address: signer, provider: 'privy', providerAppId: 'test'},
+          capabilities: {wallet: true, sponsorship: true, sponsoredChains: [8453, 84532], sponsorshipBudget: true},
+          sponsorshipBudget: {checkedAt, balances},
+        }));
+        return;
+      }
       let body = '';
       for await (const chunk of req) body += chunk;
       const {id, method, params} = JSON.parse(body);
@@ -67,6 +84,7 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
     const env = {
       ...process.env,
       ABX_CHAIN: chain, ABX_DEPLOYER_PK: '', ABX_NO_UPDATE_CHECK: '1', ABX_DATA_DIR: dir,
+      ABX_SERVICES_API_KEY: 'fixture', ABX_CREATORS_API_URL: `http://127.0.0.1:${address.port}`,
       [chain === 'base' ? 'ABX_RPC_URLS_BASE' : 'ABX_RPC_URLS_BASE_SEPOLIA']: `http://127.0.0.1:${address.port}`,
     };
     const preview = async (args: string[], lane = '--unsigned') => {
@@ -75,7 +93,7 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
         lane, '--dry-run', '--json'], {env, timeout: 30_000});
       const output = JSON.parse(stdout);
       assert.equal(output.sent, false);
-      return {estimate: output.plan.estimate, stderr};
+      return {estimate: output.plan.estimate, budget: output.plan.sponsorshipBudget, stderr};
     };
     const {estimate} = await preview(['deploy-code', '--script', script, '--no-mint']);
     const [deploy, setup] = l1Requests.map((input) => parseTransaction(input as `0x02${string}`));
@@ -108,6 +126,13 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
     assert.equal(staged.estimate.feeBreakdown.totalWei, null);
     assert.equal(l1Requests.length, quotesBeforeStaging);
     assert.equal(methods.filter((method) => method === 'eth_estimateGas').length, 2);
+    assert.equal(accountReads, 0, 'external signing lanes never look up a creator account');
+    const embedded = await preview(['deploy'], '--embedded');
+    const remainingMicros = chain === 'base' ? 1_250_001 : 0;
+    assert.deepEqual(embedded.budget, {remainingMicros, checkedAt});
+    assert.ok(embedded.stderr.includes(chain === 'base' ? '$1.250001' : '$0.00'));
+    assert.ok(embedded.stderr.includes(checkedAt));
+    assert.equal(accountReads, 1, 'wallet and balance come from the same read-only request');
     assert.ok(methods.every((method) => !method.startsWith('eth_send')));
   });
 }

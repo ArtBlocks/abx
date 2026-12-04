@@ -42,9 +42,13 @@ built-in help.
 | `serve` | Run a local resolver |
 | `render` / `effects` | Render once or run the effects worker |
 
-Structured deploy output uses `plan.schemaVersion: 4`. Creator-wallet plans include
+Structured deploy output uses `plan.schemaVersion: 5`. Creator-wallet plans include
 `paymentPolicy: "prefer-self-payment"`; other signing lanes use `paymentPolicy: null`.
 Consumers should check the schema version before interpreting the plan.
+When the provider reports a balance, a creator-wallet dry run includes the same amount and check time
+in the preview and in `plan.sponsorshipBudget`. The object contains `remainingMicros` (one million per USD)
+and `checkedAt` (UTC). A zero amount means the allowance is exhausted. A null reading means no
+balance is available for this plan. See [creator-wallet payment](/docs/using-abx/creator-wallet).
 
 ## Sell and operate
 

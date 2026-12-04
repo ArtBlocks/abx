@@ -214,7 +214,8 @@ import {describeSchema, editionSchemaAdvisory, parseSchemaSpecs} from '../schema
 import {parseSeriesTraits} from '../series-traits.js';
 import {decodeOnChainJson} from '../served.js';
 import {openWalletSession, signHotSequence, signTx, type Lane, type SignResult} from '../signer.js';
-import {assertSponsorConfigured, openSponsoredSession, sponsoredPreviewAddress} from '@artblocks/abx-creator-wallet';
+import {assertSponsorConfigured, openSponsoredSession, sponsoredPreviewAccount} from '@artblocks/abx-creator-wallet';
+import {deploySponsorship, printDeploySponsorship} from '../deploy-sponsorship.js';
 
 // ── plan-object warning capture ──────────────────────────────────────────────────────────────────
 // The structured `--json` plan object (deploy-plan.ts) reports "the warnings the lane raised"
@@ -365,22 +366,27 @@ export function assertRealIdentity(flags: Flags, o: {name: string; symbol: strin
   );
 }
 
-export async function resolvePreviewDeployer(flags: Flags, lane: Lane, required = true): Promise<Address | null> {
+async function resolvePreviewDeployer(flags: Flags, lane: Lane, required = true): Promise<{
+  deployer: Address | null; sponsorshipBudget: DeployPlan['sponsorshipBudget'];
+}> {
   if (lane === 'sponsor') {
-    const sponsored = await sponsoredPreviewAddress(CHAIN);
-    if (flags.for && String(flags.for).toLowerCase() !== sponsored.toLowerCase()) {
+    const account = await sponsoredPreviewAccount(CHAIN);
+    const deployer = account.wallet.address;
+    if (flags.for && String(flags.for).toLowerCase() !== deployer.toLowerCase()) {
       throw new Error(
-        `--for ${String(flags.for)} does not match this account's ABX creator wallet ${sponsored}. ` +
+        `--for ${String(flags.for)} does not match this account's ABX creator wallet ${deployer}. ` +
           'A sponsored preview must use the same owner and CREATE2 salt as the real sponsored send.',
       );
     }
-    return sponsored;
+    const budget = deploySponsorship(resolveChain(CHAIN).id, account);
+    printDeploySponsorship(budget);
+    return {deployer, sponsorshipBudget: budget ?? null};
   }
-  if (flags.for) return flags.for as Address;
+  if (flags.for) return {deployer: flags.for as Address, sponsorshipBudget: null};
   try {
-    return makeWalletClient({chainKey: CHAIN}).account.address;
+    return {deployer: makeWalletClient({chainKey: CHAIN}).account.address, sponsorshipBudget: null};
   } catch {
-    if (!required) return null;
+    if (!required) return {deployer: null, sponsorshipBudget: null};
     throw new Error(
       'dry run needs a deployer address to compute the deterministic deploy address — pass --for 0x.. ' +
         '(a preview signs nothing, so no key is needed). For the REAL deploy with no key in .env, use the ' +
@@ -999,7 +1005,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   // A keyless preview needs `--for` (the address is a pure function of factory+salt+deployer). Check
   // it HERE, before the trust-anchor/content/plan steps print — hitting this after a wall of output
   // reads as "it half-worked", and a first-timer previewing with no key in .env always hits it.
-  const previewDeployer = dryRun ? await resolvePreviewDeployer(flags, lane) : null;
+  const preview = dryRun ? await resolvePreviewDeployer(flags, lane) : null;
   const publicClient = makePublicClient({chainKey: CHAIN});
   // Verify the RPC really is CHAIN before any send (factory/renderer/staging/deploy). A dry run
   // sends nothing, but it DOES read the chain (predict address, resolve the factory/renderer), so
@@ -1300,7 +1306,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   let deployerAddr: Address | undefined;
 
   if (dryRun) {
-    const deployer = previewDeployer!;
+    const deployer = preview!.deployer!;
     const {clone: predicted, params, salt, contentNote} = await buildForDeployer(deployer);
     info(`deployer ${deployer}`);
     await warnUnfunded(publicClient, deployer, lane); // advisory for self-funded signing lanes
@@ -1358,6 +1364,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
         family: '1of1' satisfies DeployPlanFamily,
         lane,
         paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+        sponsorshipBudget: preview!.sponsorshipBudget,
         transactions: {approvals, legs: onchainImage ? ['onchain-image-staging', 'deploy'] : null},
         // The 1/1 lane's InitParams has no minter/primaryPayee field at all — `null` here means
         // "no concept on this lane", not "unset".
@@ -1548,6 +1555,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
       family: '1of1' satisfies DeployPlanFamily,
       lane,
       paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+      sponsorshipBudget: null,
       transactions: {approvals, legs: onchainImage ? ['onchain-image-staging', 'deploy'] : null},
       roles: {signer: deployerAddr ?? null, owner: deployerAddr ?? null, royaltyReceiver: deployerAddr ?? null, primaryPayee: null, minter: null},
       royalty: {bps: royaltyBps, capBps: maxRoyaltyBps, burnable},
@@ -1758,7 +1766,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
         'the next. Use the hot lane (a funded key), --sign (browser wallet), or --sponsor; --unsigned cannot stage content.',
     );
   }
-  const previewDeployer = dryRun ? await resolvePreviewDeployer(flags, lane) : null;
+  const preview = dryRun ? await resolvePreviewDeployer(flags, lane) : null;
   const publicClient = makePublicClient({chainKey: CHAIN});
   await assertChainId(CHAIN, {allowUnreachable: dryRun});
 
@@ -1934,7 +1942,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
   let deployerAddr: Address | undefined;
 
   if (dryRun) {
-    const deployer = previewDeployer!;
+    const deployer = preview!.deployer!;
     const {clone: predicted, params, salt, contentNote} = await buildForDeployer(deployer);
     info(`deployer ${deployer}`);
     await warnUnfunded(publicClient, deployer, lane);
@@ -1973,6 +1981,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
         family: '1of1-edition' satisfies DeployPlanFamily,
         lane,
         paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+        sponsorshipBudget: preview!.sponsorshipBudget,
         transactions: {approvals, legs: onchainImage ? ['onchain-image-staging', 'deploy'] : null},
         roles: {
           signer: deployer, owner: deployer, royaltyReceiver: deployer,
@@ -2103,6 +2112,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
       family: '1of1-edition' satisfies DeployPlanFamily,
       lane,
       paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+      sponsorshipBudget: null,
       transactions: {approvals, legs: onchainImage ? ['onchain-image-staging', 'deploy'] : null},
       roles: {
         signer: deployerAddr ?? null, owner: deployerAddr ?? null, royaltyReceiver: deployerAddr ?? null,
@@ -2238,7 +2248,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
   const lane = laneFromFlags(flags);
   if (lane === 'sponsor') assertSponsorConfigured(CHAIN);
   const dryRun = isDryRun(flags);
-  const previewDeployer = dryRun ? await resolvePreviewDeployer(flags, lane) : null;
+  const preview = dryRun ? await resolvePreviewDeployer(flags, lane) : null;
   assertRealIdentity(flags, {name, symbol, dryRun});
   const publicClient = makePublicClient({chainKey: CHAIN});
   // Catch a wrong-network RPC with the clear mismatch message even on dry-run (which still reads
@@ -2551,7 +2561,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
 
   step(`Deploy a ${count}-token Series to ${CHAIN}`);
   if (dryRun) {
-    const deployer = previewDeployer!;
+    const deployer = preview!.deployer!;
     const {clone: predicted, params, salt} = await buildForDeployer(deployer);
     info(`deployer ${deployer}`);
     // Without --salt this salt was just freshly randomly reserved; a plain re-run gets a
@@ -2618,6 +2628,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
         family: 'series' satisfies DeployPlanFamily,
         lane,
         paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+        sponsorshipBudget: preview!.sponsorshipBudget,
         // A staged on-chain collection is many chunk-write txs, one per file — that per-token detail
         // is printed above (`previewImageStaging`), not re-derived here; `legs` just names the shape.
         transactions: {approvals, legs: onchainImage ? ['onchain-image-staging (per token)', 'deploy'] : null},
@@ -2775,6 +2786,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
       family: 'series' satisfies DeployPlanFamily,
       lane,
       paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+      sponsorshipBudget: null,
       transactions: {approvals, legs: onchainImage ? ['onchain-image-staging (per token)', 'deploy'] : null},
       roles: {
         signer: deployerAddr ?? null, owner: deployerAddr ?? null, royaltyReceiver: deployerAddr ?? null,
@@ -2924,7 +2936,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
   const lane = laneFromFlags(flags);
   if (lane === 'sponsor') assertSponsorConfigured(CHAIN);
   const dryRun = isDryRun(flags);
-  const previewDeployer = dryRun ? await resolvePreviewDeployer(flags, lane) : null;
+  const preview = dryRun ? await resolvePreviewDeployer(flags, lane) : null;
   assertRealIdentity(flags, {name, symbol, dryRun});
   const onchainImage = !!flags['onchain-image'];
   const compress = parseCompress(flags.compress);
@@ -3218,7 +3230,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
   let deployerAddr: Address | undefined;
 
   if (dryRun) {
-    const deployer = previewDeployer!;
+    const deployer = preview!.deployer!;
     const {clone: predicted, params, salt} = await buildForDeployer(deployer);
     info(`deployer ${deployer}`);
     await warnUnfunded(publicClient, deployer, lane);
@@ -3254,6 +3266,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
         family: 'series-edition' satisfies DeployPlanFamily,
         lane,
         paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+        sponsorshipBudget: preview!.sponsorshipBudget,
         transactions: {approvals, legs: onchainImage ? ['onchain-image-staging (per id)', 'deploy'] : null},
         roles: {
           signer: deployer, owner: deployer, royaltyReceiver: deployer,
@@ -3378,6 +3391,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
       family: 'series-edition' satisfies DeployPlanFamily,
       lane,
       paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+      sponsorshipBudget: null,
       transactions: {approvals, legs: onchainImage ? ['onchain-image-staging (per id)', 'deploy'] : null},
       roles: {
         signer: deployerAddr ?? null, owner: deployerAddr ?? null, royaltyReceiver: deployerAddr ?? null,
@@ -4670,7 +4684,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     // expectation, tx count, cost — is deployer-independent, so a wallet-less creator (the common
     // "before I set up a key" preview) still gets the full readout. Missing deployer ⇒ null, and
     // the address-dependent lines degrade to a clear placeholder instead of refusing the preview.
-    const deployer = await resolvePreviewDeployer(flags, lane, false);
+    const {deployer, sponsorshipBudget} = await resolvePreviewDeployer(flags, lane, false);
     const explicitSalt = parseSaltFlag(flags.salt);
     const salt = deployer ? (explicitSalt ?? saltFor(deployer)) : null;
     if (explicitSalt && deployer) assertSaltGuardForDeployer(explicitSalt, deployer);
@@ -4904,6 +4918,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
         // directly; the sent-side emit, below `const lane = …`, uses the hoisted binding instead.
         lane: laneFromFlags(flags),
         paymentPolicy: laneFromFlags(flags) === 'sponsor' ? 'prefer-self-payment' : null,
+        sponsorshipBudget,
         transactions: {approvals, legs: planSetupLegs},
         roles: {
           signer: deployer, owner: deployer, royaltyReceiver: deployer,
@@ -5088,6 +5103,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
       family: isEdition ? 'code-edition' : 'code',
       lane,
       paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+      sponsorshipBudget: null,
       roles: {signer: owner, owner, royaltyReceiver: null, primaryPayee: null, minter: null},
       royalty: null,
       // renderer/image: null — both are InitParams facts fixed at the ORIGINAL deploy (like
@@ -5190,10 +5206,21 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     // any other, so it takes the identical gate (the preview also gains the `to`/`owner` lines
     // `runWrite`'s preview always printed) — called once per gas-bounded batch, in order.
     if (isDryRun(flags)) {
+      // A resume reads the owner from chain. An optional account reading may only apply to that owner.
+      let sponsorshipBudget: DeployPlan['sponsorshipBudget'] = null;
+      if (lane === 'sponsor') {
+        const account = await sponsoredPreviewAccount(CHAIN).catch(() => undefined);
+        if (account?.wallet.address.toLowerCase() === owner.toLowerCase()) {
+          const budget = deploySponsorship(resumeChainId, account);
+          printDeploySponsorship(budget);
+          sponsorshipBudget = budget ?? null;
+        }
+      }
       emit(jsonSafe({
         command: 'deploy-code', kind: isEdition ? 'edition-code' : 'code', resumed: target, chain: CHAIN, chainId: resolveChain(CHAIN).id, dryRun: true, sent: false, complete: false, sentLegs: plan.calls.length,
         plan: {
           ...resumePlanBase,
+          sponsorshipBudget,
           transactions: {approvals: setupTxs.length, legs: resumeLegs},
           estimate: {ethApprox: null, gasApprox: null},
           resume: {target, sentLegs: plan.calls.length, complete: false},
@@ -5383,6 +5410,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
         family: 'code' satisfies DeployPlanFamily,
         lane,
         paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+        sponsorshipBudget: null,
         transactions: {approvals, legs: planSetupLegs},
         roles: {
           signer: deployerAddr ?? null, owner: deployerAddr ?? null, royaltyReceiver: deployerAddr ?? null,
@@ -5954,7 +5982,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
   }
 
   if (dryRun) {
-    const deployer = await resolvePreviewDeployer(flags, lane, false);
+    const {deployer, sponsorshipBudget} = await resolvePreviewDeployer(flags, lane, false);
     const salt = deployer ? (explicitSalt ?? saltFor(deployer)) : null;
     if (explicitSalt && deployer) assertSaltGuardForDeployer(explicitSalt, deployer);
     const predicted = salt ? await predictClone(publicClient, {factory, salt}) : null;
@@ -5993,6 +6021,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
         family: 'code-edition' satisfies DeployPlanFamily,
         lane,
         paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+        sponsorshipBudget,
         transactions: {approvals, legs: planSetupLegs},
         roles: {
           signer: deployer, owner: deployer, royaltyReceiver: deployer,
@@ -6111,6 +6140,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
       family: 'code-edition' satisfies DeployPlanFamily,
       lane,
       paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+      sponsorshipBudget: null,
       transactions: {approvals, legs: planSetupLegs},
       roles: {
         signer: deployerAddr ?? null, owner: deployerAddr ?? null, royaltyReceiver: deployerAddr ?? null,
