@@ -1420,6 +1420,7 @@ function help() {
                             ${g('--conformance')} self-certifies it against remote-services.md instead (exits non-zero on a failed assertion — see ${g('abx help remote')})
     ${g('abx auth login')}           authorize ABX Services in a browser; saves the key to ignored .env without printing it
     ${g('abx auth logout')}          revoke the current ABX Services key, then remove it from .env
+    ${g('abx auth access')}          show the browser URL to manage or revoke agent access
     ${g('abx auth wallet')}          provision or show this account's stable creator wallet
     ${g('abx feedback')}            preview/file core ABX feedback; ${g('--remote <provider>')} switches target (no report sends without --yes)
     ${g('abx index')} [<address>]   re-index from chain (incremental by default; ${g('--full')} forces a replay from deploy)

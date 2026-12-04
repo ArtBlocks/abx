@@ -125,8 +125,9 @@ or from ERC-20 balances. Older providers retain sponsored-only behavior until th
 One Privy agent grant authorizes wallet use, including transfers and gas spending. The CLI stores
 its rotating grant in the OS credential store for up to 30 days unless revoked. Do not ask for a
 separate grant when payment changes, or another browser approval when a grant is reusable. Manage
-or revoke grants at `https://services.abx.io/authorize`. Review exact actions before sending; an agent
-grant is not a per-transaction human approval.
+or revoke grants in the browser at the URL printed by `abx auth access`. Access tokens already
+issued may last up to 15 minutes after revocation. Ask the human to review the exact transaction
+group before sending.
 
 Before the first embedded-wallet write in a session, explain that macOS may ask whether Node can
 access the saved ABX authorization in Keychain. The Mac password stays with macOS; this is distinct

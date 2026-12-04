@@ -1,6 +1,6 @@
 import { basename, resolve as resolvePath } from 'node:path'
 import { ACCOUNT_API_INTERFACE } from '@artblocks/abx-sdk'
-import { creatorAccountPath, deviceLogin, oauthLogout, provisionCreatorWallet, sponsoredOperationStatus } from '@artblocks/abx-creator-wallet'
+import { CREATOR_GRANTS_URL, creatorAccountPath, deviceLogin, oauthLogout, provisionCreatorWallet, sponsoredOperationStatus } from '@artblocks/abx-creator-wallet'
 import { type Flags, positionalArgs } from '../flags.js'
 import {
   ABX_SERVICES_API_KEY_VAR,
@@ -26,8 +26,16 @@ function targetForAuth(spec: string, action: 'login' | 'logout' | 'keys' | 'revo
 export async function cmdAuth(args: string[], flags: Flags): Promise<void> {
   const positions = positionalArgs(args)
   const subcommand = positions[0]
-  if (!['login', 'logout', 'keys', 'revoke-key', 'wallet', 'operation'].includes(subcommand ?? '')) {
-    throw new Error('usage: abx auth <login|logout|keys|revoke-key|wallet|operation> ...')
+  if (!['login', 'logout', 'keys', 'revoke-key', 'wallet', 'operation', 'access'].includes(subcommand ?? '')) {
+    throw new Error('usage: abx auth <login|logout|keys|revoke-key|wallet|operation|access> ...')
+  }
+  if (subcommand === 'access') {
+    if (positions.length !== 1) throw new Error('usage: abx auth access')
+    console.log(`\n  ${bold('Manage agent access')}`)
+    info(`Open ${CREATOR_GRANTS_URL} in your browser.`)
+    info('Sign in to review or revoke creator-wallet grants. Access tokens already issued can remain valid for up to 15 minutes.')
+    info(`Manage API keys with ${g('abx auth keys')}.`)
+    return
   }
   if (subcommand === 'operation') {
     if (positions.length !== 2) throw new Error('usage: abx auth operation <operation-id>')
@@ -180,6 +188,9 @@ export const AUTH_HELP = `
 
   ${bold('abx auth wallet')} ${dim('— provision or show the stable creator wallet for this ABX Services account')}
     ${g('abx auth wallet')}            safe setup for sponsored dry runs; reuses the same wallet every time
+
+  ${bold('abx auth access')} ${dim('— show where to manage or revoke creator-wallet agent access in the browser')}
+    ${g('abx auth access')}            print the Manage agent access URL
 
   ${bold('abx auth operation')} <operation-id> ${dim('— read durable status after an uncertain local RPC result')}
     ${g('abx auth operation op_…')}    read-only; never submits or retries the transaction`
