@@ -15,6 +15,14 @@ contract DeployRenderer is Script {
     ///      failure. Re-running is the normal way to finish a partial bootstrap, and during the
     ///      2026-08-13 deploy two scripts did exactly this — the chunk store aborted on both chains
     ///      because its bytecode was unchanged and the address was already occupied.
+    /// @notice Print the address `run()` deploys to — identical on every chain (no RPC needed).
+    function predict() external view {
+        console2.log(
+            "AbxMetadataRenderer (this build):",
+            AbxLink.predict(AbxSalts.RENDERER, AbxLink.initCode("AbxMetadataRenderer"))
+        );
+    }
+
     function run() external returns (AbxMetadataRenderer renderer) {
         vm.startBroadcast();
         renderer = AbxMetadataRenderer(AbxLink.deploy(AbxSalts.RENDERER, AbxLink.initCode("AbxMetadataRenderer"), "AbxMetadataRenderer"));

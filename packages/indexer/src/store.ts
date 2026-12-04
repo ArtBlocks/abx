@@ -127,6 +127,9 @@ export interface EffectStatusRow {
   updatedAt?: string;
 }
 
+/** Bounded serving reads skip spine history and hydrate only the requested token subset. */
+export type ProjectReadScope = 'header' | 'collection' | {tokenId: string};
+
 /**
  * The projection store contract. Two responsibilities, kept distinct:
  *
@@ -198,7 +201,7 @@ export interface Store {
    *  the project's append-only event log first, so a reorg-replaced event can't survive as a stale
    *  row; routine incremental writes leave the log append-only. */
   putProject(state: ProjectState, opts?: {fullReplay?: boolean}): void;
-  getProject(address: string): ProjectState | null;
+  getProject(address: string, scope?: ProjectReadScope): ProjectState | null;
   /** Indexed token-root lookup; disposable and reconstructed with the projection. */
   getContentRoute(digest: string): ContentRouteKey | null;
   listProjects(): ProjectState[];
@@ -327,6 +330,7 @@ CREATE TABLE IF NOT EXISTS tokens (
                                         -- Column kept for schema stability; nothing writes it non-null.
   fields             TEXT,             -- JSON MetadataField[] (on-chain token fields)
   locked_fields      TEXT,             -- JSON string[] (locked field names)
+  has_image          INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (project_address, token_id)
 );
 
@@ -450,6 +454,7 @@ export class SqliteStore implements Store {
     this.db.exec(SCHEMA);
     this.migrate();
     this.migrateSeq();
+    this.migrateRepresentativeTokens();
     this.db.exec('UPDATE projects SET rpc_url=NULL WHERE rpc_url IS NOT NULL');
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS tokens_content_digest_idx ON tokens(content_digest)');
     // Upgrade existing local projections without RPC or a full replay. Only old rows lack a key.
@@ -522,6 +527,44 @@ export class SqliteStore implements Store {
     // override flag beside it, '0' is "closed forever" rather than "open".
     add('projects', 'default_max_supply TEXT');
     add('tokens', 'max_supply_overridden INTEGER');
+  }
+
+  /** Backfill the representative-image lookup locally from the stored token fields. */
+  private migrateRepresentativeTokens(): void {
+    if (this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'idx_tokens_representative'").get()) return;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const columns = this.db.prepare('PRAGMA table_info(tokens)').all() as Array<{name: string}>;
+      if (!columns.some(({name}) => name === 'has_image')) {
+        this.db.exec(`
+          ALTER TABLE tokens ADD COLUMN has_image INTEGER NOT NULL DEFAULT 0;
+          UPDATE tokens SET has_image = 1
+          WHERE EXISTS (SELECT 1 FROM json_each(tokens.fields) AS field WHERE json_extract(field.value, '$.field') = 'image');
+        `);
+      }
+      this.db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_tokens_representative
+        ON tokens (project_address, has_image DESC, CAST(token_id AS INTEGER));
+        -- Keep the lookup current when an older CLI writes to the same store during an upgrade.
+        CREATE TRIGGER IF NOT EXISTS tokens_representative_insert AFTER INSERT ON tokens
+        WHEN EXISTS (SELECT 1 FROM json_each(NEW.fields) WHERE json_extract(value, '$.field') = 'image')
+        BEGIN
+          UPDATE tokens SET has_image = 1 WHERE rowid = NEW.rowid;
+        END;
+        CREATE TRIGGER IF NOT EXISTS tokens_representative_update AFTER UPDATE OF fields ON tokens
+        WHEN OLD.fields IS NOT NEW.fields
+        BEGIN
+          UPDATE tokens SET has_image = 1 - NEW.has_image WHERE rowid = NEW.rowid
+            AND NEW.has_image IS NOT EXISTS (
+              SELECT 1 FROM json_each(NEW.fields) WHERE json_extract(value, '$.field') = 'image'
+            );
+        END;
+        COMMIT;
+      `);
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   /**
@@ -892,7 +935,13 @@ export class SqliteStore implements Store {
            lifecycle=excluded.lifecycle, owner=excluded.owner, token_uri=excluded.token_uri,
            fields=excluded.fields, locked_fields=excluded.locked_fields, params=excluded.params,
            supply=excluded.supply, max_supply=excluded.max_supply,
-           max_supply_overridden=excluded.max_supply_overridden, holders=excluded.holders, content_digest=excluded.content_digest`,
+           max_supply_overridden=excluded.max_supply_overridden, holders=excluded.holders,
+           content_digest=excluded.content_digest
+         WHERE (tokens.lifecycle, tokens.owner, tokens.token_uri, tokens.fields, tokens.locked_fields, tokens.params,
+                tokens.supply, tokens.max_supply, tokens.max_supply_overridden, tokens.holders, tokens.content_digest)
+            IS NOT
+               (excluded.lifecycle, excluded.owner, excluded.token_uri, excluded.fields, excluded.locked_fields, excluded.params,
+                excluded.supply, excluded.max_supply, excluded.max_supply_overridden, excluded.holders, excluded.content_digest)`,
       );
       for (const t of state.tokens) {
         upsertToken.run(
@@ -948,9 +997,22 @@ export class SqliteStore implements Store {
     }
   }
 
-  getProject(address: string): ProjectState | null {
-    const row = this.db.prepare(`SELECT * FROM projects WHERE address = ?`).get(lc(address));
-    return row ? this.hydrate(row as unknown as ProjectRow) : null;
+  getProject(address: string, scope?: ProjectReadScope): ProjectState | null {
+    // Keep the header and token from one SQLite snapshot when a separate process writes the index.
+    if (scope === undefined) {
+      const row = this.db.prepare(`SELECT * FROM projects WHERE address = ?`).get(lc(address));
+      return row ? this.hydrate(row as unknown as ProjectRow) : null;
+    }
+    this.db.exec('BEGIN');
+    try {
+      const row = this.db.prepare(`SELECT * FROM projects WHERE address = ?`).get(lc(address));
+      const state = row ? this.hydrate(row as unknown as ProjectRow, scope) : null;
+      this.db.exec('COMMIT');
+      return state;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   getContentRoute(digest: string): ContentRouteKey | null {
@@ -1065,12 +1127,21 @@ export class SqliteStore implements Store {
     }
   }
 
-  private hydrate(p: ProjectRow): ProjectState {
+  private hydrate(p: ProjectRow, scope?: ProjectReadScope): ProjectState {
     const key = p.address;
-
-    const tokens: TokenState[] = (
-      this.db.prepare(`SELECT * FROM tokens WHERE project_address = ? ORDER BY CAST(token_id AS INTEGER)`).all(key) as unknown as TokenRow[]
-    ).map((t) => ({
+    let tokenRows: unknown[];
+    if (scope === 'header') {
+      tokenRows = [];
+    } else if (scope === 'collection') {
+      tokenRows = this.db.prepare(
+        `SELECT * FROM tokens WHERE project_address = ? ORDER BY has_image DESC, CAST(token_id AS INTEGER), rowid LIMIT 1`,
+      ).all(key);
+    } else if (scope) {
+      tokenRows = this.db.prepare(`SELECT * FROM tokens WHERE project_address = ? AND token_id = ?`).all(key, scope.tokenId);
+    } else {
+      tokenRows = this.db.prepare(`SELECT * FROM tokens WHERE project_address = ? ORDER BY CAST(token_id AS INTEGER), rowid`).all(key);
+    }
+    const tokens: TokenState[] = (tokenRows as TokenRow[]).map((t) => ({
       tokenId: t.token_id,
       // A row written before the burn fold landed carries no lifecycle; treat the projection as
       // stale rather than inventing a state — a re-index rewrites it from the log.
@@ -1099,7 +1170,7 @@ export class SqliteStore implements Store {
     // `setReadBigInts(true)`. `ORDER BY seq` still sorts correctly with the column left out of the
     // SELECT list — SQLite orders before projecting — and nothing downstream needs the raw value:
     // `SpineEvent` orders itself by `(blockNumber, logIndex)` (see `byOrder` in the SDK), not by seq.
-    const events: SpineEvent[] = (
+    const events: SpineEvent[] = scope ? [] : (
       this.db
         .prepare(`SELECT name, register, what, block_number, log_index, tx_hash, args FROM events WHERE project_address = ? ORDER BY seq`)
         .all(key) as unknown as EventRow[]

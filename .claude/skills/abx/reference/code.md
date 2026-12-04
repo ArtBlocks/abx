@@ -152,7 +152,10 @@ on-chain program/dependency bytes. This can remove an always-on resolver for the
 
 Check the deploy dependency report and `abx verify` before calling it chain-complete: a registry
 dependency may resolve through a CDN instead of on-chain bytes. Large assembled documents may exceed
-some endpoints' `eth_call` allowance; report the measured reach, not “any RPC forever.”
+some endpoints' `eth_call` allowance; report the measured reach, not “any RPC forever.” The current
+renderer generation (spec v13 and its generator) needs about 25M gas for a `tokenURI` that carries
+300 KB of dependency base64. The previous generation needed about 169M for the same document. A
+collection on the previous generation can opt in; see `operate.md` on `abx verify`.
 
 For a JavaScript lane, the marketplace image remains a separate decision. With no resolver watcher,
 a still published to a deterministic public `--image-base` is a manual/backfill surface: rerun render

@@ -19,6 +19,50 @@ test('opening a legacy database clears stored RPC endpoints without replaying pr
   } finally {raw.close(); cleanup();}
 });
 
+test('scoped project reads keep collection image selection and single-token hydration across an upgrade', () => {
+  const {store, cleanup} = freshStore();
+  const base = sampleState();
+  const template = base.tokens[0]!;
+  const maxId = (2n ** 256n - 1n).toString();
+  const one = {...template, tokenId: '0', fields: []};
+  const image = {...template, tokenId: maxId, fields: [{field: 'image', representation: 'inline', value: '0x1234'}]} as typeof template;
+  const address = base.address;
+  try {
+    store.putProject({...base, tokens: [one, image]});
+    const raw = new DatabaseSync(store.path);
+    raw.exec(`
+      DROP TRIGGER tokens_representative_insert;
+      DROP TRIGGER tokens_representative_update;
+      DROP INDEX idx_tokens_representative;
+      ALTER TABLE tokens DROP COLUMN has_image;
+    `);
+    raw.close();
+
+    const reopened = new SqliteStore(dirname(store.path));
+    const full = reopened.getProject(address)!;
+    assert.ok(full.events.length > 0);
+    assert.deepEqual(reopened.getProject(address, 'header'), {...full, tokens: [], events: []});
+    assert.deepEqual(reopened.getProject(address, 'collection'), {...full, tokens: [full.tokens[1]], events: []});
+    assert.deepEqual(reopened.getProject(address, {tokenId: '0'})?.tokens, [full.tokens[0]]);
+    assert.deepEqual(reopened.getProject(address, {tokenId: maxId})?.tokens, [full.tokens[1]]);
+    assert.deepEqual(reopened.getProject(address, {tokenId: '1'})?.tokens, []);
+
+    // A writer from before the upgrade still writes only the fields column.
+    const legacyWriter = new DatabaseSync(store.path);
+    try {
+      legacyWriter.prepare('UPDATE tokens SET fields = ? WHERE project_address = ? AND token_id = ?')
+        .run(JSON.stringify(image.fields), address.toLowerCase(), '0');
+      assert.equal(reopened.getProject(address, 'collection')?.tokens[0]?.tokenId, '0');
+    } finally {
+      legacyWriter.close();
+    }
+    reopened.putProject({...base, tokens: [one, {...image, fields: []}]});
+    assert.equal(reopened.getProject(address, 'collection')?.tokens[0]?.tokenId, '0');
+  } finally {
+    cleanup();
+  }
+});
+
 // Built on node:test + node:assert (both in the runtime) — zero added deps, no
 // chain, no Docker. Exercises the Store contract that the indexer and token API
 // depend on; this is where schema/fold regressions would otherwise hide.
