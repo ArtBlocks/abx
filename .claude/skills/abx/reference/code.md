@@ -45,6 +45,11 @@ interrupted mid-sequence, `--resume` finishes it (see
 [diagnose.md](diagnose.md#incomplete-deployments)) — every non-mint leg is idempotent, so re-running
 resume is always safe.
 
+When a Tempo code-deploy fee quote is available, `estimate.usdApprox` reports the rough USD fee;
+the fee is paid in a TIP-20 token, not ETH. With `--sign`, Tempo uses the wallet's on-chain
+fee-token preference or pathUSD by default for deployments. Check `abx capabilities --json` for
+chain availability.
+
 Without `--copies`, the contract is SeriesCode (ERC-721). With `--copies <n|open>`, it is EditionCode
 (ERC-1155): N generated ids, each with multiple copies. EditionCode currently supports scripts,
 directory builds (`--code-dir`), dependencies, field renderers, deterministic per-id off-chain stills

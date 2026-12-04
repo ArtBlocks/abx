@@ -211,6 +211,12 @@ staging step, or failed RPC quote leaves the affected components and total `null
 means the quote returned zero. Off-chain storage costs and creator-wallet payment at signing are
 separate from the standard wallet estimate.
 
+On Tempo, when a deploy fee quote is available, `estimate.usdApprox` reports the rough execution
+fee in USD at the RPC gas price, and `estimate.ethApprox` remains `null`. A wallet may use a
+different gas price or priority fee. With `--sign`, browser wallets such as MetaMask submit a
+standard EVM transaction; Tempo uses the account's TIP-20 fee-token preference or defaults to pathUSD for deployments. See
+[network support](/docs/reference/deployments) for current availability.
+
 ## Optional utilities
 
 `abx utils [utility] [--json]` discovers optional official packages and their use cases.

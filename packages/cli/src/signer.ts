@@ -12,7 +12,6 @@ import {
   makeWalletClient,
   pinGas,
   resolveChain,
-  resolveTempoFeeToken,
   runPrepared,
   sleep,
   waitForCodeAt,
@@ -430,7 +429,7 @@ export async function openWalletSession(opts: WalletSessionOptions): Promise<Wal
   let current: {
     index: number;
     kind: 'tx' | 'msg';
-    tx?: PreparedTx & {gas?: Hex; feeToken?: Address};
+    tx?: PreparedTx & {gas?: Hex};
     msg?: {messageHex: Hex; summary: string};
     consumed: boolean;
   } | null = null;
@@ -585,7 +584,6 @@ export async function openWalletSession(opts: WalletSessionOptions): Promise<Wal
         const gas = opts.expectedSigner
           ? await pinGas(publicClient, {from: opts.expectedSigner, to: tx.to, data: tx.data, value: tx.value, gasFloor: tx.gasFloor}).catch(() => undefined)
           : undefined;
-        let feeToken: Address | undefined;
         if (isTempoChainId(chain.id)) {
           const value = tx.value && tx.value !== '0x0' ? BigInt(tx.value) : 0n;
           if (value > 0n) {
@@ -593,15 +591,11 @@ export async function openWalletSession(opts: WalletSessionOptions): Promise<Wal
               'Tempo rejects native-value payments (CALLVALUE is always 0). Use a free mint or an ERC-20 sale.',
             );
           }
-          feeToken = await resolveTempoFeeToken(publicClient, signer);
         }
         current = {
           index,
           kind: 'tx',
-          tx: {
-            ...(gas === undefined ? tx : {...tx, gas: `0x${gas.toString(16)}` as Hex}),
-            ...(feeToken ? {feeToken} : {}),
-          },
+          tx: gas === undefined ? tx : {...tx, gas: `0x${gas.toString(16)}` as Hex},
           consumed: false,
         };
         console.log(`  ${dim(`tx ${opts.total ? `${index}/${opts.total}` : index}:`)} ${tx.summary} ${dim('— approve in your wallet …')}`);
@@ -877,8 +871,8 @@ $('sign').onclick = async () => {
       // a node lagging behind the deploy block send ~200k for a call needing ~941k, and the on-chain
       // content write reverts DeploymentFailed(). The user can still edit it in the wallet UI.
       if (curTx.gas) params.gas = curTx.gas;
-      // Tempo pays fees in TIP-20; wallets that understand the Tempo envelope accept feeToken here.
-      if (curTx.feeToken) params.feeToken = curTx.feeToken;
+      // Keep the request standard EVM. MetaMask rejects Tempo's feeToken extension; on a standard
+      // transaction Tempo selects the TIP-20 fee token from its on-chain fee rules.
       const txHash = await window.ethereum.request({method:'eth_sendTransaction', params:[params]});
       await sessionFetch('/signed', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({index: curIndex, txHash})});
       statusSent(txHash);

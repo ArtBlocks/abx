@@ -200,6 +200,41 @@ test('wallet receipts must match the complete pending intent and cannot predate 
   assert.throws(() => assertWalletTransaction(intended, signer, actual, {transactionHash: hash, from: signer, status: 'reverted'} as never, 7), /does not match/);
 });
 
+test('Moderato signing page sends standard EVM params to an injected wallet', async () => {
+  const {createContext, runInContext} = await import('node:vm');
+  const dir = mkdtempSync(join(tmpdir(), 'abx-sign-tempo-'));
+  const file = join(dir, 'url');
+  const signer = '0x1111111111111111111111111111111111111111';
+  const session = await openWalletSession({chainKey: 'tempo-moderato', expectedSigner: signer, port: 0, signUrlFile: file});
+  try {
+    const url = new URL(boundUrl(file));
+    const source = (await (await fetch(url)).text()).match(/<script>([\s\S]*?)<\/script>/i)![1]!;
+    const elements = new Map<string, {style: object; append: () => void}>();
+    const getElementById = (id: string) => {
+      if (!elements.has(id)) elements.set(id, {style: {}, append() {}});
+      return elements.get(id)!;
+    };
+    let sent: unknown;
+    const context = createContext({
+      document: {getElementById, createElement: () => ({})},
+      window: {ethereum: {request: async ({method, params}: {method: string; params?: Record<string, unknown>[]}) => {
+        if (method === 'eth_accounts') return [signer];
+        if (method === 'eth_chainId') return '0xa5bf';
+        assert.equal(method, 'eth_sendTransaction');
+        assert.ok(params?.[0]);
+        assert.ok(!('feeToken' in params[0]), 'MetaMask rejects the nonstandard feeToken field');
+        sent = JSON.parse(JSON.stringify(params[0]));
+        return `0x${'01'.repeat(32)}`;
+      }}},
+      location: {search: url.search}, URLSearchParams, fetch: async () => ({ok: true}),
+    });
+    runInContext(source, context);
+    await runInContext(`renderTx({summary:'deploy',fields:{},data:'0x1234',value:'0x0',
+      gas:'0x12345',feeToken:'0x20c0000000000000000000000000000000'}, 1); $('sign').onclick()`, context);
+    assert.deepEqual(sent, {from: signer, data: '0x1234', value: '0x0', gas: '0x12345'});
+  } finally {session.close(); rmSync(dir, {recursive: true, force: true});}
+});
+
 test('rendered signing page reports rejected connections and escapes transaction field text', async () => {
   const {createContext, runInContext} = await import('node:vm');
   const file = join(mkdtempSync(join(tmpdir(), 'abx-sign-page-')), 'url');

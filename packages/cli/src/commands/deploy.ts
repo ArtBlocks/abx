@@ -880,7 +880,7 @@ async function previewImageDeployFees(
   prepare: () => PreparedTx,
 ) {
   const chainId = resolveChain(CHAIN).id;
-  if (!usesBaseFeeBreakdown(chainId)) return {ethApprox: null, gasApprox: null};
+  if (!usesBaseFeeBreakdown(chainId) && !isTempoChainId(chainId)) return {ethApprox: null, gasApprox: null};
   const unavailableReason = lane === 'sponsor'
     ? 'The creator-wallet provider prices this operation at signing time.'
     : missingCalldata
@@ -3908,7 +3908,8 @@ async function previewCodeDeployFees(client: PublicClient, plan: {
       : !deployer
         ? 'Pass --for with the deployer address to estimate fees from the prepared transactions.'
         : undefined;
-  const transactions = usesBaseFeeBreakdown(chainId) && !unavailableReason && deployer && salt && predicted
+  const transactions = (usesBaseFeeBreakdown(chainId) || isTempoChainId(chainId)) &&
+    !unavailableReason && deployer && salt && predicted
     ? plan.prepare(deployer, predicted, salt)
     : undefined;
   const estimate = await estimateDeployFees(client, {
