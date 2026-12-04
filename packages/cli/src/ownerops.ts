@@ -15,6 +15,8 @@ import {
   predictFixedPriceMinter1155,
   makeHotSender,
   makePublicClient,
+  detectGasSchedule,
+  gasPolicyForChain,
   makeWalletClient,
   oneOfOneImageAbi,
   oneOfOneEditionAbi,
@@ -2092,18 +2094,19 @@ export function __setRpcGasCapForTest(v: {gasCap: number | null; label: string |
  * allowance instead of refusing content at a fixed byte threshold.
  *
  * Two axes, and they fail differently:
- *   • WRITE is chunked (22,000-byte SSTORE2 chunks across separate transactions), so no block gas
- *     limit ever binds it. It is purely a money question at ~200 gas/byte.
+ *   • WRITE is packed into transactions using the chain's gas schedule. The cost shown here is
+ *     the approximate code deposit before compression and transaction overhead.
  *   • READ is one `eth_call`, and whether it succeeds is a property of WHOSE endpoint is asking.
  *     Ours is measurable; a marketplace's is not, and that distinction survives into the output.
  *
  * Returns true if it printed anything.
  */
-export async function guardOnChainSize(bytesLen: number, label: string): Promise<boolean> {
+export async function guardOnChainSize(bytesLen: number, label: string, targetChainId = chainId()): Promise<boolean> {
   const {gasCap, label: rpcLabel} = await ensureRpcGasCap();
   const verdict = classifyOnchainReadSize(bytesLen, gasCap);
   const readGas = tokenUriGasEstimate(bytesLen);
-  const writeGas = bytesLen * 200;
+  const {codeDepositGasPerByte} = gasPolicyForChain(targetChainId);
+  const writeGas = bytesLen * codeDepositGasPerByte;
   const floorKb = kb(readableBytesAtGas(ETH_CALL_GAS_FLOOR));
   const uncapped = gasCap === Number.POSITIVE_INFINITY;
   const capText = uncapped ? 'no eth_call cap at all' : `${mgas(gasCap ?? 0)}`;
@@ -2118,26 +2121,32 @@ export async function guardOnChainSize(bytesLen: number, label: string): Promise
 
   if (verdict === 'beyond-local-rpc') {
     console.log(yellow(`  ⚠ ${label} is ${kb(bytesLen)} on-chain — reading tokenURI in ONE call costs ${mgas(readGas)}, past what your own RPC serves (${capText}${rpcLabel ? `, ${rpcLabel}` : ''}).`));
-    console.log(dim(`    Writing is unaffected — ${mgas(writeGas)}, chunked, and the bytes are permanent the moment they land.${resolverRoute}`));
+    console.log(dim(`    Writing is unaffected — ${mgas(writeGas)} in code deposit before compression, and the bytes are permanent the moment they land.${resolverRoute}`));
     return true;
   }
 
   if (verdict === 'endpoint-dependent') {
     console.log(yellow(`  ⚠ ${label} is ${kb(bytesLen)} on-chain — reading tokenURI in ONE call costs ${mgas(readGas)}, past the ${mgas(ETH_CALL_GAS_FLOOR)} floor every endpoint serves.`));
-    console.log(dim(`    ${gasCap != null ? `Measured just now, your RPC allows ${capText}${rpcLabel ? ` (${rpcLabel})` : ''} — it serves ${servesText}.` : `Your RPC's cap could not be measured, so the floor below is the reference.`} We can measure yours; we CANNOT know a marketplace's or an indexer's, and those are the ones that decide whether your token displays. On a 50M-capped provider the ceiling is ~${floorKb}, and past it they see a revert. Writing is unaffected: ${mgas(writeGas)}, chunked.${resolverRoute}`));
+    console.log(dim(`    ${gasCap != null ? `Measured just now, your RPC allows ${capText}${rpcLabel ? ` (${rpcLabel})` : ''} — it serves ${servesText}.` : `Your RPC's cap could not be measured, so the floor below is the reference.`} We can measure yours; we CANNOT know a marketplace's or an indexer's, and those are the ones that decide whether your token displays. On a 50M-capped provider the ceiling is ~${floorKb}, and past it they see a revert. Writing is unaffected: ${mgas(writeGas)} in code deposit before compression.${resolverRoute}`));
     return true;
   }
 
   if (bytesLen >= ONCHAIN_READ_WARN_BYTES) {
-    console.log(dim(`  ${label} is ${kb(bytesLen)} on-chain — ${mgas(writeGas)} to write (chunked), ${mgas(readGas)} to read. Under the ${mgas(ETH_CALL_GAS_FLOOR)} every endpoint serves, so it renders anywhere.`));
+    console.log(dim(`  ${label} is ${kb(bytesLen)} on-chain — ${mgas(writeGas)} in code deposit before compression, ${mgas(readGas)} to read. Under the ${mgas(ETH_CALL_GAS_FLOOR)} every endpoint serves, so it renders anywhere.`));
     return true;
   }
 
   if (exceedsOnchainSoftLimit(bytesLen)) {
-    console.log(dim(`  ${label} is ${kb(bytesLen)} — past ~${kb(ONCHAIN_IMAGE_SOFT_LIMIT)}/file on-chain costs more to write than off-chain (~200 gas/byte), so pick it for self-resolution, not for price. Reading tokenURI: ${mgas(readGas)}.`));
+    console.log(dim(`  ${label} is ${kb(bytesLen)} — past ~${kb(ONCHAIN_IMAGE_SOFT_LIMIT)}/file on-chain costs more to write than off-chain (~${codeDepositGasPerByte.toLocaleString()} gas per stored byte before transaction overhead), so pick it for self-resolution, not for price. Reading tokenURI: ${mgas(readGas)}.`));
     return true;
   }
   return false;
+}
+
+/** Measure the active chain's gas schedule before planning, so the plan uses its real state pricing
+ *  (see `detectGasSchedule`). Probes once per process; an unreachable RPC keeps the static schedule. */
+export async function primeGasSchedule(): Promise<void> {
+  await detectGasSchedule(makePublicClient({chainKey: CHAIN}));
 }
 
 /**
@@ -2197,6 +2206,7 @@ async function putContentOnChain(
   finalLabel = '1 owner field-set',
   store?: Address, // pre-resolved store (batch staging reuses one); else resolve/deploy here
 ): Promise<{value: Hex; representation: string}> {
+  await primeGasSchedule();
   await guardOnChainSize(bytes.length, `'${field}'`);
   const content = compress === 'gzip' ? new Uint8Array(gzipSync(bytes)) : new Uint8Array(bytes);
   const publicClient = makePublicClient({chainKey: CHAIN});
@@ -2328,6 +2338,7 @@ export async function previewImageStaging(imagePath: string, compress: Compress)
   const bytes = readFileSync(resolvePath(imagePath));
   refusePrewrappedImage(bytes, basename(resolvePath(imagePath)));
   const type = storedImageTypeFor(bytes, resolvePath(imagePath));
+  await primeGasSchedule();
   const p = computeContentPlan(bytes, compress);
   // The gate runs on the dry-run too: a refusal a creator only meets after the first staging tx has
   // landed is a refusal that already cost them gas.
@@ -2626,6 +2637,7 @@ export async function cmdSetField(address: string | undefined, flags: Flags): Pr
   // path flows through runWrite, which previews there; staging must short-circuit before any upload.)
   if (staging && isDryRun(flags)) {
     const bytes = readFileSync(resolvePath(flags.file as string));
+    await primeGasSchedule();
     const p = computeContentPlan(bytes, parseCompress(flags.compress));
     // Same render-gas gate the real path applies, so a refusal costs a dry run rather than gas.
     await guardOnChainSize(bytes.length, `'${field}'`);
@@ -2684,6 +2696,7 @@ export async function cmdSetField(address: string | undefined, flags: Flags): Pr
   if (staging && lane === 'sign') {
     const compress = parseCompress(flags.compress);
     const bytes = readFileSync(resolvePath(flags.file as string));
+    await primeGasSchedule();
     const p = computeContentPlan(bytes, compress);
     const stagingTxs = p.plan.mode === 'single' ? 1 : p.plan.txCount;
     const session = await openWalletSession({

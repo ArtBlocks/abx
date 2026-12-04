@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {createServer} from 'node:http';
 import {encodeAbiParameters} from 'viem';
+import {GAS_SCHEDULE_PROBE_ACCOUNT} from '@artblocks/abx-sdk';
 import {fileURLToPath} from 'node:url';
 import {dirname, join, resolve} from 'node:path';
 import {mkdtempSync, writeFileSync} from 'node:fs';
@@ -117,9 +118,13 @@ test('staged mainnet writes require approval and a matching signer before any se
   const rpc = createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
-    const {method, id} = JSON.parse(body);
-    methods.push(method);
-    const result = method === 'eth_chainId' ? '0x2105'
+    const {method, id, params} = JSON.parse(body);
+    const tx = params?.[0];
+    const scheduleProbe = method === 'eth_estimateGas' &&
+      tx?.from?.toLowerCase() === GAS_SCHEDULE_PROBE_ACCOUNT.toLowerCase() && tx.to === undefined;
+    methods.push(scheduleProbe ? 'gas schedule probe' : method);
+    const result = scheduleProbe ? ((tx.data ?? tx.input).length > 26 ? '0x42982' : '0xd2c6')
+      : method === 'eth_chainId' ? '0x2105'
       : method === 'eth_getBalance' ? '0x0'
       : method === 'eth_call' ? encodeAbiParameters([{type: 'address'}], [WALLET])
       : undefined;
@@ -151,7 +156,7 @@ test('staged mainnet writes require approval and a matching signer before any se
     assert.equal(mismatch.code, 1, mismatch.out);
     assert.match(mismatch.out, /does not match the required signer/);
     assert.ok(methods.includes('eth_call'));
-    assert.ok(methods.every((method) => ['eth_chainId', 'eth_getBalance', 'eth_call'].includes(method)), methods.join(', '));
+    assert.ok(methods.every((method) => ['eth_chainId', 'eth_getBalance', 'eth_call', 'gas schedule probe'].includes(method)), methods.join(', '));
   } finally {
     await new Promise<void>((done) => rpc.close(() => done()));
   }
