@@ -43,6 +43,14 @@ for (const [name, build] of [
     }
   });
 
+  test(`${name}: reproducing a creator-wallet preview preserves the signing lane`, () => {
+    for (const flags of [{embedded: 'true'}, {sponsor: 'true'}, {embedded: 'true', sponsor: 'true'}]) {
+      const words = shellWords(build(flags, SALT));
+      assert.equal(words.filter((word) => word === '--embedded').length, 1);
+      assert.ok(!words.includes('--sponsor'));
+    }
+  });
+
   test(`${name}: unset authorship flags are not emitted`, () => {
     const line = build({name: 'N', symbol: 'S'}, SALT);
     for (const [flag] of AUTHORSHIP_DEPLOY_FIELDS) assert.ok(!line.includes(`--${flag}`), line);

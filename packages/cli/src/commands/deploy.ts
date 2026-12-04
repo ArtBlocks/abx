@@ -444,6 +444,7 @@ export function deployCommandLine(flags: Flags, salt: string): string {
   str('public-base-url', flags['public-base-url']);
   if (flags.sign !== undefined) parts.push('--sign');
   if (flags.unsigned !== undefined) parts.push('--unsigned');
+  if (laneFromFlags(flags) === 'sponsor') parts.push('--embedded');
   str('for', flags.for as string | undefined);
   parts.push(`--salt ${salt}`);
   return parts.join(' ');
@@ -468,6 +469,7 @@ export function deploySeriesCommandLine(flags: Flags, salt: string): string {
   str('721c', flags['721c'] === 'true' ? 'recommended' : flags['721c']); // bare --721c ≡ recommended
   if (flags.sign !== undefined) parts.push('--sign');
   if (flags.unsigned !== undefined) parts.push('--unsigned');
+  if (laneFromFlags(flags) === 'sponsor') parts.push('--embedded');
   str('for', flags.for as string | undefined);
   parts.push(`--salt ${salt}`);
   return parts.join(' ');
@@ -493,6 +495,7 @@ export function deployCodeCommandLine(flags: Flags, salt: string): string {
   str('ipfs-gateway', flags['ipfs-gateway']); str('arweave-gateway', flags['arweave-gateway']);
   if (flags.sign !== undefined) parts.push('--sign');
   if (flags.unsigned !== undefined) parts.push('--unsigned');
+  if (laneFromFlags(flags) === 'sponsor') parts.push('--embedded');
   str('for', flags.for as string | undefined);
   parts.push(`--salt ${salt}`);
   return parts.join(' ');
