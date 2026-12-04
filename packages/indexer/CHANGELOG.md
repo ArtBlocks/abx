@@ -1,5 +1,21 @@
 # @artblocks/abx-indexer
 
+## 0.2.7
+
+### Patch Changes
+
+- 4f42b0a: Compatible with existing self-hosted resolvers and Store implementations.
+
+  Use indexed SQLite projections for single-token and collection metadata reads. These requests no longer hydrate every token or the full event history.
+
+- Updated dependencies [8f9a920]
+- Updated dependencies [d283214]
+- Updated dependencies [be559ee]
+- Updated dependencies [6d13788]
+- Updated dependencies [381dbeb]
+- Updated dependencies [484bb16]
+  - @artblocks/abx-sdk@0.11.0
+
 ## 0.2.6
 
 ### Patch Changes
