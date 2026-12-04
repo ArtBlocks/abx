@@ -161,6 +161,8 @@ export interface DeployPlanEstimate {
   /** Display values for execution gas and execution cost. Neither includes rollup fees. */
   ethApprox: string | null;
   gasApprox: string | null;
+  /** Tempo fee estimate, in USD rather than native ETH. Present only for Tempo quotes. */
+  usdApprox?: string | null;
   /** Base and Base Sepolia dry runs include a breakdown even when a component is unavailable. */
   feeBreakdown?: {
     executionGasSource: 'rpc' | 'heuristic' | null;

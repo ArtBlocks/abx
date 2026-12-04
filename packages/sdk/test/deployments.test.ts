@@ -29,6 +29,8 @@ const ROBINHOOD_TESTNET = 46630;
 const ROBINHOOD = 4663;
 const ARBITRUM_SEPOLIA = 421614;
 const ARBITRUM = 42161;
+const MODERATO = 42431;
+const TEMPO = 4217;
 const ETHEREUM = 1;
 const BASE = 8453;
 const UNDEPLOYED = 10;
@@ -76,6 +78,10 @@ test('manifest: shipped chains include the canonical generator + current rendere
   assert.equal(resolveRenderer(ARBITRUM), RENDERER);
   assert.equal(resolveGenerator(ETHEREUM), ETHEREUM_GENERATOR);
   assert.equal(resolveRenderer(ETHEREUM), RENDERER);
+  assert.equal(resolveGenerator(MODERATO), ARBITRUM_SEPOLIA_GENERATOR);
+  assert.equal(resolveRenderer(MODERATO), RENDERER);
+  assert.deepEqual(getDeployment(MODERATO), getDeployment(ARBITRUM_SEPOLIA));
+  assert.deepEqual(getDeployment(TEMPO), {});
   // an unshipped chain resolves to nothing (the CLI degrades to guidance, never a silent deploy)
   assert.equal(resolveGenerator(UNDEPLOYED), undefined);
   assert.deepEqual(getDeployment(UNDEPLOYED), {});
@@ -292,9 +298,13 @@ test('generations: a prior generation never leaks into the live record (provenan
 
 // ── the previous canonical generation: recognition only ─────────────────────────────────────────
 
-test('prior canonical generators: one per shipped chain, never the current one, valid checksums', () => {
+test('prior canonical generators are recorded only where deployed, never equal the current one, and have valid checksums', () => {
   for (const chain of Object.keys(DEPLOYMENTS).map(Number)) {
     const prior = PRIOR_CANONICAL_GENERATORS[chain];
+    if (chain === MODERATO) {
+      assert.equal(prior, undefined, 'Moderato started with the current generation');
+      continue;
+    }
     assert.ok(prior, `chain ${chain} records the generator the current one replaced`);
     assert.ok(isAddress(prior), `chain ${chain}: ${prior} is a valid checksummed address`);
     assert.notEqual(prior.toLowerCase(), DEPLOYMENTS[chain].generator!.toLowerCase(), `chain ${chain}: prior != current`);

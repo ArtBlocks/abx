@@ -1,5 +1,5 @@
-import type {Address, PreparedTx, PublicClient} from '@artblocks/abx-sdk';
-import {formatEther, parseAbi} from 'viem';
+import {isTempoChainId, type Address, type PreparedTx, type PublicClient} from '@artblocks/abx-sdk';
+import {formatEther, formatUnits, parseAbi} from 'viem';
 import {base, baseSepolia} from 'viem/chains';
 import {estimateL1Fee} from 'viem/op-stack';
 import type {DeployPlanEstimate} from './deploy-plan.js';
@@ -23,7 +23,8 @@ export async function estimateDeployFees(client: PublicClient, options: {
 }): Promise<DeployPlanEstimate> {
   const {chainId, account, transactions, factoryGasFallback, setupGas = [], roughGas} = options;
   const showBreakdown = usesBaseFeeBreakdown(chainId);
-  if (!showBreakdown && roughGas === undefined) return noEstimate;
+  const tempo = isTempoChainId(chainId);
+  if (!tempo && !showBreakdown && roughGas === undefined) return noEstimate;
 
   const first = transactions?.[0];
   const gasPrice = first || roughGas !== undefined ? client.getGasPrice().catch(() => null) : null;
@@ -35,10 +36,15 @@ export async function estimateDeployFees(client: PublicClient, options: {
   const gas = perTxGas?.reduce((sum, next) => sum + next, 0n) ?? roughGas ?? null;
   const price = await gasPrice;
   const execution = gas === null || price === null ? null : gas * price;
+  const gasApprox = gas?.toString() ?? null;
+  if (tempo) {
+    // Tempo gas prices are fixed-point USD, not wei or fee-token base units.
+    return {ethApprox: null, gasApprox, usdApprox: execution === null ? null : formatUnits(execution, 18)};
+  }
   const estimate: DeployPlanEstimate = {
     // Preserve the legacy execution-only fields and their display precision.
     ethApprox: execution === null ? null : execution < 10_000_000_000_000n ? '<0.00001' : Number(formatEther(execution)).toFixed(5),
-    gasApprox: gas?.toString() ?? null,
+    gasApprox,
   };
   if (!showBreakdown) return estimate;
 
@@ -78,6 +84,12 @@ export async function estimateDeployFees(client: PublicClient, options: {
 export function deployFeeLines(estimate: DeployPlanEstimate): string[] {
   const {feeBreakdown: fees} = estimate;
   if (!fees) {
+    if (estimate.usdApprox != null) {
+      return [
+        `Est. execution cost: ~${estimate.usdApprox} USD (roughly ${BigInt(estimate.gasApprox!).toLocaleString()} gas at the RPC gas price; paid in a TIP-20 fee token).`,
+        'Your wallet may quote a different gas price or priority fee.',
+      ];
+    }
     return estimate.ethApprox === null ? [] : [
       `Est. execution cost: ~${estimate.ethApprox} ETH (roughly ${BigInt(estimate.gasApprox!).toLocaleString()} gas; excludes rollup fees and off-chain storage)`,
     ];

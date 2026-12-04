@@ -105,6 +105,7 @@ balance is available for this plan. See [creator-wallet payment](/docs/using-abx
 | `remote` | Inspect or test a conforming hosted service |
 | `auth login` / `auth logout` | Reuse, create, or revoke the current hosted-service key |
 | `auth wallet` | Provision or show the account's stable creator wallet |
+| `auth access` | Print the [Manage agent access](https://services.abx.io/authorize) URL for reviewing and revoking creator-wallet grants |
 | `auth keys` / `auth revoke-key` | List active key metadata or revoke an unused key |
 | `feedback` | Preview or file an ABX report; nothing sends without `--yes` |
 | `migrate` | Check parity while moving between resolvers |
@@ -200,11 +201,15 @@ contains the signing lane, transaction groups, roles, royalties, custody, mint p
 warnings, required public surfaces, dependencies, and resume state. Unknown values are `null`.
 
 `transactions.approvals` is the number of wallet approvals. `transactions.legs` names the logical
-groups they contain. Large scripts and dependency lists may split setup across transactions. On chains with
-Glamsterdam state pricing, such as Ethereum Sepolia, a schema with many or long `Select` options
-can also cause setup to split. If one schema cannot fit in a single transaction, shorten its
-options or use fewer of them. `deploy-code --resume` plans only the remaining setup calls, and
-reserve mints run last. On-chain content previews use the chain’s code-deposit rate for write-cost guidance.
+groups they contain. Large scripts and dependency lists may split setup across transactions. On
+Tempo and chains with Glamsterdam state pricing (such as Ethereum Sepolia), schemas with many or
+long `Select` options can also cause setup to split. Tempo batches account for the storage cost
+of schemas, dependency declarations, and reserve mints. Large renderer-only ERC-721 reserves
+move from the factory transaction into setup batches when they exceed Tempo's planning budget.
+If one schema exceeds the estimated
+per-transaction ceiling, the CLI refuses the deploy; shorten its options or use fewer of them.
+`deploy-code --resume` plans only the remaining setup calls, and reserve mints run last. On-chain
+content previews use the chain’s code-deposit rate for write-cost guidance.
 
 On Base and Base Sepolia, fresh deploy dry runs include `estimate.feeBreakdown` for standard wallet
 transactions. It reports the execution fee, L1 data fee, operator fee, and total as decimal strings
@@ -214,6 +219,14 @@ Pass `--for` to supply the deployer address for a code preview. A missing input,
 staging step, or failed RPC quote leaves the affected components and total `null`. A reported `"0"`
 means the quote returned zero. Off-chain storage costs and creator-wallet payment at signing are
 separate from the standard wallet estimate.
+
+On Tempo, when a deploy fee quote is available, `estimate.usdApprox` reports the rough execution
+fee in USD at the RPC gas price, and `estimate.ethApprox` remains `null`. This applies to both
+ERC-721 and ERC-1155 (`--copies`) code deploys, which estimate gas locally during a dry run and
+do not send deployment calldata or inline artwork to the RPC. A wallet may use a different
+gas price or priority fee. With `--sign`, browser wallets such as MetaMask submit a
+standard EVM transaction; Tempo uses the account's TIP-20 fee-token preference or defaults to pathUSD for deployments. See
+[network support](/docs/reference/deployments) for current availability.
 
 ## Optional utilities
 

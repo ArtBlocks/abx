@@ -15,6 +15,8 @@ ABX is adding EVM networks. This table is the central human-readable list.
 | Robinhood Chain | `4663` | Production | Beta | Deployed | No |
 | Ethereum | `1` | Production | Supported | Deployed | No |
 | Arbitrum | `42161` | Production | Supported | Deployed | Available |
+| Tempo Moderato | `42431` | Testnet | Experimental | Deployed | No |
+| Tempo | `4217` | Production | Disabled | Not deployed | No |
 
 Sponsorship is available to eligible accounts and may be limited or paused. Check the live service
 descriptor and your account capabilities before relying on sponsored gas in the `--embedded` lane. Wallet self-payment is a separate live
@@ -23,6 +25,12 @@ capability and requires funds on the selected network.
 `Supported` networks are ready for their stated environment. `Experimental` networks are under
 qualification. `Beta` networks are still under production qualification.
 The CLI refuses disabled networks.
+
+Select Moderato with `ABX_CHAIN=tempo-moderato`. Use a self-funded wallet: fees are paid in a
+test TIP-20 stablecoin (pathUSD by default), not ETH. Sales must be free or use an ERC-20 payment
+token; native-currency sales are unavailable. Get test tokens from the
+[Tempo faucet](https://docs.tempo.xyz/quickstart/faucet). Canonical contracts, including the
+factory implementations, have [exact-match source verification](https://repo.sourcify.dev/42431/0x2ff8828a9150401225bB217CAA8b9b5e666a1c97).
 
 Before a production transaction, run the same flow on the paired testnet. Review the network, signer,
 transaction group, value, and locks. ABX has not had a comprehensive independent security audit.
@@ -74,11 +82,13 @@ Address resolution follows this order: explicit option, environment override, SD
 | Robinhood Chain | `4663` | <CopyAddress>0x18A448b652b0910A159fbb82Ac0DE946E2578A3f</CopyAddress> |
 | Ethereum | `1` | <CopyAddress>0x3ea5c3C81Afd98Ed8BC7126eA8fEb3fCf09ED1bc</CopyAddress> |
 | Arbitrum | `42161` | <CopyAddress>0xC62388491a46e28AE1e69B47Fd09ab99d35d6CA1</CopyAddress> |
+| Tempo Moderato | `42431` | <CopyAddress>0xC62388491a46e28AE1e69B47Fd09ab99d35d6CA1</CopyAddress> |
 
 Ethereum and Sepolia use the Art Blocks `DependencyRegistryV0` at
 <CopyAddress>0x37861f95882ACDba2cCD84F5bFc4598e2ECDDdAF</CopyAddress> and
 <CopyAddress>0x5Fcc415BCFb164C5F826B5305274749BeB684e9b</CopyAddress>, respectively. Base, Base Sepolia, Robinhood Chain
-Testnet, Robinhood Chain, Arbitrum Sepolia, and Arbitrum have no canonical dependency registry.
+Testnet, Robinhood Chain, Arbitrum Sepolia, Arbitrum, and Tempo Moderato have no canonical dependency
+registry.
 
 A dependency registry is separate from the token and factories. A collection may set its own registry
 until it locks dependencies. Adding a registry later does not require a new token deployment.
@@ -93,13 +103,13 @@ data can differ. A code
 project with an onchain dependency of about 300 KB of base64 needs about 25M gas for `tokenURI`
 instead of 169M.
 
-Each generator keeps its predecessor's constructor arguments: the same SSTORE2 copies of `abx.js`
-and the gunzip bootstrap, the same default registry, and the same default gateways. Its address is
-therefore a pure function of the build.
+Where a prior generator was deployed, the current generator keeps its constructor arguments: the
+same SSTORE2 copies of `abx.js` and the gunzip bootstrap, the same default registry, and the same
+default gateways. Its address is a pure function of the build and those arguments.
 
 | Contract | Previous address | Chains |
 | --- | --- | --- |
-| `AbxMetadataRenderer` spec v12 | <CopyAddress>0xBfa4181cd005b2CA64f8F124456c9fb6111a3A27</CopyAddress> | All |
+| `AbxMetadataRenderer` spec v12 | <CopyAddress>0xBfa4181cd005b2CA64f8F124456c9fb6111a3A27</CopyAddress> | All deployed networks except Tempo Moderato |
 | `AbxGenerator` | <CopyAddress>0x05823faC69865F8A6c15c69D1Cb8F10Db87014e2</CopyAddress> | Base Sepolia |
 | `AbxGenerator` | <CopyAddress>0x7fcf8118D400FF004fF0772a37c24196D9aA7b17</CopyAddress> | Sepolia |
 | `AbxGenerator` | <CopyAddress>0x4F74De4835B51414a4DA83527589aEDc41A26FaE</CopyAddress> | Robinhood Chain Testnet, Base, Robinhood Chain |

@@ -29,7 +29,7 @@ import {quoteCreatorPayment, assertCreatorSigningRequest, preflightCreatorPaymen
 import {ABX_SERVICES_URL} from './service.js';
 import {readCreatorAccountToken} from './device-login.js';
 
-const CREATOR_GRANTS_URL = 'https://services.abx.io/authorize';
+export const CREATOR_GRANTS_URL = 'https://services.abx.io/authorize';
 
 /** Preserve the exact RPC estimate across the JSON service boundary. This is a serialization
  * guard, not a sponsorship-policy ceiling; real EVM transaction limits are many orders of
