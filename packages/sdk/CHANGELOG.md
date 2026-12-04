@@ -1,5 +1,35 @@
 # @artblocks/abx-sdk
 
+## 0.11.0
+
+### Minor Changes
+
+- 8f9a920: Additive for SDK and creator-wallet consumers. Collection deploy plans now use schema version 5 and include a nullable sponsorship balance.
+
+  Show the target network's remaining USD sponsorship budget and UTC check time in creator-wallet deploy previews. The SDK parses optional budget snapshots from the authenticated account response, and the wallet preview lookup can expose that same account read to callers.
+
+- d283214: Plan on-chain content and code-setup transactions with a per-chain gas schedule (`gasPolicyForChain`). Known EIP-8037 (Glamsterdam) chains use state-gas pricing without a runtime probe. For other non-Tempo chains, a read-only probe (`detectGasSchedule`) can discover an upgrade. On Ethereum Sepolia, ABX chunk-store uploads of roughly 31–33KB no longer exceed the default RPC's 50M `eth_estimateGas` ceiling. Code setup also accounts for the storage used by PostParam schemas and their Select options, so configuration can split across transactions before hitting the RPC limit.
+
+  On-chain content previews report the chain's code-deposit rate. The schedule check reports unavailable RPC measurements as failures.
+  Large dependency lists can also be split into ordered transactions.
+
+- 6d13788: Add opt-in Tempo Moderato support for SDK and CLI users; existing networks and callers are unchanged.
+
+  Use `ABX_CHAIN=tempo-moderato` for experimental testnet access with verified canonical contracts and self-funded signing. The CLI quotes Tempo fees in USD and lets Tempo select the fee token for standard browser-wallet transactions. Tempo mainnet remains disabled.
+
+- 381dbeb: No code changes for consumers: new collections use the gas-efficient renderer generation, and existing collections keep their current contracts until their owner opts in.
+
+  The canonical `AbxMetadataRenderer` (spec v13) and `AbxGenerator` now build each document once instead of re-copying it field by field. Given the gas the generation they replace needs, every `tokenURI`, `contractURI` and generator document is byte-identical to it. Under gas pressure the two fail at different budgets, and for malformed return lengths near 2^64 revert data can differ. A code project whose dependency rides on chain uses roughly a sixth of the gas: about 25M instead of 169M for a dependency of 300 KB of base64, and 61M instead of 403M on an Ethereum fork serving p5, three, tone and cannon-es from Art Blocks' registry.
+
+  - SDK: the deployments manifest points at the spec v13 renderer and the new per-chain generators. Each generator keeps its predecessor's constructor arguments. `isCurrentRenderer` now requires v13. A v12 renderer still serves correct metadata; it reports as stale because it costs more gas, not because its output differs.
+  - CLI: `abx verify` names the current generator in its repoint hint, and says that a v12 renderer serves the same bytes for more gas.
+
+- 484bb16: Drop-in for existing chains; adds disabled Tempo Moderato/Tempo registry entries plus Tempo-gated pinGas, chunk packing, TIP-20 fee preflight, and native-sale refusal.
+
+### Patch Changes
+
+- be559ee: `makeHotSender` now discards its cached nonce when a broadcast throws or a receipt can't be read, so the next send re-reads `max(pending, latest)` instead of trusting a stale local count. A mined revert still keeps the local increment. The SDK reference gains a "Long-running services" section.
+
 ## 0.10.6
 
 ### Patch Changes

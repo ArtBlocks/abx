@@ -1,5 +1,25 @@
 # @artblocks/abx-token-api
 
+## 0.3.7
+
+### Patch Changes
+
+- 73f6ba0: Collection metadata now uses a collection-scope `image` field when one is set, instead of a token's image. Stored or computed collection images link to `/c/{chainId}/{contract}/data/image` over `https`. Collections without a collection `image`, or with a `url-template` one, keep the representative-token image.
+- 4f42b0a: Compatible with existing self-hosted resolvers and Store implementations.
+
+  Use indexed SQLite projections for single-token and collection metadata reads. These requests no longer hydrate every token or the full event history.
+
+- Updated dependencies [8f9a920]
+- Updated dependencies [d283214]
+- Updated dependencies [be559ee]
+- Updated dependencies [4f42b0a]
+- Updated dependencies [6d13788]
+- Updated dependencies [381dbeb]
+- Updated dependencies [484bb16]
+  - @artblocks/abx-sdk@0.11.0
+  - @artblocks/abx-indexer@0.2.7
+  - @artblocks/abx-storage@0.1.19
+
 ## 0.3.6
 
 ### Patch Changes
