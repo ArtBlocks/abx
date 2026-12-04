@@ -81,7 +81,7 @@
       "postcss": "^8.5.32",
       "socket.io-parser": "^4.2.7",
       "hono": "^4.13.11",
-      "dompurify": "^3.4.17",
+      "dompurify": "^3.5.1",
       "nanoid": "^3.3.18",
       "qs": "^6.16.1",
       "decode-uri-component": "^0.5.1",
