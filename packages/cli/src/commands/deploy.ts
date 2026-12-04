@@ -861,6 +861,7 @@ async function preflightImageStaging(
   name: string,
   count: number,
   explicitSalt: Hex | undefined,
+  permanentWarnings: string[],
 ): Promise<SendTx | undefined> {
   if (!flags['onchain-image'] || isDryRun(flags)) return;
   const deployer = flags.for as Address | undefined;
@@ -869,7 +870,7 @@ async function preflightImageStaging(
   const expectedSigner = deployer ?? (guard === zeroAddress ? undefined : guard);
   const hotStage = lane === 'send' ? envStagingSender(!!flags.yes, expectedSigner) : undefined;
   await confirmSend(
-    `About to stage ${count} image(s) on-chain and deploy "${name}" on ${CHAIN}. Staging and any required contract setup spend gas before the collection deploys.`,
+    `About to stage ${count} image(s) on-chain and deploy "${name}" on ${CHAIN}. Staging and any required contract setup spend gas before the collection deploys.` + permanentConfirmText(permanentWarnings),
     flags,
   );
   return hotStage;
@@ -1040,7 +1041,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   }
   if (flags['onchain-image'] && !flags.image) throw new Error('--onchain-image needs --image <path> (the bytes to put on-chain)');
   const explicitSalt = parseSaltFlag(flags.salt);
-  const hotStage = await preflightImageStaging(flags, lane, name, 1, explicitSalt);
+  const hotStage = await preflightImageStaging(flags, lane, name, 1, explicitSalt, permanentWarnings);
 
   if (!serveAfter) step('Trust anchor');
   let factory: Address;
@@ -1789,7 +1790,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
 
   if (flags['onchain-image'] && !flags.image) throw new Error('--onchain-image needs --image <path> (the bytes to put on-chain)');
   const explicitSalt = parseSaltFlag(flags.salt);
-  const hotStage = await preflightImageStaging(flags, lane, name, 1, explicitSalt);
+  const hotStage = await preflightImageStaging(flags, lane, name, 1, explicitSalt, permanentWarnings);
 
   step('Trust anchor');
   let factory: Address;
@@ -2303,7 +2304,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
   const explicitSalt = parseSaltFlag(flags.salt);
   const hasPublicUrl = !!(flags['public-base-url'] || process.env.ABX_PUBLIC_BASE_URL);
 
-  const hotStage = await preflightImageStaging(flags, lane, name, count, explicitSalt);
+  const hotStage = await preflightImageStaging(flags, lane, name, count, explicitSalt, permanentWarnings);
 
   step('Trust anchor');
   let factory: Address;
@@ -2981,7 +2982,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
   const explicitSalt = parseSaltFlag(flags.salt);
   const hasPublicUrl = !!(flags['public-base-url'] || process.env.ABX_PUBLIC_BASE_URL);
 
-  const hotStage = await preflightImageStaging(flags, lane, name, count, explicitSalt);
+  const hotStage = await preflightImageStaging(flags, lane, name, count, explicitSalt, permanentWarnings);
 
   step('Trust anchor');
   let factory: Address;
@@ -3954,6 +3955,7 @@ export async function cmdDeployCode(flags: Flags) {
 }
 
 export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, unknown>) => void) {
+  const isResume = flags.resume !== undefined;
   beginPlanWarnings();
   reportCollectionArtwork(flags);
   const usage =
@@ -4061,7 +4063,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
 
   // --721c (opt-in ERC-721C): absent → zeroAddress, a plain ERC-721 exactly as before.
   const transferValidator = await resolveTransferValidatorFlag(flags, publicClient, dryRun);
-  const permanentWarnings = permanentChoiceWarnings({maxRoyaltyBps, transferValidator, standard: '721C'});
+  const permanentWarnings = isResume ? [] : permanentChoiceWarnings({maxRoyaltyBps, transferValidator, standard: '721C'});
   if (!dryRun) recordPlanWarnings(permanentWarnings); // a real run shows them in the --confirm text; the plan still carries them
 
   step('Trust anchor');
@@ -4503,7 +4505,6 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
   // it exists purely so `approvals`/`planSetupLegs` (and the dry-run prose) can report the REAL
   // transaction count before a deployer is even known, with zero risk of drifting from what
   // `preparedFor` below actually builds and sends.
-  const isResume = flags.resume !== undefined;
   if (!isResume) await primeGasSchedule();
   const setupBatchChainId = resolveChain(CHAIN).id;
   // Resume must size only the diff: an oversized schema that's already on-chain should not

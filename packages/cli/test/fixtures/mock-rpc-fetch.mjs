@@ -5,6 +5,9 @@
 const PREDICT_SELECTOR = '0x5414dff0'; // predictDeterministicAddress(bytes32)
 const CLONE_WORD = '0x' + '0'.repeat(62) + '22';
 const realFetch = globalThis.fetch;
+if (process.env.ABX_TEST_CONFIRM === '1') {
+  Object.defineProperty(process.stdin, 'isTTY', {value: true});
+}
 
 function answer(req) {
   const {id, method, params} = req;
@@ -25,7 +28,7 @@ function answer(req) {
 
 globalThis.fetch = async (input, init) => {
   const url = String(input?.url ?? input);
-  if (!url.startsWith('http://rpc.mock.invalid')) return realFetch(input, init);
+  if (new URL(url).origin !== 'http://rpc.mock.invalid') return realFetch(input, init);
   const body = JSON.parse(String(init?.body ?? '{}'));
   const out = Array.isArray(body) ? body.map(answer) : answer(body);
   return new Response(JSON.stringify(out), {status: 200, headers: {'content-type': 'application/json'}});

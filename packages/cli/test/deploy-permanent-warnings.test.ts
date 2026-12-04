@@ -32,15 +32,17 @@ const ROYALTY_WARNING = 'permanent: royalties can never be enabled on this colle
 // eslint-disable-next-line no-control-regex
 const stripAnsi = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, '');
 
-function run(args: string[]): Promise<{code: number; stdout: string; stderr: string}> {
+function run(args: string[], confirm = false): Promise<{code: number; stdout: string; stderr: string}> {
   const env: NodeJS.ProcessEnv = {...process.env, ABX_CHAIN: 'sepolia'};
   delete env.ABX_PUBLIC_BASE_URL;
   Object.assign(env, {HOME, XDG_CONFIG_HOME: resolve(HOME, '.config'), ABX_DEPLOYER_PK: '', ABX_NO_UPDATE_CHECK: '1', ABX_RPC_URLS_SEPOLIA: 'http://rpc.mock.invalid'});
+  if (confirm) env.ABX_TEST_CONFIRM = '1';
   return new Promise((res) => {
-    execFile(process.execPath, ['--import', 'tsx', '--import', MOCK_RPC, MAIN, ...args], {env, timeout: 60_000}, (err, stdout, stderr) => {
+    const child = execFile(process.execPath, ['--import', 'tsx', '--import', MOCK_RPC, MAIN, ...args], {env, timeout: 60_000}, (err, stdout, stderr) => {
       const code = err && typeof (err as {code?: number}).code === 'number' ? (err as {code: number}).code : err ? 1 : 0;
       res({code, stdout: stdout.trim(), stderr: stripAnsi(stderr)});
     });
+    if (confirm) child.stdin?.end('n\n');
   });
 }
 
@@ -100,3 +102,16 @@ for (const {lane, args, standard} of LANES) {
     assert.ok(!JSON.parse(stdout).plan.warnings.some((w: string) => w.includes('not enrolled')));
   });
 }
+
+test('staged image confirmation shows permanent warnings before any staging or deploy', async () => {
+  const file = resolve(tmpSeries(), '0.svg');
+  const {code, stdout, stderr} = await run([
+    'deploy', '--name', 'Example', '--symbol', 'EX', '--image', file, '--onchain-image',
+    '--for', FOR, '--sign', '--royalty-cap', '0', '--royalty-bps', '0', '--confirm',
+  ], true);
+  assert.equal(code, 1, stderr);
+  assert.match(stdout, /About to stage 1 image/);
+  assert.ok(stdout.includes(ROYALTY_WARNING));
+  assert.match(stdout, /ERC-721C not enrolled/);
+  assert.match(stderr, /aborted at --confirm/);
+});
