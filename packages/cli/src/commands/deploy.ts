@@ -2273,10 +2273,12 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
   // per token (`guardOnChainSize`, fired per file during staging/preview), because each token's
   // `tokenURI` assembles only its own content, so a 300-file collection of 5KB pieces reads fine.
   if (onchainImage) {
+    await primeGasSchedule();
     const totalBytes = slots.reduce((n, s) => n + statSync(joinPath(dirPath, s)).size, 0);
     if (totalBytes > ONCHAIN_PROJECT_SOFT_LIMIT) {
+      const {codeDepositGasPerByte} = gasPolicyForChain(resolveChain(CHAIN).id);
       warn(
-        `on-chain collection total is ${Math.round(totalBytes / 1024)}KB across ${slots.length} file(s) — on-chain costs ~200 gas/byte to WRITE, so this is expensive, not cheaper. ` +
+        `on-chain collection total is ${Math.round(totalBytes / 1024)}KB across ${slots.length} file(s) — code deposit costs ~${codeDepositGasPerByte.toLocaleString()} gas per stored byte. ` +
           `Past ~${Math.round(ONCHAIN_PROJECT_SOFT_LIMIT / 1024)}KB total, prefer off-chain: --backend arweave (pay-once, permanent) or a hosted resolver + IPFS. ` +
           `(Per-token readability is judged per file, not on this total.)`,
       );
@@ -2369,7 +2371,6 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
   // Settle every file's `abx_image_type` now, so an unstorable file is refused on the dry run and
   // before the first staging tx rather than midway through the batch.
   if (onchainImage) for (const {path} of tokenPaths) storedImageTypeFor(readFileSync(path), path);
-  if (onchainImage) await primeGasSchedule();
   const approvals = onchainImage
     ? tokenPaths.reduce((n, {path}) => {
         const plan = computeContentPlan(readFileSync(path), compress).plan;
@@ -3024,6 +3025,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
   const offchainImageOnchainJson = onChainUri && !onchainImage && directUrlBackend;
   const backend = (offchainImageOnchainJson || (!onChainUri && !onchainImage)) && !dryRun ? resolveBackend(opts) : undefined;
   const tokenPaths = slots.map((s, i) => ({tokenId: i, name: s, path: joinPath(dirPath, s)}));
+  if (onchainImage) await primeGasSchedule();
   // The render-gas gate on the dry run. Unlike the 721 Series twin this lane has no per-id
   // `previewImageStaging` line to hang it off, so without this an oversized edition would only be
   // refused once `buildFields` reached the first real staging call — i.e. after the chunk store was
@@ -3057,7 +3059,6 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
   // Settle every file's `abx_image_type` now, so an unstorable file is refused on the dry run and
   // before the first staging tx rather than midway through the batch.
   if (onchainImage) for (const {path} of tokenPaths) storedImageTypeFor(readFileSync(path), path);
-  if (onchainImage) await primeGasSchedule();
   const approvals = onchainImage
     ? tokenPaths.reduce((n, {path}) => {
         const plan = computeContentPlan(readFileSync(path), compress).plan;
@@ -3748,10 +3749,8 @@ export const DEPLOY_SERIES_EDITION_FLAGS = new Set<string>([...DEPLOY_SERIES_FLA
 
 /** One leg of a code-project setup multicall — enough to (a) estimate its own gas conservatively,
  *  (b) label an indivisible-leg refusal, and (c) let a batch rebuild `prepareCodeSetup`'s own
- *  labeling args after a leg group gets split. `calls` carries more than one entry only for a leg
- *  that must always land in the SAME transaction as its siblings (the dependency group, the
- *  on-chain-URI group) — see resume.ts's `planCoreLegs` for why those two ride as one atomic unit
- *  apiece; every other leg (a script chunk, a param schema, a reserve mint) is exactly one call. */
+ *  labeling args after a leg group gets split. URI wiring stays atomic. Dependency declarations
+ *  are grouped when they fit and can otherwise be batched in index order. */
 export interface SetupLeg {
   calls: Hex[];
   gas: number;
@@ -3759,6 +3758,7 @@ export interface SetupLeg {
   kind: 'chunk' | 'schema' | 'deps' | 'uri' | 'mint';
   chunkBytes?: number[];
   schemaKey?: string;
+  dependencyIndexes?: number[];
 }
 
 export const chunkSetupLeg = (index: number, hex: Hex, data: Hex, chainId?: number): SetupLeg => {
@@ -3786,9 +3786,22 @@ export function schemaSetupLeg(key: string, data: Hex, chainId?: number): SetupL
   }
   return {calls: [data], gas, label: `param schema '${key}'`, kind: 'schema', schemaKey: key};
 }
-export const depsSetupLeg = (calls: Hex[], chainId?: number): SetupLeg => ({
-  calls, gas: calls.length * setupLegGas('dependency', chainId), label: `${calls.length} dependency declaration(s)`, kind: 'deps',
-});
+const CODE_SETUP_TX_BASE_GAS = 21_000;
+
+export function depsSetupLegs(calls: Hex[], chainId?: number): SetupLeg[] {
+  if (calls.length === 0) return [];
+  const perCall = setupLegGas('dependency', chainId);
+  const gas = calls.length * perCall;
+  if (gas + CODE_SETUP_TX_BASE_GAS <= txGasBudgetForChain(chainId)) {
+    return [{calls, gas, label: `${calls.length} dependency declaration(s)`, kind: 'deps'}];
+  }
+  return calls.map((data) => {
+    const decoded = decodeFunctionData({abi: seriesCodeAbi, data});
+    const dependencyIndex = decoded.functionName === 'setDependency' ? Number(decoded.args[0]) : undefined;
+    const label = dependencyIndex === undefined ? 'dependency registry' : `dependency [${dependencyIndex}]`;
+    return {calls: [data], gas: perCall, label, kind: 'deps', dependencyIndexes: dependencyIndex === undefined ? [] : [dependencyIndex]};
+  });
+}
 export const uriSetupLeg = (calls: Hex[], chainId?: number): SetupLeg => ({
   calls, gas: calls.length * setupLegGas('onchainUri', chainId), label: 'on-chain URI wiring', kind: 'uri',
 });
@@ -3810,13 +3823,11 @@ export function coreSetupLegs(legs: SetupLegsCore, chainId?: number): {chunks: S
     chunks: legs.chunks.map((c) => chunkSetupLeg(c.index, c.hex, c.data, chainId)),
     config: [
       ...legs.schemas.map((s) => schemaSetupLeg(s.key, s.data, chainId)),
-      ...(legs.deps.calls.length ? [depsSetupLeg(legs.deps.calls, chainId)] : []),
+      ...depsSetupLegs(legs.deps.calls, chainId),
       ...(legs.uri.calls.length ? [uriSetupLeg(legs.uri.calls, chainId)] : []),
     ],
   };
 }
-
-const CODE_SETUP_TX_BASE_GAS = 21_000;
 
 /**
  * Split three ordered leg groups into gas-bounded batches — chunks, then config, then mints, NEVER
@@ -3867,7 +3878,9 @@ export function codeSetupTxsFromBatches(batches: SetupLeg[][], args: {contract: 
       chunkCount: batch.filter((l) => l.kind === 'chunk').length,
       chunkBytes: batch.filter((l) => l.kind === 'chunk').flatMap((l) => l.chunkBytes ?? []),
       schemaKeys: batch.filter((l) => l.kind === 'schema').map((l) => l.schemaKey as string),
-      deps: batch.some((l) => l.kind === 'deps') ? args.deps : [],
+      deps: batch.filter((leg) => leg.kind === 'deps').flatMap((leg) =>
+        leg.dependencyIndexes?.map((index) => args.deps[index]) ?? args.deps,
+      ),
       onchainUri: batch.some((l) => l.kind === 'uri'),
     }),
   );
@@ -5077,7 +5090,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
         }),
         config: [
           ...missingSchemaCalls.map((data, i) => schemaSetupLeg(plan.sending.schemaKeys[i], data, resumeChainId)),
-          ...(missingDepsCalls.length ? [depsSetupLeg(missingDepsCalls, resumeChainId)] : []),
+          ...depsSetupLegs(missingDepsCalls, resumeChainId),
           ...(missingUriCalls.length ? [uriSetupLeg(missingUriCalls, resumeChainId)] : []),
         ],
         mints: missingMintCalls.map((data) => mintSetupLeg(data, resumeChainId)),
@@ -5806,7 +5819,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
         chainId,
       ),
     ),
-    ...(depCallsForEdition.length ? [depsSetupLeg(depCallsForEdition, chainId)] : []),
+    ...depsSetupLegs(depCallsForEdition, chainId),
     ...(onchainUriLegs.length ? [uriSetupLeg(onchainUriLegs, chainId)] : []),
   ];
   // Reserve mints: one `mint(to, id, amount)` per premint id — the edition twin of the 721 lane's N

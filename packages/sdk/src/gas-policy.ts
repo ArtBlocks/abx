@@ -133,7 +133,7 @@ export async function probeGasSchedule(
   const timeout = new Promise<undefined>((resolve) => {
     timer = setTimeout(() => resolve(undefined), opts.timeoutMs ?? 5_000);
   });
-  const estimate = (n: number) => client.estimateGas({account: GAS_SCHEDULE_PROBE_ACCOUNT, data: createProbe(n)});
+  const estimate = async (n: number) => client.estimateGas({account: GAS_SCHEDULE_PROBE_ACCOUNT, data: createProbe(n)});
   try {
     const gas = await Promise.race([Promise.all([estimate(0), estimate(PROBE_BYTES)]).catch(() => undefined), timeout]);
     if (gas === undefined) return undefined;

@@ -35,7 +35,7 @@ import {
 import {
   chunkSetupLeg,
   schemaSetupLeg,
-  depsSetupLeg,
+  depsSetupLegs,
   uriSetupLeg,
   mintSetupLeg,
   planCodeSetupBatches,
@@ -104,7 +104,7 @@ test('planCodeSetupBatches: a large script (60KB / 3 chunks) splits into MULTIPL
 test('planCodeSetupBatches: chunks, config, and mints never share a batch once a split is needed — mints strictly last', () => {
   // Oversized chunks force a split; a cheap schema/dep/uri config leg and a mint leg ride along.
   const chunks = [0, 1, 2].map((i) => chunkSetupLeg(i, hexOfBytes(22_000), toHex(new Uint8Array([i]))));
-  const config = [schemaSetupLeg('palette', '0xaa'), depsSetupLeg(['0xbb', '0xcc']), uriSetupLeg(['0xdd', '0xee'])];
+  const config = [schemaSetupLeg('palette', '0xaa'), ...depsSetupLegs(['0xbb', '0xcc']), uriSetupLeg(['0xdd', '0xee'])];
   const mints = [mintSetupLeg('0xf1'), mintSetupLeg('0xf2'), mintSetupLeg('0xf3')];
   const batches = planCodeSetupBatches({chunks, config, mints});
   assert.ok(batches.length > 1, 'the oversized chunks force a split');
@@ -202,6 +202,20 @@ test('Sepolia splits schema-heavy setup in order and refuses a single schema abo
   }
   const tooLarge = schemaSetupLeg('oversized', schemaCall(`oversized:Select[${choices(535)}]:Creator`), CHAIN_ID);
   assert.throws(() => plan([tooLarge]), /param schema 'oversized'.*exceeds.*eth_estimateGas ceiling.*fewer\/shorter Select options/);
+});
+
+test('Sepolia splits large dependency sets in index order and labels each transaction', () => {
+  const deps = Array.from({length: 200}, (_, index) => `dependency-${index}`);
+  const calls = deps.map((_, index) => encodeFunctionData({
+    abi: seriesCodeAbi, functionName: 'setDependency', args: [BigInt(index), 0, encodeTag('library')],
+  }));
+  calls.push(encodeFunctionData({abi: seriesCodeAbi, functionName: 'setDependencyRegistry', args: [CONTRACT]}));
+  const config = depsSetupLegs(calls, CHAIN_ID);
+  const batches = planCodeSetupBatches({chunks: [], config, mints: []}, {chainId: CHAIN_ID});
+  assert.equal(batches.length, 2);
+  assert.deepEqual(batches.flatMap((batch) => batch.flatMap((leg) => leg.calls)), calls);
+  const txs = codeSetupTxsFromBatches(batches, {contract: CONTRACT, chainId: CHAIN_ID, deps});
+  assert.equal(txs.map((tx) => tx.fields?.dependencies).join(','), deps.join(','));
 });
 
 test('Sepolia previews split schema-heavy 721 and edition deploys, and resume prices only missing schemas', async (t) => {
