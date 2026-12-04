@@ -411,3 +411,12 @@ test('a url-template collection image keeps the representative token (it is a pe
   assert.equal(json.image, 'https://cdn/x/0.png');
   assert.equal(provOf(json, 'image').source, 'url-template');
 });
+
+test('content-addressed collection image directories use a representative token', async () => {
+  for (const [representation, locator] of [[R.ipfs, 'ipfs://cid'], [R.arweave, 'ar://txid']] as const) {
+    const state = project([field('image', representation, `${locator}/{id}.png`)], {tokens: [token('17')]});
+    const json = await buildContractMetadata(client, state, 'http://node', 11155111);
+    assert.ok(json.image?.endsWith('/17.png'));
+    assert.equal(provOf(json, 'image').source, representation);
+  }
+});

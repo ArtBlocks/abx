@@ -569,7 +569,7 @@ async function resolveImage(
  *  - `ipfs`/`arweave` → the collection's preferred gateway; `url` → the on-chain locator verbatim.
  *  - `keccak256`/`sha256` → a durable locator when one is known, else the data route (custody).
  *  - `url-template` is a per-token directory, not one collection image → `null` (representative).
- *    So is a locator that names nothing.
+ *    Content-addressed locators with a token placeholder also fall back to the representative.
  */
 async function resolveCollectionImage(
   state: ProjectState,
@@ -586,6 +586,7 @@ async function resolveCollectionImage(
     return {url: dataRoute, prov: onChainProv(F.image, rep)};
   }
   if (rep === R.ipfs || rep === R.arweave) {
+    if (inlineText(entry).includes('{id}')) return null;
     const wrapped = gatewayFieldUrl(entry, projectGateways(state));
     if (wrapped === null) return null;
     return {
