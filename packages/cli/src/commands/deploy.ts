@@ -3814,10 +3814,8 @@ function factoryGasHeuristic(chainId: number, fieldBytes: number, foldedMints = 
 }
 
 /** `SetupLegsCore` (resume.ts's id-agnostic four leg groups, shared by both 721 and EditionCode) →
- *  the gas-batching shape above — schemas individually (resume diffs them per-key too), deps and
- *  on-chain-URI as one atomic leg apiece (resume diffs them as one group too — see resume.ts's
- *  `planCoreLegs`). Mints are NOT included here: their shape differs by lane (721 whole-total vs
- *  EditionCode per-id vs a `--resume` shortfall) — every caller builds its own mint legs. */
+ *  the gas-batching shape above. Schemas are individual and URI wiring stays atomic.
+ *  Dependencies can split in index order. Each caller handles its own mint legs. */
 export function coreSetupLegs(legs: SetupLegsCore, chainId?: number): {chunks: SetupLeg[]; config: SetupLeg[]} {
   return {
     chunks: legs.chunks.map((c) => chunkSetupLeg(c.index, c.hex, c.data, chainId)),
