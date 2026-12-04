@@ -29,6 +29,14 @@ Use the current CLI and refresh its installed skill after upgrading. During a pr
 older providers retain their sponsored-only behavior; recognition by the CLI does not enable a
 network or payment mode for an account.
 
+Human-readable creator-wallet dry runs for `deploy`, `deploy-series`, `deploy-code` (including
+`--resume`), and `deploy-contract` show the remaining sponsorship budget for an eligible target
+network in USD, with the service's UTC check time. Chains in a shared budget group draw from the
+same balance. The preview shows `$0.00` for a known empty balance and `unknown` when the snapshot is
+missing, invalid, at least 24 hours old, or has no balance for the target network. The service
+rechecks the budget on submit if sponsorship is used. Funded self-paid transactions use the
+wallet's funds. Structured collection deploy plans expose the reading in `plan.sponsorshipBudget`.
+
 When self-payment is unavailable, native-value calls report that restriction before checking funds.
 Funding the wallet enables self-payment only after the provider enables it on that network.
 

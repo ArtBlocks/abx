@@ -4,6 +4,40 @@ import {CreatorApiClient, CreatorApiError, CreatorSponsorshipBudgetError} from '
 
 const address = '0x1111111111111111111111111111111111111111' as const;
 
+test('account parses an optional timestamped budget independently of wallet capabilities', async () => {
+  const checkedAt = '2026-12-04T20:01:00Z';
+  const balances = [{chainIds: [8453, 42161], remainingMicros: 0}, {chainIds: [84532], remainingMicros: 1_250_001}];
+  const account = async (sponsorshipBudget: unknown) => new CreatorApiClient({
+    baseUrl: 'https://api.example',
+    token: 'api-key',
+    fetchImpl: async () => Response.json({
+      accountId: 'account-1',
+      wallet: {address, provider: 'privy', providerAppId: 'app-1'},
+      capabilities: {wallet: true, sponsorship: true, sponsoredChains: [8453], sponsorshipBudget: true},
+      sponsorshipBudget,
+    }),
+  }).account();
+  assert.deepEqual((await account({checkedAt, balances})).sponsorshipBudget, {checkedAt, balances});
+  for (const bad of [
+    undefined, null, true,
+    {checkedAt: '2026-02-30T20:01:00Z', balances},
+    {checkedAt: '2026-12-04T20:01:00', balances},
+    {checkedAt, balances: null},
+    ...[-1, 0.5, Number.MAX_SAFE_INTEGER + 1, '0'].map((remainingMicros) => ({
+      checkedAt, balances: [{chainIds: [8453], remainingMicros}],
+    })),
+    ...[[], ['8453'], [0], [8453, 8453]].map((chainIds) => ({
+      checkedAt, balances: [{chainIds, remainingMicros: 0}],
+    })),
+    {checkedAt, balances: [...balances, {chainIds: [42161], remainingMicros: 1}]},
+  ]) {
+    const result = await account(bad);
+    assert.equal(result.wallet?.address, address);
+    assert.equal(result.capabilities.sponsorshipBudget, true);
+    assert.ok(!('sponsorshipBudget' in result));
+  }
+});
+
 test('account and provision calls carry only the services API key and parse the public wallet config', async () => {
   const requests: Array<{url: string; init?: RequestInit}> = [];
   const fetchImpl = async (url: string | URL | Request, init?: RequestInit) => {

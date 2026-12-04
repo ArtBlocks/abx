@@ -69,16 +69,25 @@ export async function sponsoredPreviewAddress(
   chainKey: string,
   options: {env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch} = {},
 ): Promise<Address> {
-  return sponsoredWalletAddress(chainKey, {...options, provision: false});
+  return (await sponsoredPreviewAccount(chainKey, options)).wallet.address;
 }
 
-/** Resolve the account-bound creator wallet for a transaction plan. Real sponsored sends may
- * provision the stable wallet just as `openSponsoredSession` does; dry runs call the wrapper above
- * and remain strictly read-only. */
-export async function sponsoredWalletAddress(
-  chainKey: string,
-  options: {env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; provision?: boolean; requireSponsorshipBudget?: boolean} = {},
-): Promise<Address> {
+type WalletOptions = {env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; provision?: boolean; requireSponsorshipBudget?: boolean};
+type BoundCreatorAccount = CreatorAccount & {wallet: NonNullable<CreatorAccount['wallet']>};
+
+/** Read the validated signer and its account-scoped allowances together. Never provisions a wallet. */
+export function sponsoredPreviewAccount(
+  chainKey: string, options: Pick<WalletOptions, 'env' | 'fetchImpl'> = {},
+): Promise<BoundCreatorAccount> {
+  return resolveWalletAccount(chainKey, {...options, provision: false});
+}
+
+/** A real send can provision the wallet. Existing address-only callers need no account details. */
+export async function sponsoredWalletAddress(chainKey: string, options: WalletOptions = {}): Promise<Address> {
+  return (await resolveWalletAccount(chainKey, options)).wallet.address;
+}
+
+async function resolveWalletAccount(chainKey: string, options: WalletOptions): Promise<BoundCreatorAccount> {
   const env = options.env ?? process.env;
   const chain = resolveChain(chainKey);
   assertSponsorConfiguredWithEnv(chainKey, env);
@@ -106,7 +115,7 @@ export async function sponsoredWalletAddress(
     throw new Error(`ABX creator-wallet payment is not enabled for ${chain.name} on this account.`);
   }
   if (options.requireSponsorshipBudget) assertBudgetedSponsorship(account, chain.id);
-  return account.wallet.address;
+  return {...account, wallet: account.wallet};
 }
 
 export interface SponsoredReceipt {
