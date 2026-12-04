@@ -1,3 +1,4 @@
+import type {DeployPlan} from './deploy-plan.js';
 import {readCreatorAccountToken} from '@artblocks/abx-creator-wallet';
 /**
  * The CLI's one risk gate for a write — the choke point every signing path (owner-op or deploy)
@@ -384,6 +385,8 @@ async function simulateDryRun(
 
 export interface GatedSendOptions {
   chainKey: string;
+  /** An authenticated budget reading already obtained by the caller for this deploy preview. */
+  sponsorshipBudget?: DeployPlan['sponsorshipBudget'];
   /** The address that must sign (onlyOwner / token holder) — shown to the human, guards the hot
    *  lane, and (when set) printed on the dry-run preview. */
   expectedSigner?: Address;
@@ -432,6 +435,7 @@ export async function gatedSend(provider: TxProvider, flags: Flags, opts: GatedS
         sent: false,
         lane,
         paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+        ...(opts.sponsorshipBudget !== undefined ? {sponsorshipBudget: opts.sponsorshipBudget} : {}),
         expectedSigner: expectedSigner ?? null,
         transaction: prepared,
         // `transaction.gasFloor` (when present) is a PROVEN MINIMUM used to detect an implausible
