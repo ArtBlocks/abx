@@ -16,4 +16,18 @@ test('contentTypeFromPath: known extensions map, case-insensitively', () => {
 test('contentTypeFromPath: no extension or an unknown one → the honest floor', () => {
   assert.equal(contentTypeFromPath('QmNoExtension'), 'application/octet-stream');
   assert.equal(contentTypeFromPath('archive.rar'), 'application/octet-stream');
+  assert.equal(contentTypeFromPath('ipfs://QmDir/png'), 'application/octet-stream');
+  assert.equal(contentTypeFromPath('ipfs://QmDir/v1.2/readme'), 'application/octet-stream');
+});
+
+test('contentTypeFromPath: a URL query or fragment does not hide the extension', () => {
+  assert.equal(contentTypeFromPath('https://cdn.example/art.png?v=2'), 'image/png');
+  assert.equal(contentTypeFromPath('https://host/coa.pdf#page=2'), 'application/pdf');
+  assert.equal(contentTypeFromPath('https://host/render/1.json?w=1200#x'), 'application/json');
+});
+
+test('contentTypeFromPath: a local path keeps `?` and `#` in the file name', () => {
+  assert.equal(contentTypeFromPath('/art/edition#1.png'), 'image/png');
+  assert.equal(contentTypeFromPath('C:\\art.v2\\master.tiff'), 'image/tiff');
+  assert.equal(contentTypeFromPath('C:\\art.v2\\notes'), 'application/octet-stream');
 });
