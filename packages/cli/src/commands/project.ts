@@ -175,6 +175,7 @@ export async function cmdPredict(flags: Flags) {
   const guard = saltGuard(salt);
   const clone = await predictClone(publicClient, {factory, salt});
   console.log(`\n  ${bold('predicted address')}  ${g(clone)} ${dim(`(${lane.cmd} lane${isEdition ? ', edition' : ''})`)}`);
+  info(`factory ${factory}`);
   info(`salt   ${salt}`);
   info(guard === zeroAddress ? 'guard  permissionless — anyone may deploy this salt' : `guard  reserved to ${guard} (only this signer can deploy it)`);
   const copiesFlag = isEdition ? ` --copies ${editionSize === 0n ? 'open' : editionSize!.toString()}` : '';

@@ -965,7 +965,7 @@ const COMMAND_HELP: Record<string, string> = {
     ${g('--json')}               the same facts as data (uncoloured, untruncated) — the machine path; narration moves to stderr.
     ${dim('state = what the CHAIN says. For who is SERVING it and how fresh that is, see `abx status`.')}`,
   predict: `
-  ${bold('abx predict')} ${dim('— pre-compute a deploy address (read-only).')}
+  ${bold('abx predict')} ${dim('— show a predicted deploy address and the factory used (read-only).')}
     --salt 0x..<64hex>    a fixed / vanity salt   --for 0x..   reserve to a deployer   --factory 0x..
     ${g('--copies <n|open>')}    ${dim('same flag as the deploy commands — predicts against the EDITION factory instead (OneOfOneEditionFactory /')}
                           ${dim('EditionImageFactory / EditionCodeFactory, chosen by --dir/--script exactly like the 721 lane picks Series/SeriesCode).')}`,
