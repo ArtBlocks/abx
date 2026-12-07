@@ -1340,7 +1340,8 @@ const COMMAND_HELP: Record<string, string> = {
     ${g('--kind <bug|friction|gap|confusion|praise|other>')} ${g('--summary "…"')}   required for every report
     ${g('--severity <blocker|major|minor>')}  ${g('--via <agent|human>')}   optional closed fields; also --detail and --context
     ${g('--remote <name|url>')}     route feedback to that remote-service provider instead; use --component, not --area
-    ${g('--mine')}                  list reports visible to your key at this target [--kind] [--area|--component] [--limit]
+    ${g('--mine')}                  list your reports with their status when available [--kind] [--area|--component] [--limit]
+                            add ${g('--json')} for the full report, including any status note
     ${g('--yes')}                   send the exact preview. Without it, no report content is transmitted.
     ${dim('Files: --detail-file <path> · --context-file <json>. Never include keys, env contents, keyed RPC URLs, or private source.')}
     ${dim('An agent must obtain human approval before transmission. Core uses https://services.abx.io/abx/feedback + ABX_SERVICES_API_KEY;')}

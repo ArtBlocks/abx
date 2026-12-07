@@ -144,3 +144,33 @@ test('provider feedback trusts the advertised interface, discovers publicly, and
     console.log = originalLog;
   }
 });
+
+test('feedback list displays known statuses and preserves the full report in JSON', async () => {
+  const output: string[] = [];
+  const feedback = [
+    {id: 'fb-fixed', kind: 'bug', status: 'fixed', summary: 'example fix', statusNote: 'available in the latest release'},
+    {id: 'fb-old', kind: 'bug', summary: 'older response'},
+    {id: 'fb-provider', kind: 'gap', status: 'custom-provider-status', summary: 'provider response'},
+  ];
+  const fetch = globalThis.fetch;
+  const log = console.log;
+  globalThis.fetch = async (url) => {
+    assert.equal(String(url), 'https://services.abx.io/abx/feedback/mine');
+    return Response.json({feedback});
+  };
+  console.log = (...args: unknown[]) => output.push(args.map(String).join(' '));
+  try {
+    const flags = {mine: 'true', 'remote-token': 'test-feedback-key'};
+    await cmdFeedback(flags);
+    assert.match(output.join('\n'), /fb-fixed\s+bug\s+\[fixed\]\s+example fix/);
+    assert.match(output.join('\n'), /fb-old\s+bug\s+older response/);
+    assert.match(output.join('\n'), /fb-provider\s+gap\s+provider response/);
+    assert.doesNotMatch(output.join('\n'), /custom-provider-status|available in the latest release/);
+    output.length = 0;
+    await cmdFeedback({...flags, json: 'true'});
+    assert.deepEqual(JSON.parse(output.join('\n')), {target: 'abx', feedback});
+  } finally {
+    globalThis.fetch = fetch;
+    console.log = log;
+  }
+});

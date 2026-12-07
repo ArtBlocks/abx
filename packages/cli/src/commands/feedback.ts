@@ -21,6 +21,8 @@ import {
 } from '../remote.js';
 import {readCliVersion} from '../update-check.js';
 
+const feedbackStatuses = new Set(['new', 'triaged', 'fixed', 'wontfix']);
+
 interface FeedbackTarget {
   kind: 'abx' | 'service';
   label: string;
@@ -142,7 +144,11 @@ export async function cmdFeedback(flags: Flags): Promise<void> {
     if (json) console.log(JSON.stringify({target: target.kind, feedback: rows}, null, 2));
     else {
       console.log(`\n  ${bold(`${target.label} feedback`)}  ${dim(`${rows.length} report(s)`)}`);
-      for (const row of rows) console.log(`    ${row.id}  ${row.kind}  ${row.summary}`);
+      for (const row of rows) {
+        const value = 'status' in row ? row.status : undefined;
+        const status = typeof value === 'string' && feedbackStatuses.has(value) ? `  [${value}]` : '';
+        console.log(`    ${row.id}  ${row.kind}${status}  ${row.summary}`);
+      }
       console.log('');
     }
     return;
