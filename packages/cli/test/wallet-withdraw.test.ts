@@ -124,6 +124,15 @@ test('withdraw --dry-run quotes payer, funds required, and fee cap without sendi
   assert.match(text, /nothing was signed or sent/);
 });
 
+test('withdraw checks value plus fees before requesting signing access', async () => {
+  const {deps, calls} = fakeDeps({balance: ETH / 2n + 1n});
+  await assert.rejects(
+    quiet(() => walletWithdraw({to: dest, amount: '0.5'}, 'sepolia', deps)),
+    /for value plus fees/,
+  );
+  assert.equal(calls.sends.length, 0);
+});
+
 test('withdraw refuses a balance that does not exceed the amount, before quoting or signing', async () => {
   const {deps, calls} = fakeDeps({balance: ETH / 2n});
   await assert.rejects(quiet(() => walletWithdraw({to: dest, amount: '0.5'}, 'sepolia', deps)), /Fund the creator wallet/);

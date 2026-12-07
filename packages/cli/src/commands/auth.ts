@@ -285,7 +285,7 @@ const defaultWithdrawDeps: WithdrawDeps = {
  * `abx auth wallet withdraw`: send native ETH out of the creator wallet. Nothing new signs here: the
  * transfer goes through the same creator-wallet lane every other creator-wallet write uses, so the
  * payer choice, fee ceilings (and Base's L1 reserve), intent printing, and `abx auth operation`
- * recovery are the existing ones. Every refusal happens before the agent-grant prompt.
+ * recovery are the existing ones. Check the initial fee quote before requesting an agent grant.
  */
 export async function walletWithdraw(flags: Flags, chainKey: string, deps: WithdrawDeps = defaultWithdrawDeps): Promise<void> {
   refuseStrayFlags(flags, AUTH_WALLET_WITHDRAW_FLAGS, 'auth wallet withdraw')
@@ -314,8 +314,9 @@ export async function walletWithdraw(flags: Flags, chainKey: string, deps: Withd
     }
     const tx = buildWithdrawTx(request, chain.name)
     const client = deps.publicClient(chainKey)
-    // Balance must exceed the amount before anything is quoted or a grant is requested.
     await preflightCreatorPayment(client, account, tx)
+    const gas = await pinGas(client, { from, to: tx.to, data: tx.data, value: tx.value })
+    const payment = await quoteCreatorPayment(client, account, tx, gas)
     const base = {
       schemaVersion: 1,
       command: 'auth wallet withdraw',
@@ -328,8 +329,6 @@ export async function walletWithdraw(flags: Flags, chainKey: string, deps: Withd
     }
 
     if (dryRun) {
-      const gas = await pinGas(client, { from, to: tx.to, data: tx.data, value: tx.value })
-      const payment = await quoteCreatorPayment(client, account, tx, gas)
       console.log(`\n  ${bold(tx.summary)} ${dim('(dry run)')}`)
       info(`from       ${from}`)
       info(`to         ${request.to}`)
