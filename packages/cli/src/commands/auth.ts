@@ -174,11 +174,12 @@ export const AUTH_HELP = `
     ${dim('(or the named remote\'s token variable), and never prints it. .env must be Git-ignored and must not be tracked.')}
     ${dim('The stored key remains valid until revoked; reuse it across normal tasks and agent sessions.')}
 
-  ${bold('abx auth logout')} [<remote-name>] ${dim('— revoke the current API key, then remove its matching .env entry')}
+  ${bold('abx auth logout')} [<remote-name>] ${dim('— revoke the current API key, then remove the matching saved key')}
     ${g('abx auth logout')}            first-party ABX Services (default)
     ${g('abx auth logout <name>')}     another named remote with OAuth revocation discovery
     ${g('--remote <name>')}            equivalent target spelling for agent workflows
     ${dim('Use for teardown, compromise, rotation, or cleanup—not after each task. Remote revocation happens before local removal.')}
+    ${dim('Revoke creator-wallet grants separately in the browser. Find the URL with abx auth access.')}
 
   ${bold('abx auth keys')} [<remote-name>] ${dim('— list active key metadata for this account')}
     ${g('abx auth keys')}              show key ids, labels, creation times, and the current key

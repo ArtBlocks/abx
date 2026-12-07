@@ -18,6 +18,7 @@ test('auth access prints the shared grants URL and browser action, read-only', a
   assert.match(out, /Sign in to review or revoke creator-wallet grants/);
   assert.match(out, /remain valid for up to 15 minutes/);
   assert.match(out, /abx auth keys/);
-  assert.match(AUTH_HELP, /abx auth access/);
+  assert.match(AUTH_HELP, /revoke the current API key/);
+  assert.match(AUTH_HELP, /Revoke creator-wallet grants separately in the browser\. Find the URL with abx auth access\./);
   await assert.rejects(cmdAuth(['access', 'extra'], {}), /usage: abx auth access/);
 });

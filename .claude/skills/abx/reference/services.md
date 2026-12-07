@@ -64,9 +64,10 @@ abx auth logout <name>   # another OAuth-capable named remote
 ```
 
 Logout discovers the provider's RFC 7009 endpoint, revokes the current key, and only then removes the
-matching `.env` assignment. If the key came from a shell or another environment source, the CLI
-revokes it and tells the human where it still needs to be unset. A repeated logout with no active
-local credential is safe.
+matching saved key. If the key came from a shell or another environment source, the CLI revokes
+it and tells the human where it still needs to be unset. A repeated logout with no active
+local credential is safe. For a creator-wallet grant, run `abx auth access` and direct the human
+to revoke the grant in the browser.
 
 An account may have up to five active keys. The service stores hashes, so it can list key metadata
 but cannot recover a lost secret. Use `abx auth keys` to inspect active keys and
