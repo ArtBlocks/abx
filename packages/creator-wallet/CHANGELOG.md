@@ -1,5 +1,12 @@
 # @artblocks/abx-creator-wallet
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [1ae460c]
+  - @artblocks/abx-sdk@0.11.1
+
 ## 0.2.0
 
 ### Minor Changes
