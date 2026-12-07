@@ -1333,7 +1333,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
     info(`royalty ${royaltyBps / 100}% → ${deployer}${flags['royalty-bps'] ? '' : dim('  (default 5%)')}`);
     info(`royalty cap ${maxRoyaltyBps / 100}%${flags['royalty-cap'] !== undefined ? '' : maxRoyaltyBps > 1000 ? dim('  (auto-raised to fit the royalty)') : dim('  (default 10%)')} ${dim('— reduce-only ceiling; lower later with `abx set-royalty-cap`')}`);
     permanentWarnings.forEach(warn);
-    info(`burnable ${burnable ? `yes ${dim('— holders may burn their own token')}` : `no ${dim('(no token can be destroyed)')}`}`);
+    printBurnablePreview(burnable);
     info(contentNote);
     info(`tokenURI base   ${params.tokenURIBase || dim('(empty — resolves on-chain via the renderer)')}`);
     // Same reasoning as above: this line derives token #0's URL from `predicted`, so it's only an
@@ -1968,7 +1968,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
     info(`royalty ${royaltyBps / 100}% → ${deployer}${flags['royalty-bps'] ? '' : dim('  (default 5%)')}`);
     info(`royalty cap ${maxRoyaltyBps / 100}%${flags['royalty-cap'] !== undefined ? '' : maxRoyaltyBps > 1000 ? dim('  (auto-raised to fit the royalty)') : dim('  (default 10%)')} ${dim('— reduce-only ceiling; lower later with `abx set-royalty-cap`')}`);
     permanentWarnings.forEach(warn);
-    info(`burnable ${burnable ? `yes ${dim('— holders may burn their own token')}` : `no ${dim('(no token can be destroyed)')}`}`);
+    printBurnablePreview(burnable);
     info(contentNote);
     info(`tokenURI base   ${params.tokenURIBase || dim('(empty — resolves on-chain via the renderer)')}`);
     info(`contractURI base ${params.contractURIBase || dim('(empty — resolves on-chain via the renderer)')}`);
@@ -2583,7 +2583,8 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
     // DIFFERENT one, so only print the address when --salt pinned it (see the block after the
     // readout for the no-salt case).
     if (explicitSalt) info(`deterministic address: ${predicted}`);
-    info(`name "${name}" · symbol ${symbol} · size ${count} · royalty ${royaltyBps / 100}% · cap ${maxRoyaltyBps / 100}%${burnable ? ' · burnable' : ''}`);
+    info(`name "${name}" · symbol ${symbol} · size ${count} · royalty ${royaltyBps / 100}% · cap ${maxRoyaltyBps / 100}%`);
+    printBurnablePreview(burnable);
     permanentWarnings.forEach(warn);
     authorshipReadout(flags).forEach((line) => info(line));
     info(`mint: ${mintCount > 0 ? `${mintCount} token(s) in order → ${deployer} at deploy` : 'deferred (mint later / external minter)'}`);
@@ -3260,7 +3261,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
     info(`royalty ${royaltyBps / 100}% → ${deployer}${flags['royalty-bps'] ? '' : dim('  (default 5%)')}`);
     info(`royalty cap ${maxRoyaltyBps / 100}%${flags['royalty-cap'] !== undefined ? '' : maxRoyaltyBps > 1000 ? dim('  (auto-raised to fit the royalty)') : dim('  (default 10%)')} ${dim('— reduce-only ceiling; lower later with `abx set-royalty-cap`')}`);
     permanentWarnings.forEach(warn);
-    info(`burnable ${burnable ? `yes ${dim('— holders may burn their own token')}` : `no ${dim('(no token can be destroyed)')}`}`);
+    printBurnablePreview(burnable);
     info(`tokenURI base   ${params.tokenURIBase || dim('(empty — resolves on-chain via the renderer)')}`);
     info(`mint: ${effectiveMintCount > 0 ? `${effectiveMintCount} id(s) × ${mintAmount} cop${mintAmount === 1n ? 'y' : 'ies'} → ${deployer} at deploy` : 'deferred'}`);
     if (minter !== zeroAddress) info(`minter  ${minter}`);
@@ -4721,7 +4722,8 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     if (deployer) info(`deployer ${deployer}`);
     else info(`deployer: ${dim('not set')} — pass ${bold('--for 0x..')} (or set a signing key) to preview the exact deterministic address; the plan below is otherwise deployer-independent.`);
     if (shownAddr) info(`deterministic address: ${shownAddr}`);
-    info(`name "${name}" · symbol ${symbol} · max ${max}${maxProvided ? '' : ' ⚠ default — set --max N'} · royalty ${royaltyBps / 100}%${royaltyProvided ? '' : ' ⚠ default — set --royalty-bps N'} · cap ${maxRoyaltyBps / 100}%${burnable ? ' · burnable' : ''}`);
+    info(`name "${name}" · symbol ${symbol} · max ${max}${maxProvided ? '' : ' ⚠ default — set --max N'} · royalty ${royaltyBps / 100}%${royaltyProvided ? '' : ' ⚠ default — set --royalty-bps N'} · cap ${maxRoyaltyBps / 100}%`);
+    printBurnablePreview(burnable);
     permanentWarnings.forEach(warn);
     if (!flags.description) warn(`no --description — the on-chain metadata ships with no description (the one creators most often forget). Add --description "…" or deploy bare.`);
     info(`content: ${contentSummary}`);
@@ -6015,7 +6017,8 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
     if (deployer) info(`deployer ${deployer}`);
     else info(`deployer: ${dim('not set')} — pass ${bold('--for 0x..')} to preview the exact deterministic address.`);
     if (shownAddr) info(`deterministic address: ${shownAddr}`);
-    info(`name "${name}" · symbol ${symbol} · max ${max} id(s) · royalty ${royaltyBps / 100}% · cap ${maxRoyaltyBps / 100}%${burnable ? ' · burnable' : ''}`);
+    info(`name "${name}" · symbol ${symbol} · max ${max} id(s) · royalty ${royaltyBps / 100}% · cap ${maxRoyaltyBps / 100}%`);
+    printBurnablePreview(burnable);
     permanentWarnings.forEach(warn);
     info(`content: ${contentSummary}`);
     printSeedSourcePlan(seedSource, chainId);
@@ -6229,6 +6232,11 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
   if (dirUpload?.backend.id === 'arweave') {
     console.log(`\n  ${c.orange}⚠${c.reset} ${bold('Arweave upload propagates with a delay.')} ${dim('Turbo settles the bundle over minutes (sometimes longer); until then the gateway 404s, so the live view and a render will fail. A render run now correctly reports the content is not servable yet and stores NOTHING (not a garbage 404 thumbnail) — this is expected. Re-run the render once the content is live (the effects service will pick it up on its next sweep).')}`);
   }
+}
+
+function printBurnablePreview(burnable: boolean): void {
+  const detail = burnable ? 'permanent, holders can burn their own tokens' : 'permanent, enable with --burnable';
+  info(`burnable ${burnable ? 'yes' : 'no'} ${dim(`(${detail})`)}`);
 }
 
 /**
