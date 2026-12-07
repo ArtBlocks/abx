@@ -587,7 +587,7 @@ const COMMAND_HELP: Record<string, string> = {
     --description-onchain   store the description ON-CHAIN (durable, reconstructable from chain alone)
     --creator "<s>" · --license "<s>"   authorship + rights, ON-CHAIN collection fields served in contractURI (also --display-notes, --creator-links)
     --banner-image <uri> · --featured-image <uri>   collection artwork URL fields; preserve token images
-    --traits "K=V; K2=V2"   real OpenSea traits (the marketplace trait array)   --attributes <file.json>   (array or {name: value} map)
+    --traits "K=V; K2=V2"   real OpenSea traits (numbers inferred; 20-byte 0x addresses stay exact strings)   --attributes <file.json>   (array or {name: value} map)
     --traits-onchain        store traits ON-CHAIN (inline JSON, lockable); else off-chain operator metadata (editable via ${g('abx add --traits')})
     ${g('--onchain-uri')}         resolve tokenURI/contractURI FULLY ON-CHAIN (renderer assembles JSON from fields;
                             a small SVG is inlined in the single deploy tx, description on-chain) — self-resolving, no server
