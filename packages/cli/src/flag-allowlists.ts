@@ -70,6 +70,10 @@ export const REMOTE = ['remote', 'remote-token'] as const;
 
 const set = (...groups: ReadonlyArray<readonly string[]>): ReadonlySet<string> => new Set(groups.flat());
 
+/** `abx auth wallet withdraw`: the only creator-wallet send outside deploy/mint flows. No lane flags:
+ *  it always uses the creator wallet. The network comes from ABX_CHAIN like every other command. */
+export const AUTH_WALLET_WITHDRAW_FLAGS = set(['to', 'amount', 'dry-run', 'json', 'yes', 'remote']);
+
 /**
  * Command → accepted flags. Keys are the dispatch names in `main.ts`; a two-word command is keyed by
  * `"<cmd> <sub>"` (e.g. `"storage upload"`) and falls back to the bare command when no subcommand row
@@ -132,7 +136,9 @@ export const COMMAND_FLAGS: Record<string, ReadonlySet<string>> = {
   'auth logout': set(['remote']),
   'auth keys': set(['remote']),
   'auth revoke-key': set(['remote']),
-  'auth wallet': set([]),
+  // Rows are keyed by two words, so `auth wallet withdraw` is checked under this row; withdraw itself
+  // also refuses anything outside AUTH_WALLET_WITHDRAW_FLAGS because it moves funds.
+  'auth wallet': AUTH_WALLET_WITHDRAW_FLAGS,
   'auth operation': set([]),
   'auth access': set([]),
 

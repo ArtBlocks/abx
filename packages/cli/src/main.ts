@@ -1422,6 +1422,7 @@ function help() {
     ${g('abx auth logout')}          revoke the current ABX Services key, then remove it from .env
     ${g('abx auth access')}          show the browser URL to manage or revoke agent access
     ${g('abx auth wallet')}          provision or show this account's stable creator wallet
+                            ${g('withdraw --to <addr> --amount <eth>')} sends native ETH out of it (${g('--dry-run')} to preview)
     ${g('abx feedback')}            preview/file core ABX feedback; ${g('--remote <provider>')} switches target (no report sends without --yes)
     ${g('abx index')} [<address>]   re-index from chain (incremental by default; ${g('--full')} forces a replay from deploy)
     ${g('abx verify')} <addr>       re-hash served bytes vs the on-chain commitment (no resolver needed; ${g('abx add')} it locally first)

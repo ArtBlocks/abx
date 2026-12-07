@@ -122,6 +122,11 @@ Otherwise, eligible zero-value calls use sponsorship. Non-zero native value alwa
 funds for value plus fees. Balances belong to each network; never infer funding from another chain
 or from ERC-20 balances. Older providers retain sponsored-only behavior until they advertise self-payment.
 
+For native ETH withdrawals, use `abx auth wallet withdraw --to <address> --amount <eth> --dry-run`
+on the intended `ABX_CHAIN`. Check the provider's self-payment capability, the destination, amount,
+and total with fees. Obtain human approval for those exact values before sending. Production networks
+require `--yes`. Use `abx auth operation <operation-id>` to check an uncertain submission.
+
 One Privy agent grant authorizes wallet use, including transfers and gas spending. The CLI stores
 its rotating grant in the OS credential store for up to 30 days unless revoked. Do not ask for a
 separate grant when payment changes, or another browser approval when a grant is reusable. Manage

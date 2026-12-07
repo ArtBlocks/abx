@@ -139,4 +139,6 @@ test('auth subcommands accept only the flags their distinct flows consume', () =
   assert.deepEqual([...allowlistFor('auth', 'logout')!], ['remote']);
   assert.deepEqual([...allowlistFor('auth', 'keys')!], ['remote']);
   assert.deepEqual([...allowlistFor('auth', 'revoke-key')!], ['remote']);
+  // `auth wallet withdraw` is checked under the two-word `auth wallet` row; no signing-lane flags.
+  assert.deepEqual([...allowlistFor('auth', 'wallet')!].sort(), ['amount', 'dry-run', 'json', 'remote', 'to', 'yes']);
 });
