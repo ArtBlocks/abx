@@ -32,12 +32,16 @@ test('minter previews and unsigned buys each emit one machine-readable document'
     [toFunctionSelector('totalSupply()'), word(1n)],
   ]);
   const methods: string[] = [];
+  let saleLookupUnavailable = false;
   const rpc = createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
     const {id, method, params} = JSON.parse(body);
     methods.push(method);
-    const call = method === 'eth_call' ? calls.get(params[0].data.slice(0, 10)) : undefined;
+    const selector = method === 'eth_call' ? params[0].data.slice(0, 10) : undefined;
+    const call = selector && !(saleLookupUnavailable && selector === toFunctionSelector('primaryPayee()'))
+      ? calls.get(selector)
+      : undefined;
     const result = method === 'eth_chainId' ? '0xaa36a7'
       : method === 'eth_getBalance' ? '0xde0b6b3a7640000'
       : method === 'eth_getCode' ? '0x01'
@@ -91,6 +95,14 @@ test('minter previews and unsigned buys each emit one machine-readable document'
     assert.equal(envelope.sent, false);
     assert.equal(envelope.txs.length, 1);
     assert.equal(envelope.txs[0].to.toLowerCase(), minter);
+
+    saleLookupUnavailable = true;
+    const unsignedConfigure = await cli('configure', ['--unsigned', '--for', token, '--price', '0.001', '--allocation', '10']);
+    const configureEnvelope = JSON.parse(unsignedConfigure.stdout);
+    assert.equal(configureEnvelope.sent, false);
+    assert.equal(configureEnvelope.txs.length, 1);
+    assert.equal(configureEnvelope.txs[0].to.toLowerCase(), minter);
+    assert.equal(configureEnvelope.saleReadiness, undefined);
     assert.ok(methods.every((method) => !method.startsWith('eth_send')));
   } finally {
     rpc.close();

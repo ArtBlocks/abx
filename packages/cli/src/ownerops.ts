@@ -3498,6 +3498,7 @@ async function minterConfigureBody(
   // On --dry-run resolve the minter WITHOUT deploying — ensure* would deploy the shared singleton
   // if absent, and a preview must never send. Fall back to a label if none exists.
   const dryRun = isDryRun(flags);
+  const preparingUnsignedJson = !dryRun && flags.unsigned !== undefined && flags.json !== undefined;
 
   if (kind.isEdition) {
     const tokenId = parseEditionCountFlag(requireFlag(flags, 'token-id', usage), 'token-id');
@@ -3536,6 +3537,7 @@ async function minterConfigureBody(
 
     const result = {token, chainId: chainId(), tokenId: tokenId.toString(), minter, ...write};
     emit(result);
+    if (preparingUnsignedJson) return result;
 
     // Through the EDITION ABI, for the same reason `minter show` spells out: the generic `read()`
     // is the 721 1/1 ABI, which has no minter()/primaryPayee() at all. These are required readiness
@@ -3594,6 +3596,7 @@ async function minterConfigureBody(
 
   const result = {token, chainId: chainId(), minter, ...write};
   emit(result);
+  if (preparingUnsignedJson) return result;
 
   // The two grants + the pause switch — surface what's still needed to actually sell.
   const [assignedMinter, payee, paused] = await Promise.all([
