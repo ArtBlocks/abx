@@ -59,7 +59,8 @@ export function normalizeAttributes(input: unknown): OpenSeaAttribute[] {
 /**
  * Parse the quick inline trait form used on the CLI: `"Background=Blue; Edition=3"`.
  * Semicolon- (or newline-) separated `key=value` pairs; a numeric value becomes a
- * number. For anything richer (display_type, etc.) use a JSON file via
+ * number, except 20-byte `0x` hex (address-shaped) values, which stay exact strings
+ * (case and leading zeros preserved). For anything richer (display_type, etc.) use a JSON file via
  * {@link normalizeAttributes}.
  */
 export function parseTraitPairs(spec: string): OpenSeaAttribute[] {
@@ -72,6 +73,11 @@ export function parseTraitPairs(spec: string): OpenSeaAttribute[] {
     const trait_type = s.slice(0, eq).trim();
     const rawValue = s.slice(eq + 1).trim();
     if (!trait_type) throw new Error(`trait "${s}" has an empty name`);
+    // 20-byte 0x hex (address-shaped) stays a string so case and leading zeros survive.
+    if (/^0x[0-9a-f]{40}$/i.test(rawValue)) {
+      out.push({trait_type, value: rawValue});
+      continue;
+    }
     const num = Number(rawValue);
     out.push({trait_type, value: rawValue !== '' && Number.isFinite(num) ? num : rawValue});
   }

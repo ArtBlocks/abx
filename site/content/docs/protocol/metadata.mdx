@@ -15,6 +15,9 @@ Fields live at two scopes:
 
 A token field overrides a collection field with the same name.
 
+The CLI's `--traits` shorthand preserves 20-byte `0x` hexadecimal addresses as strings with their
+original casing and leading zeros. Ordinary numeric values such as `Edition=3` become JSON numbers.
+
 A collection `image` is therefore the fallback image for every token and can mask a computed render.
 Empty field writes are not allowed. Use `featured_image` for collection artwork that should not
 replace token images.
