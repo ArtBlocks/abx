@@ -146,6 +146,30 @@ for (const [command, contentArgs] of [
   }
 }
 
+test('predict prints a read-only deploy command with the selected factory, signer, and content', async () => {
+  const factory = '0x0000000000000000000000000000000000000042';
+  const renderer = '0x0000000000000000000000000000000000000043';
+  const script = 'folder with spaces/sketch.js';
+  const prediction = await run(process.execPath, [
+    '--import', 'tsx', '--import', MOCK_RPC, MAIN,
+    'predict', '--script', script, '--image-renderer', renderer, '--copies', 'open', '--factory', factory, '--for', FOR,
+  ], {...NO_KEY, ...MOCK_ENV});
+  assert.equal(prediction.code, 0, prediction.out);
+  assert.match(prediction.out, /predicted address/);
+  const salt = extractSalt(prediction.out);
+  const preview = prediction.out.match(/deploy preview: (.+)/)?.[1];
+  assert.ok(preview, prediction.out);
+
+  const pasted = await run('sh', ['-c',
+    'abx() { printf "%s\\n" "$ABX_CHAIN" "$@"; }\n' + preview,
+  ], {...NO_KEY, ABX_CHAIN: 'base-sepolia'});
+  assert.equal(pasted.code, 0, pasted.out);
+  assert.deepEqual(pasted.stdout.split('\n'), [
+    'sepolia', 'deploy-code', '--dry-run', '--script', script, '--image-renderer', renderer,
+    '--copies', 'open', '--factory', factory, '--salt', salt, '--for', FOR,
+  ]);
+});
+
 test('deploy --dry-run WITH --salt: prints the address exactly as before, PLUS approvals', async () => {
   const preview = await runCli(['deploy', '--onchain-uri', '--for', FOR, '--name', 'X', '--symbol', 'XX', '--dry-run'], NO_KEY);
   const salt = extractSalt(preview.out);

@@ -434,12 +434,12 @@ export function shArg(v: string): string {
 }
 
 // Shell quoting preserves a token, but the CLI still reads a token starting with -- as a flag.
-function deployFlagArg(key: string, value: string): string {
+export function deployFlagArg(key: string, value: string): string {
   const separator = value.startsWith('--') ? '=' : ' ';
   return `--${key}${separator}${shArg(value)}`;
 }
 
-function commandOnPreviewChain(command: string): string {
+export function commandOnPreviewChain(command: string): string {
   return `ABX_CHAIN=${shArg(CHAIN)} abx ${command}`;
 }
 
