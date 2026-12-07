@@ -21,6 +21,7 @@ function mockResolver(opts: {
   verified: boolean | 'unauthorized' | 'missing' | 'none';
   imageRepresentation?: string;
   effectStatus?: 'failed' | 'stale';
+  effectError?: unknown;
   /** `self-hosted` serves no managed renderer; `maxLoadMs` adds the declared load limit. */
   render?: 'managed' | 'self-hosted';
   maxLoadMs?: number;
@@ -70,7 +71,7 @@ function mockResolver(opts: {
       if (opts.effectStatus) {
         return json(200, {
           counts: {upToDate: 0, stale: opts.effectStatus === 'stale' ? 1 : 0, rendering: 0, failed: opts.effectStatus === 'failed' ? 1 : 0},
-          tokens: [{tokenId: '0', effectKey: 'render', status: opts.effectStatus, error: 'the page exceeded the navigation time budget (retry scheduled)', attempts: 2}],
+          tokens: [{tokenId: '0', effectKey: 'render', status: opts.effectStatus, error: opts.effectError ?? 'the page exceeded the navigation time budget (retry scheduled)', attempts: 2}],
         });
       }
       // a static-image project: nothing to render, so the render lane has nothing to report
@@ -112,6 +113,17 @@ test('a failed managed render without the remote token never suggests an un-runn
     assert.match(out, /publish your own render: https:\/\/docs\.abx\.io\/docs\/protocol\/effects#publishing-externally-rendered-outputs/);
     // the general guidance names the load clock as separate from the capture delay
     assert.match(out, /longer than 30000ms to load \(render\.captureDelay does not extend that\)/i);
+  } finally {
+    server.close();
+  }
+});
+
+test('a failed render with a non-text diagnostic still reports the retry guidance', async () => {
+  const {server, port} = await mockResolver({verified: true, effectStatus: 'failed', effectError: 42});
+  try {
+    const {out} = await runCli(['verify', ADDR, '--remote', `http://127.0.0.1:${port}`]);
+    assert.match(out, /see runner logs/);
+    assert.match(out, /Check the renderer status for retry information/);
   } finally {
     server.close();
   }
