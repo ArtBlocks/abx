@@ -56,9 +56,14 @@ The first creator-wallet operation asks you to approve one agent grant. This sin
 wallet transactions, including transferring funds and paying fees. ABX stores it in the operating
 system credential store and reuses it for up to 30 days unless revoked. There is no separate grant
 for sponsorship or self-payment. Review the network, transaction value, and permanent settings
-before sending. Run `abx auth access` to find the browser page for reviewing or revoking grants.
-Access tokens already issued can remain valid for up to 15 minutes after revocation.
-[Manage agent access](https://services.abx.io/authorize).
+before sending.
+
+### Revoke access
+
+- **API key.** Run `abx auth logout` to revoke the current API key and remove the matching saved key.
+- **Creator-wallet grant.** Run `abx auth access` to find the [Manage agent access](https://services.abx.io/authorize)
+  page. Sign in and revoke the grant there. Already-issued access tokens can remain valid for up
+  to 15 minutes after revocation.
 
 On macOS, Keychain may ask whether **Node** can access the saved ABX authorization. Your Mac password
 stays with macOS. This protects access to the cached grant; it does not approve a transaction.
