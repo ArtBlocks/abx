@@ -433,10 +433,42 @@ export function shArg(v: string): string {
   return /^[A-Za-z0-9,._+:@%/=-]+$/.test(v) ? v : `'${v.replace(/'/g, "'\\''")}'`;
 }
 
+// Shell quoting preserves a token, but the CLI still reads a token starting with -- as a flag.
+function deployFlagArg(key: string, value: string): string {
+  const separator = value.startsWith('--') ? '=' : ' ';
+  return `--${key}${separator}${shArg(value)}`;
+}
+
+function commandOnPreviewChain(command: string): string {
+  return `ABX_CHAIN=${shArg(CHAIN)} abx ${command}`;
+}
+
+function finishDeployPreview(command: string, parts: string[], flags: Flags, salt: string): string {
+  const lane = laneFromFlags(flags);
+  if (lane === 'sponsor') parts.push('--embedded');
+  else if (lane !== 'send' || flags.send !== undefined) parts.push(`--${lane}`);
+  if (flags.for) parts.push(deployFlagArg('for', flags.for));
+  if (flags.confirm !== undefined) parts.push('--confirm');
+  if (flags.json !== undefined) parts.push('--json');
+  parts.push(deployFlagArg('salt', salt));
+  return commandOnPreviewChain([`${command} --dry-run`, ...parts].join(' '));
+}
+
+function predictOnPreviewChain(flags: Flags, salt: string, deployer: string): string {
+  const parts = ['predict'];
+  const content = ['script', 'code-dir', 'image-renderer', 'dir'].find((flag) => flags[flag]);
+  if (content) parts.push(deployFlagArg(content, flags[content]!));
+  parts.push(deployFlagArg('salt', salt), deployFlagArg('for', deployer));
+  if (flags.copies) parts.push(deployFlagArg('copies', flags.copies));
+  if (flags.factory) parts.push(deployFlagArg('factory', flags.factory));
+  return commandOnPreviewChain(parts.join(' '));
+}
+
 export function deployCommandLine(flags: Flags, salt: string): string {
-  const parts = ['abx deploy'];
-  const str = (k: string, v?: string) => { if (v) parts.push(`--${k} ${shArg(v)}`); };
+  const parts: string[] = [];
+  const str = (k: string, v?: string) => { if (v) parts.push(deployFlagArg(k, v)); };
   const bool = (k: string) => { if (flags[k] === '' || flags[k] === 'true') parts.push(`--${k}`); };
+  bool('unpaused'); str('minter', flags.minter); str('primary-payee', flags['primary-payee']);
   str('image', flags.image); str('name', flags.name); str('symbol', flags.symbol);
   str('description', flags.description); str('external-url', flags['external-url']);
   for (const [flag] of AUTHORSHIP_DEPLOY_FIELDS) str(flag, flags[flag]);
@@ -447,20 +479,17 @@ export function deployCommandLine(flags: Flags, salt: string): string {
   str('backend', flags.backend); str('gateway', flags.gateway); str('bucket', flags.bucket);
   str('ipfs-gateway', flags['ipfs-gateway']); str('arweave-gateway', flags['arweave-gateway']);
   str('public-base-url', flags['public-base-url']);
-  if (flags.sign !== undefined) parts.push('--sign');
-  if (flags.unsigned !== undefined) parts.push('--unsigned');
-  if (laneFromFlags(flags) === 'sponsor') parts.push('--embedded');
-  str('for', flags.for as string | undefined);
-  parts.push(`--salt ${salt}`);
-  return parts.join(' ');
+  str('copies', flags.copies); str('mint-amount', flags['mint-amount']);
+  str('factory', flags.factory); str('renderer', flags.renderer);
+  return finishDeployPreview('deploy', parts, flags, salt);
 }
 
 // Copy-pasteable `abx deploy-series` with the pinned salt — the STATELESS way to reproduce a
 // previewed address in one line (we print it; nothing is remembered). `--for`/`--sign` are carried
 // through so the reproduced command keeps the same signer enforcement (a safety feature, not dropped).
 export function deploySeriesCommandLine(flags: Flags, salt: string): string {
-  const parts = ['abx deploy-series'];
-  const str = (k: string, v?: string) => { if (v) parts.push(`--${k} ${shArg(v)}`); };
+  const parts: string[] = [];
+  const str = (k: string, v?: string) => { if (v) parts.push(deployFlagArg(k, v)); };
   const bool = (k: string) => { if (flags[k] === '' || flags[k] === 'true') parts.push(`--${k}`); };
   str('dir', flags.dir); str('count', flags.count); str('name', flags.name); str('symbol', flags.symbol);
   str('description', flags.description); str('external-url', flags['external-url']); str('attributes', flags.attributes); // were DROPPED → the "redeploy identically" line lost the description
@@ -472,19 +501,16 @@ export function deploySeriesCommandLine(flags: Flags, salt: string): string {
   bool('mint-all'); str('mint-count', flags['mint-count']); bool('no-mint'); bool('unpaused');
   str('minter', flags.minter); str('primary-payee', flags['primary-payee']); str('royalty-bps', flags['royalty-bps']); str('royalty-cap', flags['royalty-cap']); bool('burnable');
   str('721c', flags['721c'] === 'true' ? 'recommended' : flags['721c']); // bare --721c ≡ recommended
-  if (flags.sign !== undefined) parts.push('--sign');
-  if (flags.unsigned !== undefined) parts.push('--unsigned');
-  if (laneFromFlags(flags) === 'sponsor') parts.push('--embedded');
-  str('for', flags.for as string | undefined);
-  parts.push(`--salt ${salt}`);
-  return parts.join(' ');
+  str('copies', flags.copies); str('mint-amount', flags['mint-amount']);
+  str('factory', flags.factory); str('renderer', flags.renderer);
+  return finishDeployPreview('deploy-series', parts, flags, salt);
 }
 
 // Copy-pasteable `abx deploy-code` with the pinned salt — same stateless reproduce contract as the
 // 1/1 / Series lines above (a plain re-run reserves a different salt → a different clone address).
 export function deployCodeCommandLine(flags: Flags, salt: string): string {
-  const parts = ['abx deploy-code'];
-  const str = (k: string, v?: string) => { if (v) parts.push(`--${k} ${shArg(v)}`); };
+  const parts: string[] = [];
+  const str = (k: string, v?: string) => { if (v) parts.push(deployFlagArg(k, v)); };
   const bool = (k: string) => { if (flags[k] === '' || flags[k] === 'true') parts.push(`--${k}`); };
   str('script', flags.script); str('code-dir', flags['code-dir']);
   str('name', flags.name); str('symbol', flags.symbol); str('description', flags.description); str('external-url', flags['external-url']);
@@ -498,12 +524,9 @@ export function deployCodeCommandLine(flags: Flags, salt: string): string {
   str('721c', flags['721c'] === 'true' ? 'recommended' : flags['721c']); // bare --721c ≡ recommended
   str('backend', flags.backend); str('gateway', flags.gateway); str('public-base-url', flags['public-base-url']);
   str('ipfs-gateway', flags['ipfs-gateway']); str('arweave-gateway', flags['arweave-gateway']);
-  if (flags.sign !== undefined) parts.push('--sign');
-  if (flags.unsigned !== undefined) parts.push('--unsigned');
-  if (laneFromFlags(flags) === 'sponsor') parts.push('--embedded');
-  str('for', flags.for as string | undefined);
-  parts.push(`--salt ${salt}`);
-  return parts.join(' ');
+  str('copies', flags.copies); str('mint-amount', flags['mint-amount']);
+  str('factory', flags.factory);
+  return finishDeployPreview('deploy-code', parts, flags, salt);
 }
 
 // ── content custody ───────────────────────────────────────────────────────--
@@ -1351,7 +1374,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
       // DOES stay true: the salt itself, pinned via --salt (or `abx predict`) reproduces this exact
       // address on the real deploy.
       console.log(`\n  ${bold('salt')}  ${g(salt)}`);
-      info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address), or ${bold(`abx predict --salt ${salt} --for ${deployer}`)}.`);
+      info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address), or ${bold(predictOnPreviewChain(flags, salt, deployer))}.`);
       info(`reproduce this exact preview (salt included): ${bold(deployCommandLine(flags, salt))}`);
     }
     // The whole point of the readout: it is the contract. The real deploy writes EXACTLY these
@@ -1981,7 +2004,8 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
     info(`approvals   ${approvals} wallet approval(s)`); // parity with the 721 twin — TX signatures only
     if (!explicitSalt) {
       console.log(`\n  ${bold('salt')}  ${g(salt)}`);
-      info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address), or ${bold(`abx predict --salt ${salt} --for ${deployer} --copies ${flags.copies}`)}.`);
+      info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address), or ${bold(predictOnPreviewChain(flags, salt, deployer))}.`);
+      info(`reproduce this exact preview (salt included): ${bold(deployCommandLine(flags, salt))}`);
     }
     info(dim('the values above are exactly what a real deploy writes — nothing else is added.'));
     const estimate = await previewImageDeployFees(publicClient, deployer, lane,
@@ -2630,7 +2654,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
     // above), so print the salt itself, prominently, plus how to pin it.
     if (!explicitSalt) {
       console.log(`\n  ${bold('salt')}  ${g(salt)}`);
-      info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address), or ${bold(`abx predict --dir ${flags.dir} --salt ${salt} --for ${deployer}`)}.`);
+      info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address), or ${bold(predictOnPreviewChain(flags, salt, deployer))}.`);
       info(`reproduce this exact preview (salt included): ${bold(deploySeriesCommandLine(flags, salt))}`);
     }
     const estimate = await previewImageDeployFees(publicClient, deployer, lane,
@@ -3275,6 +3299,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
     if (!explicitSalt) {
       console.log(`\n  ${bold('salt')}  ${g(salt)}`);
       info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address).`);
+      info(`reproduce this exact preview (salt included): ${bold(deploySeriesCommandLine(flags, salt))}`);
     }
     const estimate = await previewImageDeployFees(publicClient, deployer, lane,
       onchainImage || offchainImageOnchainJson || (onChainUri && renderer === zeroAddress),
@@ -4923,9 +4948,8 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
       // reproduces this exact address on the real deploy. `salt` is non-null here — it's only ever
       // null when `deployer` is (see its ternary above), which this branch already checked.
       const pinnedSalt = salt as Hex;
-      const predictContent = flags.script ? `--script ${flags.script}` : flags['code-dir'] ? `--code-dir ${flags['code-dir']}` : flags['image-renderer'] ? `--image-renderer ${flags['image-renderer']}` : '';
       console.log(`\n  ${bold('salt')}  ${g(pinnedSalt)}`);
-      info(`address: pinned by salt — re-run with ${bold(`--salt ${pinnedSalt}`)} (same address), or ${bold(`abx predict ${predictContent ? `${predictContent} ` : ''}--salt ${pinnedSalt} --for ${deployer}`)}.`);
+      info(`address: pinned by salt — re-run with ${bold(`--salt ${pinnedSalt}`)} (same address), or ${bold(predictOnPreviewChain(flags, pinnedSalt, deployer))}.`);
       info(`reproduce this exact preview (salt included): ${bold(deployCodeCommandLine(flags, pinnedSalt))}`);
     } else if (!deployer) {
       info(`pass ${bold('--for 0x..')} to see the exact deterministic address + a pinned-salt re-run command.`);
@@ -6043,6 +6067,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
     if (!explicitSalt && deployer) {
       console.log(`\n  ${bold('salt')}  ${g(salt!)}`);
       info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address).`);
+      info(`reproduce this exact preview (salt included): ${bold(deployCodeCommandLine(flags, salt!))}`);
     }
     console.log(`\n  ${g('dry run')} ${dim('— nothing sent.')}\n`);
     emit(jsonSafe({

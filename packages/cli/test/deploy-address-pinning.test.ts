@@ -15,6 +15,8 @@ import {mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 
 const MAIN = resolve(dirname(fileURLToPath(import.meta.url)), '../src/main.ts');
+const MOCK_RPC = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/mock-rpc-fetch.mjs');
+const MOCK_ENV = {ABX_RPC_URLS_SEPOLIA: 'http://rpc.mock.invalid', ABX_SERVICES_API_KEY: '', ABX_NO_UPDATE_CHECK: '1'};
 const FOR = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
 const NO_KEY = {ABX_DEPLOYER_PK: ''};
 
@@ -22,13 +24,17 @@ const NO_KEY = {ABX_DEPLOYER_PK: ''};
 const ANSI = /\x1b\[[0-9;]*m/g;
 const stripAnsi = (s: string): string => s.replace(ANSI, '');
 
-function runCli(args: string[], overrides: Record<string, string> = {}): Promise<{code: number | null; out: string; stdout: string}> {
+function runCli(args: string[], overrides: Record<string, string> = {}) {
+  return run(process.execPath, ['--import', 'tsx', MAIN, ...args], overrides);
+}
+
+function run(file: string, args: string[], overrides: Record<string, string>): Promise<{code: number | null; out: string; stdout: string}> {
   const env: NodeJS.ProcessEnv = {...process.env, ABX_CHAIN: 'sepolia'};
   delete env.ABX_PUBLIC_BASE_URL;
   delete env.ABX_DEV_ALLOW_LOCALHOST_URI;
   Object.assign(env, overrides);
   return new Promise((res) => {
-    execFile(process.execPath, ['--import', 'tsx', MAIN, ...args], {env, timeout: 60_000}, (err, stdout, stderr) => {
+    execFile(file, args, {env, timeout: 60_000}, (err, stdout, stderr) => {
       const code = err && typeof (err as {code?: number}).code === 'number' ? (err as {code: number}).code : err ? 1 : 0;
       // Narration goes to stderr under --json, so stdout is the JSON alone — no ANSI (--json
       // never colorizes its own payload) and no banner. Stripped ANSI everywhere else so a phrase
@@ -65,7 +71,7 @@ test('deploy --dry-run WITHOUT --salt: no predicted address anywhere, salt is pr
   assert.equal(code, 0, out);
   assert.doesNotMatch(out, /deterministic address:/);
   assert.match(out, /\bsalt\b\s+0x[0-9a-fA-F]{64}/);
-  assert.match(out, /address: pinned by salt — re-run with --salt 0x[0-9a-fA-F]{64} \(same address\), or abx predict --salt 0x[0-9a-fA-F]{64} --for/);
+  assert.match(out, /address: pinned by salt — re-run with --salt 0x[0-9a-fA-F]{64} \(same address\), or ABX_CHAIN=sepolia abx predict --salt 0x[0-9a-fA-F]{64} --for/);
   assert.match(out, /approvals {3}1 wallet approval\(s\)/);
   // No leftover "freshly-reserved" framing.
   assert.doesNotMatch(out, /freshly-reserved/);
@@ -87,6 +93,58 @@ test('deploy exact-replay command preserves every authorship field', async () =>
   assert.match(replay, /--creator-links https:\/\/example\.com\/artist/);
   assert.match(replay, /--license CC0-1\.0/);
 });
+
+for (const [command, contentArgs] of [
+  ['deploy', () => []],
+  ['deploy-series', () => ['--dir', tmpImagesDir()]],
+  ['deploy-code', () => ['--script', tmpSketch()]],
+] as const) {
+  for (const edition of [false, true]) {
+    test(`${command}${edition ? ' --copies' : ''}: pasting the preview command pins Sepolia and stays read-only`, async () => {
+      const editionArgs = edition ? ['--copies', '10', '--mint-amount', '2'] : [];
+      const name = '--dry-run=';
+      const preview = await run(process.execPath, [
+        '--import', 'tsx', '--import', MOCK_RPC, MAIN,
+        command, ...contentArgs(), ...editionArgs, '--onchain-uri', `--name=${name}`,
+        '--symbol', 'WORK', '--sign', '--for', FOR, '--confirm', '--dry-run', '--json',
+      ], {...NO_KEY, ...MOCK_ENV});
+      assert.equal(preview.code, 0, preview.out);
+      const salt = extractSalt(preview.out);
+      const replay = preview.out.match(/reproduce this exact preview \(salt included\): (.+)/)?.[1];
+      assert.ok(replay, preview.out);
+      assert.ok(replay.startsWith(`ABX_CHAIN=sepolia abx ${command} --dry-run `), replay);
+      assert.ok(replay.includes(`--sign --for ${FOR}`), replay);
+      assert.match(replay, /--confirm(?: |$)/);
+      assert.match(replay, /--json(?: |$)/);
+      assert.match(replay, /--name=--dry-run=(?: |$)/);
+      assert.ok(replay.endsWith(`--salt ${salt}`), replay);
+      if (edition) assert.match(replay, /--copies 10 --mint-amount 2(?: |$)/);
+
+      // Define abx as the local binary, then paste the shell command under a different ambient chain.
+      const pasted = await run('sh', ['-c',
+        'abx() { "$ABX_TEST_NODE" --import tsx --import "$ABX_TEST_RPC_MOCK" "$ABX_TEST_MAIN" "$@"; }\n' + replay,
+      ], {
+        ...NO_KEY,
+        ...MOCK_ENV,
+        ABX_RPC_URLS_BASE_SEPOLIA: 'http://rpc.mock.invalid',
+        ABX_CHAIN: 'base-sepolia',
+        ABX_TEST_NODE: process.execPath,
+        ABX_TEST_RPC_MOCK: MOCK_RPC,
+        ABX_TEST_MAIN: MAIN,
+      });
+      assert.equal(pasted.code, 0, pasted.out);
+      const payload = JSON.parse(pasted.stdout);
+      assert.equal(payload.chain, 'sepolia');
+      assert.equal(payload.dryRun, true);
+      assert.equal(payload.sent, false);
+      assert.equal(payload.name, name);
+      assert.equal(payload.plan.lane, 'sign');
+      assert.equal(payload.plan.roles.signer, FOR);
+      assert.match(payload.address, /^0x[0-9a-fA-F]{40}$/);
+      if (edition) assert.equal(payload.copies, '10');
+    });
+  }
+}
 
 test('deploy --dry-run WITH --salt: prints the address exactly as before, PLUS approvals', async () => {
   const preview = await runCli(['deploy', '--onchain-uri', '--for', FOR, '--name', 'X', '--symbol', 'XX', '--dry-run'], NO_KEY);
