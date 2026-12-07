@@ -22,7 +22,7 @@ const authorship: Record<string, string> = {
 
 // Split the printed line the way a POSIX shell would, so the test checks what a user who pastes it gets.
 function shellWords(line: string): string[] {
-  const r = spawnSync('sh', ['-c', `printf '%s\\0' ${line.replace(/^abx /, '')}`], {encoding: 'utf8'});
+  const r = spawnSync('sh', ['-c', `printf '%s\\0' ${line.replace(/^ABX_CHAIN=\S+ abx /, '')}`], {encoding: 'utf8'});
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.split('\0').slice(0, -1);
 }

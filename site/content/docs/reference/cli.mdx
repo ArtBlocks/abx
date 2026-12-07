@@ -194,6 +194,10 @@ without uploading or broadcasting. If a deployment needs an on-chain dependency 
 set it up separately before requesting unsigned JSON. A command that needs an on-chain staging
 receipt to compute later calldata requires an interactive signing lane.
 
+When a deploy preview prints a command to reproduce it, the command pins the selected
+`ABX_CHAIN` and salt and includes `--dry-run`. This also applies to previews for
+editions created with `--copies`. Review the network, signer, and payment details before submitting a deployment.
+
 ### Structured deploy plan (`--dry-run --json`)
 
 `deploy`, `deploy-series`, and `deploy-code` include a versioned `plan` object in JSON output. It
