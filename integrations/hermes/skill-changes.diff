@@ -1,0 +1,104 @@
+diff -ru /private/tmp/claude-501/s/883756355571/scratchpad/cli013/package/skill/SKILL.md /Users/jordanlyall/Projects/abx-followups/hermes-listing/package/skills/abx/SKILL.md
+--- /private/tmp/claude-501/s/883756355571/scratchpad/cli013/package/skill/SKILL.md	1985-10-26 01:15:00
++++ /Users/jordanlyall/Projects/abx-followups/hermes-listing/package/skills/abx/SKILL.md	2026-12-06 09:41:04
+@@ -8,9 +8,13 @@
+   requests to create, deploy, mint, host, serve, verify, repair, migrate, report ABX feedback, or
+   change an ABX collection, develop project ideas or ecosystem integrations, or determine whether
+   ABX supports a mechanic.
+-compatibility: Drives @artblocks/abx-cli on Node 22.13+. Co-versioned with the CLI; install or refresh with `abx skill install`.
++compatibility: Drives @artblocks/abx-cli 0.13.0 on Node 22.13+ and needs a terminal. Co-versioned with the CLI; in Hermes, update it with `hermes plugins update abx`.
+ metadata:
+   version: "0.13.0"
++  hermes:
++    tags: [abx, onchain, nft, storage, base, ethereum]
++    category: tools
++    requires_toolsets: [terminal]
+ ---
+ 
+ # ABX
+@@ -39,7 +43,8 @@
+ - Treat an available CLI update as an action item. Recommend upgrading before further planning or
+   preparing a write: current ABX releases retain support for canonical projects created by earlier
+   releases, and updating local tooling does not change deployed contracts. Never upgrade silently.
+-  After an upgrade, run the scope-appropriate `abx skill install`, restart the agent, and rerun
++  After an upgrade, tell the creator this skill may now be behind the CLI until `hermes plugins update abx`
++  brings the matching version, start a new session, and rerun
+   `abx doctor` plus any help or dry run used for the plan. If the creator defers, state that the
+   installed version remains behind and use only that version's live help and capabilities.
+ - Read the full `chains` array from `abx capabilities --json` before choosing a network. Never
+diff -ru /private/tmp/claude-501/s/883756355571/scratchpad/cli013/package/skill/reference/diagnose.md /Users/jordanlyall/Projects/abx-followups/hermes-listing/package/skills/abx/reference/diagnose.md
+--- /private/tmp/claude-501/s/883756355571/scratchpad/cli013/package/skill/reference/diagnose.md	1985-10-26 01:15:00
++++ /Users/jordanlyall/Projects/abx-followups/hermes-listing/package/skills/abx/reference/diagnose.md	2026-12-06 09:41:04
+@@ -43,7 +43,7 @@
+ | placeholder image | image surface not published/wired | choose renderer, public image base, or resolver/effects path |
+ | storage accepted but gateway 404 | propagation may be pending | `storage status`; wait if propagating |
+ | empty historical reconstruction | pruning/range-capped RPC may have answered `[]` | put a full-history endpoint first, then re-index |
+-| skill version/name warning | agent membrane is stale or duplicated | run the exact project/global `abx skill install` commands shown |
++| skill version/name warning | agent membrane is stale or duplicated | in Hermes: ask the creator to run `hermes plugins update abx`; elsewhere: run the exact project/global `abx skill install` commands shown |
+ 
+ ## Nonces and serialized writes
+ 
+diff -ru /private/tmp/claude-501/s/883756355571/scratchpad/cli013/package/skill/reference/setup.md /Users/jordanlyall/Projects/abx-followups/hermes-listing/package/skills/abx/reference/setup.md
+--- /private/tmp/claude-501/s/883756355571/scratchpad/cli013/package/skill/reference/setup.md	1985-10-26 01:15:00
++++ /Users/jordanlyall/Projects/abx-followups/hermes-listing/package/skills/abx/reference/setup.md	2026-12-06 09:41:04
+@@ -22,21 +22,17 @@
+ abx version
+ abx doctor
+ abx capabilities --json
+-abx skill install
+ ```
+ 
+ `abx doctor` reports binary provenance, CLI/skill drift, active chain, RPC health and history reach,
+ wallet readiness, canonical factories, storage, and configured remotes without exposing credentials.
+ Treat a red check as an actionable setup state, not as permission to improvise a workaround.
+ 
+-The shipped skill is named `abx`. `abx skill install` installs it to `.claude/skills/abx` and
+-`.agents/skills/abx` by default; `--agent`, `--global`, and `--target` narrow the destination. During
+-the rename transition the installer moves a recognized `abx-self-host` folder to
+-`.abx-skill-backups/` before installing the new name. It preserves custom bytes rather than deleting
+-them. For a custom skills parent, run `abx skill install --target <that-parent>`; do not move or merge
+-the old folder manually. Restart the agent after installation. If this is a one-shot session that
+-cannot restart, run `abx skill path`, open the printed `SKILL.md` directly, and follow it for the
+-current run; the installed copy becomes automatic in the next session.
++In Hermes this skill ships inside the `abx` catalog plugin and loads as `abx:abx`. Do not run
++`abx skill install` here: it writes copies for other agents (`.claude/skills`, `.agents/skills`), not
++for Hermes. Skill updates arrive with `hermes plugins update abx`, pinned to a reviewed commit. If
++`abx doctor` reports CLI/skill drift, tell the creator which versions differ and use only the
++installed CLI's live help and capabilities.
+ 
+ ABX requires Node 22.13 or newer. Prefer a project-local npm dependency for reproducible automation;
+ use a global install for interactive machine-wide use. Avoid repeated `npx` execution when version
+@@ -62,12 +58,11 @@
+ Updating the CLI does not redeploy or mutate a project. New deployments may use newer factories or
+ defaults, so rerun help, capabilities, and the JSON dry run after upgrading.
+ 
+-Then refresh the copied skill in the same scope reported by the CLI, restart the agent, and check the
+-environment again:
++Then tell the creator to update the Hermes plugin so the skill matches, start a new session, and check
++the environment again:
+ 
+ ```bash
+-abx skill install           # project copy
+-abx skill install --global  # global copy, when reported
++hermes plugins update abx   # run by the creator, not the agent
+ abx doctor
+ ```
+ 
+@@ -197,7 +192,7 @@
+ ## New environment checklist
+ 
+ 1. Install Node 22.13+ and the desired CLI version.
+-2. Install the co-versioned skill with `abx skill install`, then restart the agent.
++2. Install and enable the `abx` Hermes plugin at the matching version, then start a new session.
+ 3. Select the testnet with `ABX_CHAIN` when the default is not appropriate.
+ 4. Add RPC and storage configuration outside the transcript. If the live first-party remote
+    advertises sponsorship for the chosen chain and command, recommend it before asking the creator
+@@ -207,7 +202,7 @@
+    Let the CLI save the account credential in private user configuration. The same Privy
+    browser identity provisions or reuses the creator wallet; an existing browser session can avoid
+    another email code. Never ask for an email code or key in chat, start duplicate login sessions,
+-   or add standing login instructions to `AGENTS.md`/`CLAUDE.md`. The key is long-lived: reuse it
++   or add standing login instructions to agent memory or instruction files. The key is long-lived: reuse it
+    across tasks and agent sessions. Run
+    `abx auth keys` before creating a separate credential if the account is at its five-key limit;
+    revoke an unused non-current key with `abx auth revoke-key <key-id>`. Run `abx auth logout` only

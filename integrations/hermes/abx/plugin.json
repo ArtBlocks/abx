@@ -1,0 +1,12 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "abx",
+  "version": "0.13.0",
+  "description": "Teach Hermes to use the ABX CLI by Art Blocks: keep files, websites and records on-chain so they outlast their hosting, and build programmable digital objects on Base and other EVM networks. Skill only; the agent drives the separately installed abx CLI through the terminal.",
+  "author": {
+    "name": "Art Blocks"
+  },
+  "repository": "https://github.com/ArtBlocks/abx",
+  "license": "MIT",
+  "keywords": ["abx", "onchain", "storage", "nft", "base", "ethereum", "art-blocks"]
+}

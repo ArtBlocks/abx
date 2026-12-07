@@ -1,0 +1,17 @@
+name: abx
+repo: https://github.com/ArtBlocks/abx
+sha: <40-char sha of the commit that adds integrations/hermes/abx>
+subdir: integrations/hermes/abx
+version: "0.13.0"
+title: ABX
+description: "Skill for the ABX CLI by Art Blocks: keep files, websites and records on-chain so they outlast their hosting, and build programmable digital objects on Base and other EVM networks. Needs Node 22.13+ and @artblocks/abx-cli 0.13.0. Disclosure — the agent runs abx commands in your terminal, including irreversible on-chain writes after a dry run and your confirmation (keep terminal approvals on); the CLI calls RPC endpoints, ABX Services and your storage providers, keeps its login in your user config, and loads the nearest .env file in the current folder or up to 7 parents; mainnet actions spend real funds and ABX has not had an independent audit. No telemetry, no background processes."
+maintainer: ArtBlocks
+tier: community
+category: tools
+docs_url: https://docs.abx.io
+platforms: [macos, linux, windows]
+capabilities:
+  provides_tools: []
+  provides_hooks: []
+  provides_middleware: []
+  requires_env: []
