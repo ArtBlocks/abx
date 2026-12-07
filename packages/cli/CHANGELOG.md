@@ -1,5 +1,24 @@
 # @artblocks/abx-cli
 
+## 0.13.1
+
+### Patch Changes
+
+- b7ca788: Show who can pay fees in creator-wallet collection deploy previews. The preview explains when the wallet may pay fees, when zero-value transactions can use sponsorship, and when the payer is chosen at submission.
+- 1ae460c: CLI users and SDK callers receive text for 20-byte hexadecimal addresses in inline traits. The parser preserves casing and leading zeros and continues to infer numbers for decimals and short hex values.
+- a8c1ea5: Show whether holders can burn their own tokens in every fresh collection deploy preview. The CLI labels the choice as permanent and names the opt-in flag.
+- fff9763: Show report status in `abx feedback --mine` when available. Use `--json` to read the full response and any status note.
+- 1a53e2b: Emit one parseable JSON document for `abx minter configure` and `abx minter buy` with `--json`. Send narration to stderr and document the actual dry-run plan and send result.
+- 875bc40: Keep printed deploy preview commands read-only and pin their selected chain. Preserve the confirmation option, signing lane, signer guard, and salt, including for edition previews.
+- bca7f55: Show the exact factory address in `abx predict` alongside the predicted address, lane, and salt.
+- Updated dependencies [b18a40c]
+- Updated dependencies [1ae460c]
+  - @artblocks/abx-token-api@0.3.8
+  - @artblocks/abx-sdk@0.11.1
+  - @artblocks/abx-creator-wallet@0.2.1
+  - @artblocks/abx-indexer@0.2.8
+  - @artblocks/abx-storage@0.1.20
+
 ## 0.13.0
 
 ### Minor Changes
