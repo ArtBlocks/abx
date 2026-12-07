@@ -55,6 +55,18 @@ abx minter buy <token> --token-id 0 --quantity 2 --sign
 
 Minter assignment, payee, and pause state still apply to the whole contract.
 
+### Configure with a creator wallet
+
+If your [creator wallet](/docs/using-abx/creator-wallet) owns the collection, add `--embedded` to
+`abx minter configure`. On the collection's network, preview the sale while the collection is
+paused. Replace `0xYourEdition` and token ID `0` with the edition address and ID you want to sell.
+
+```bash
+abx minter configure 0xYourEdition --token-id 0 --price 0.01 --allocation 100 --embedded --dry-run
+```
+
+Review the price and allocation before submitting. For an ERC-721 series, omit `--token-id`.
+
 ## Mint page
 
 ```bash
