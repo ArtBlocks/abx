@@ -1219,7 +1219,8 @@ const COMMAND_HELP: Record<string, string> = {
     ${dim('the full go-live: deploy-series → minter configure → set-minter <token> --minter <printed> → set-primary-payee → unpause')}
     --minter-contract 0x..   override the shared minter address (else ABX_FIXED_PRICE_MINTER → manifest)
     signing: ${g('--send')} (default) · ${g('--sign')} · ${g('--unsigned')} · ${g('--dry-run')} preview (safe — sends nothing)
-    ${g('--json')} the deployed ADDRESS as data on stdout (narration → stderr). With ${g('--dry-run')}: the PREDICTED address + saltPinned.
+    ${g('--json')} configure and buy emit one JSON document on stdout; narration goes to stderr. The send result includes the tx hash.
+                          With ${g('--dry-run')} the transaction plan {dryRun, transaction, simulation, readiness, …}.
     ${bold('editions')} ${dim('(OneOfOneEdition/EditionImage/EditionCode) route to the 1155 sibling minter, keyed (token, id):')}
     ${g('--token-id <n>')}       REQUIRED on every subcommand for an edition target — refused on a 721 target
     ${g('buy')} ${g('--quantity <n>')}   copies to buy in ONE purchase (default 1) — pays ${bold('price × quantity')} (shown in the dry-run/confirm readout)

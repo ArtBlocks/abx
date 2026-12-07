@@ -395,6 +395,8 @@ export interface GatedSendOptions {
   client?: PublicClient;
   /** Reuse the same dry-run result in a command's outer JSON envelope. Never runs on a send. */
   onSimulation?: (simulation: DryRunSimulation) => void;
+  /** Receive the --json dry-run plan instead of printing it, so the caller can emit one document. */
+  onPlan?: (plan: Record<string, unknown>) => void;
 }
 
 /** Resolve the signer a preview should simulate from the same source the hot send will use.
@@ -430,7 +432,7 @@ export async function gatedSend(provider: TxProvider, flags: Flags, opts: GatedS
     if (flags.json !== undefined) {
       const simulation = await simulateDryRun(prepared, opts.chainKey, expectedSigner, false, opts.client, lane === 'sponsor');
       opts.onSimulation?.(simulation);
-      console.log(JSON.stringify({
+      const plan = {
         dryRun: true,
         sent: false,
         lane,
@@ -444,7 +446,10 @@ export async function gatedSend(provider: TxProvider, flags: Flags, opts: GatedS
         simulation,
         readiness: currentSigningReadiness(lane, expectedSigner, simulation, BigInt(prepared.value)),
         transactions: {count: 1, approvals: 1},
-      }, null, 2));
+      };
+      // A caller that owns stdout (one-document --json commands) takes the plan instead of printing it.
+      if (opts.onPlan) opts.onPlan(plan);
+      else console.log(JSON.stringify(plan, null, 2));
     } else {
       printDryRunPreview(prepared, expectedSigner);
       const simulation = await simulateDryRun(prepared, opts.chainKey, expectedSigner, true, opts.client, lane === 'sponsor');
