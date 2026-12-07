@@ -29,8 +29,13 @@ Use the current CLI and refresh its installed skill after upgrading. During a pr
 older providers retain their sponsored-only behavior; recognition by the CLI does not enable a
 network or payment mode for an account.
 
-Human-readable creator-wallet dry runs for `deploy`, `deploy-series`, `deploy-code` (including
-`--resume`), and `deploy-contract` show the remaining sponsorship budget for an eligible target
+Human-readable creator-wallet collection dry runs (`deploy`, `deploy-series`, and `deploy-code`,
+including `--resume`) show who can pay fees on the target network. When both the creator wallet
+and sponsorship are available, the CLI uses the fee quote and wallet balance at submission to choose
+the payer. Sponsorship applies to eligible zero-value transactions. Collection deploy JSON shows the
+payment policy in `plan.paymentPolicy`.
+
+Those dry runs, plus `deploy-contract`, show the remaining sponsorship budget for an eligible target
 network in USD, with the service's UTC check time. Chains in a shared budget group draw from the
 same balance. The preview shows `$0.00` for a known empty balance and `unknown` when the snapshot is
 missing, invalid, at least 24 hours old, or has no balance for the target network. The service
