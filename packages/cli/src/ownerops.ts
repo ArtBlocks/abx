@@ -3437,8 +3437,17 @@ async function preferredFixedPriceMinter1155(token: Address, override?: string):
  * needs its OWN" — which is exactly the duplication {@link gatedSend} exists to end: this now shares
  * the identical choke point `runWrite` does, so `minter configure`/`minter buy` also pick up
  * `--confirm` (previously only the deploy family had it) with no extra code here. */
-async function runMinterWrite(provider: TxProvider, flags: Flags, expectedSigner?: Address): Promise<void> {
-  await gatedSend(provider, flags, {chainKey: CHAIN, expectedSigner});
+async function runMinterWrite(provider: TxProvider, flags: Flags, expectedSigner?: Address): Promise<Record<string, unknown>> {
+  let plan: Record<string, unknown> | undefined;
+  const result = await gatedSend(provider, flags, {chainKey: CHAIN, expectedSigner, onPlan: (p) => {plan = p;}});
+  // --dry-run --json: the existing plan keys, verbatim. Otherwise the send outcome (null on the
+  // cold lane, where the unsigned envelope carries the transaction).
+  if (plan) return plan;
+  return {
+    sent: !!result,
+    txHash: result?.txHash ?? null,
+    blockNumber: result ? String(result.blockNumber) : null,
+  };
 }
 
 /** Parse the sale price: `--price-raw <units>` (exact base units) or the friendly `--price <ether>`
@@ -3461,6 +3470,15 @@ function parseSalePrice(flags: Flags, usage: string): bigint {
  * shared `AbxFixedPriceMinter1155` instead. Refused on a 721 target.
  */
 export async function cmdMinterConfigure(address: string | undefined, flags: Flags): Promise<void> {
+  // --json: stdout carries exactly one document; narration goes to stderr (see jsonout.ts).
+  return withJson(flags, (emit) => minterConfigureBody(address, flags, emit));
+}
+
+async function minterConfigureBody(
+  address: string | undefined,
+  flags: Flags,
+  emit: (payload: Record<string, unknown>) => void,
+): Promise<Record<string, unknown>> {
   const usage =
     'abx minter configure <token> (--price <eth> | --price-raw <units>) --allocation <n> [--erc20 0x…] [--token-id <n> (editions)] [--minter-contract 0x…] [--sign|--unsigned]';
   const token = requireAddress(address, usage);
@@ -3480,6 +3498,13 @@ export async function cmdMinterConfigure(address: string | undefined, flags: Fla
   // On --dry-run resolve the minter WITHOUT deploying — ensure* would deploy the shared singleton
   // if absent, and a preview must never send. Fall back to a label if none exists.
   const dryRun = isDryRun(flags);
+  const preparingUnsignedJson = !dryRun && flags.unsigned !== undefined && flags.json !== undefined;
+  const readSaleReadiness = (reads: [Promise<Address>, Promise<Address>, Promise<boolean>]) =>
+    Promise.all(reads).catch((error: unknown) => {
+      if (!preparingUnsignedJson) throw error;
+      console.error('Sale readiness is unavailable. Run abx minter show to check assignment, payee, and pause state.');
+      return null;
+    });
 
   if (kind.isEdition) {
     const tokenId = parseEditionCountFlag(requireFlag(flags, 'token-id', usage), 'token-id');
@@ -3510,20 +3535,23 @@ export async function cmdMinterConfigure(address: string | undefined, flags: Fla
     console.log(dim(`    token      ${token}  ·  id #${tokenId}`));
     console.log(dim(`    price      ${isEth ? `${formatEther(price)} ETH` : `${price} units of ${erc20}`} / copy`));
     console.log(dim(`    allocation ${allocation}`));
-    await runMinterWrite(
+    const write = await runMinterWrite(
       prepareConfigureSale1155({minter, token, tokenId, paymentToken: erc20, price, allocation, chainId: chainId()}),
       flags,
       owner,
     );
 
-    // Through the EDITION ABI, for the same reason `minter show` spells out: the generic `read()`
-    // is the 721 1/1 ABI, which has no minter()/primaryPayee() at all. These are required readiness
-    // facts, so any failed read aborts instead of being presented as a zero address or open state.
-    const [assignedMinter, payee, paused] = await Promise.all([
+    const result = {token, chainId: chainId(), tokenId: tokenId.toString(), minter, ...write};
+    emit(result);
+
+    // Read assignment, payee, and pause state through the edition ABI.
+    const sale = await readSaleReadiness([
       readEdition<Address>(token, 'minter'),
       readEdition<Address>(token, 'primaryPayee'),
       readEdition<boolean>(token, 'paused'),
     ]);
+    if (!sale) return result;
+    const [assignedMinter, payee, paused] = sale;
     const assigned = assignedMinter.toLowerCase() === minter.toLowerCase();
     console.log('');
     console.log(assigned ? dim('  ✓ minter is assigned on the token') : yellow(`  ⚠ assign this minter on the token:  abx set-minter ${token} --minter ${minter}`));
@@ -3531,7 +3559,7 @@ export async function cmdMinterConfigure(address: string | undefined, flags: Fla
     else console.log(dim(`  ✓ proceeds → ${payee}`));
     if (paused) console.log(yellow(`  • token is paused — open the sale when ready:  abx unpause ${token}`));
     console.log(dim(`  buyers then run:  abx minter buy ${token} --token-id ${tokenId} --quantity <n>`));
-    return;
+    return {...result, saleReadiness: {assigned, primaryPayee: payee, paused}};
   }
 
   // 721 path (unchanged): --token-id has no meaning — a 721 sale is one project-wide price.
@@ -3565,18 +3593,23 @@ export async function cmdMinterConfigure(address: string | undefined, flags: Fla
   console.log(dim(`    token      ${token}`));
   console.log(dim(`    price      ${isEth ? `${formatEther(price)} ETH` : `${price} units of ${erc20}`} / token`));
   console.log(dim(`    allocation ${allocation}`));
-  await runMinterWrite(
+  const write = await runMinterWrite(
     prepareConfigureSale({minter, token, paymentToken: erc20, price, allocation, chainId: chainId()}),
     flags,
     owner,
   );
 
+  const result = {token, chainId: chainId(), minter, ...write};
+  emit(result);
+
   // The two grants + the pause switch — surface what's still needed to actually sell.
-  const [assignedMinter, payee, paused] = await Promise.all([
+  const sale = await readSaleReadiness([
     readSeries<Address>(token, 'minter'),
     readSeries<Address>(token, 'primaryPayee'),
     readSeries<boolean>(token, 'paused'),
   ]);
+  if (!sale) return result;
+  const [assignedMinter, payee, paused] = sale;
   const assigned = assignedMinter.toLowerCase() === minter.toLowerCase();
   console.log('');
   console.log(assigned ? dim('  ✓ minter is assigned on the token') : yellow(`  ⚠ assign this minter on the token:  abx set-minter ${token} --minter ${minter}`));
@@ -3584,6 +3617,7 @@ export async function cmdMinterConfigure(address: string | undefined, flags: Fla
   else console.log(dim(`  ✓ proceeds → ${payee}`));
   if (paused) console.log(yellow(`  • token is paused — open the sale when ready:  abx unpause ${token}`));
   console.log(dim(`  buyers then run:  abx minter buy ${token}`));
+  return {...result, saleReadiness: {assigned, primaryPayee: payee, paused}};
 }
 
 /** `abx minter show <token>` — the sale terms + the token's readiness (assigned? payee? paused?).
@@ -3689,6 +3723,11 @@ export async function cmdMinterShow(address: string | undefined, flags: Flags): 
  *  On an edition, `--token-id` is required and `--quantity` (default 1) buys several copies in the
  *  same purchase — the total ETH attached is `price × quantity`. */
 export async function cmdMinterBuy(address: string | undefined, flags: Flags): Promise<void> {
+  // --json: stdout carries exactly one document; narration goes to stderr (see jsonout.ts).
+  return withJson(flags, async () => minterBuyBody(address, flags));
+}
+
+async function minterBuyBody(address: string | undefined, flags: Flags): Promise<Record<string, unknown> | void> {
   const usage = 'abx minter buy <token> [--to 0x…] [--token-id <n> --quantity <n> (editions)] [--minter-contract 0x…] [--sign|--unsigned]';
   const token = requireAddress(address, usage);
   warnStrayFlags(flags, new Set(MINTER_BUY_FLAGS), 'minter buy');
@@ -3724,9 +3763,9 @@ export async function cmdMinterBuy(address: string | undefined, flags: Flags): P
           `${isEth ? `${formatEther(total)} ETH (${formatEther(sale.price)} × ${quantity})` : `${total} units (${sale.price} × ${quantity})`}`,
       ),
     );
-    await runMinterWrite(preparePurchase1155({minter, token, tokenId, quantity, sale, to, chainId: chainId()}), flags);
+    const write = await runMinterWrite(preparePurchase1155({minter, token, tokenId, quantity, sale, to, chainId: chainId()}), flags);
     console.log(dim(`  next: \`abx refresh ${token}\` so marketplaces pick up the change.`));
-    return;
+    return {token, chainId: chainId(), tokenId: tokenId.toString(), quantity: quantity.toString(), minter, ...write};
   }
 
   if (flags['token-id'] !== undefined || flags.quantity !== undefined) {
@@ -3749,8 +3788,9 @@ export async function cmdMinterBuy(address: string | undefined, flags: Flags): P
   console.log(dim(`  buying 1 token${to ? ` → ${to}` : ' → signer'} for ${isEth ? `${formatEther(sale.price)} ETH` : `${sale.price} units`}`));
   // The terms just read go into the tx as the buyer's bound (SDK op derives value + maxPrice from
   // `sale`), so an owner who re-`configure`s mid-flight gets a revert, not the buyer's allowance.
-  await runMinterWrite(preparePurchase({minter, token, sale, to, chainId: chainId()}), flags);
+  const write = await runMinterWrite(preparePurchase({minter, token, sale, to, chainId: chainId()}), flags);
   console.log(dim(`  next: \`abx refresh ${token}\` so marketplaces pick up the new token.`));
+  return {token, chainId: chainId(), minter, ...write};
 }
 
 // ── PostParam schemas, after deploy ──────────────────────────────────────────
