@@ -3499,6 +3499,12 @@ async function minterConfigureBody(
   // if absent, and a preview must never send. Fall back to a label if none exists.
   const dryRun = isDryRun(flags);
   const preparingUnsignedJson = !dryRun && flags.unsigned !== undefined && flags.json !== undefined;
+  const readSaleReadiness = (reads: [Promise<Address>, Promise<Address>, Promise<boolean>]) =>
+    Promise.all(reads).catch((error: unknown) => {
+      if (!preparingUnsignedJson) throw error;
+      console.error('Sale readiness is unavailable. Run abx minter show to check assignment, payee, and pause state.');
+      return null;
+    });
 
   if (kind.isEdition) {
     const tokenId = parseEditionCountFlag(requireFlag(flags, 'token-id', usage), 'token-id');
@@ -3537,16 +3543,15 @@ async function minterConfigureBody(
 
     const result = {token, chainId: chainId(), tokenId: tokenId.toString(), minter, ...write};
     emit(result);
-    if (preparingUnsignedJson) return result;
 
-    // Through the EDITION ABI, for the same reason `minter show` spells out: the generic `read()`
-    // is the 721 1/1 ABI, which has no minter()/primaryPayee() at all. These are required readiness
-    // facts, so any failed read aborts instead of being presented as a zero address or open state.
-    const [assignedMinter, payee, paused] = await Promise.all([
+    // Read assignment, payee, and pause state through the edition ABI.
+    const sale = await readSaleReadiness([
       readEdition<Address>(token, 'minter'),
       readEdition<Address>(token, 'primaryPayee'),
       readEdition<boolean>(token, 'paused'),
     ]);
+    if (!sale) return result;
+    const [assignedMinter, payee, paused] = sale;
     const assigned = assignedMinter.toLowerCase() === minter.toLowerCase();
     console.log('');
     console.log(assigned ? dim('  ✓ minter is assigned on the token') : yellow(`  ⚠ assign this minter on the token:  abx set-minter ${token} --minter ${minter}`));
@@ -3596,14 +3601,15 @@ async function minterConfigureBody(
 
   const result = {token, chainId: chainId(), minter, ...write};
   emit(result);
-  if (preparingUnsignedJson) return result;
 
   // The two grants + the pause switch — surface what's still needed to actually sell.
-  const [assignedMinter, payee, paused] = await Promise.all([
+  const sale = await readSaleReadiness([
     readSeries<Address>(token, 'minter'),
     readSeries<Address>(token, 'primaryPayee'),
     readSeries<boolean>(token, 'paused'),
   ]);
+  if (!sale) return result;
+  const [assignedMinter, payee, paused] = sale;
   const assigned = assignedMinter.toLowerCase() === minter.toLowerCase();
   console.log('');
   console.log(assigned ? dim('  ✓ minter is assigned on the token') : yellow(`  ⚠ assign this minter on the token:  abx set-minter ${token} --minter ${minter}`));

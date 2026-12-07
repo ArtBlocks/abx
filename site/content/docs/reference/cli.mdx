@@ -178,8 +178,8 @@ before authorization or broadcast.
 
 With `abx minter configure` and `abx minter buy`, add `--dry-run --json` for one transaction plan on
 stdout, including simulation and signing readiness. Human-readable progress goes to stderr.
-A configure dry run also reports whether the minter is assigned, the payee, and whether the token
-is paused under `saleReadiness`. A submitted transaction reports its hash and block number.
+Configure reports whether the minter is assigned, the payee, and whether the token is paused
+under `saleReadiness` when those reads succeed. A submitted transaction reports its hash and block number.
 
 ### Unsigned transactions (`--unsigned --json`)
 

@@ -96,13 +96,22 @@ test('minter previews and unsigned buys each emit one machine-readable document'
     assert.equal(envelope.txs.length, 1);
     assert.equal(envelope.txs[0].to.toLowerCase(), minter);
 
-    saleLookupUnavailable = true;
-    const unsignedConfigure = await cli('configure', ['--unsigned', '--for', token, '--price', '0.001', '--allocation', '10']);
+    const unsignedConfigureFlags = ['--unsigned', '--for', token, '--price', '0.001', '--allocation', '10'];
+    const unsignedConfigure = await cli('configure', unsignedConfigureFlags);
     const configureEnvelope = JSON.parse(unsignedConfigure.stdout);
     assert.equal(configureEnvelope.sent, false);
     assert.equal(configureEnvelope.txs.length, 1);
     assert.equal(configureEnvelope.txs[0].to.toLowerCase(), minter);
-    assert.equal(configureEnvelope.saleReadiness, undefined);
+    assert.deepEqual(configureEnvelope.saleReadiness, terms.saleReadiness);
+    assert.match(unsignedConfigure.stderr, /minter is assigned/);
+
+    saleLookupUnavailable = true;
+    const unavailable = await cli('configure', unsignedConfigureFlags);
+    const partialEnvelope = JSON.parse(unavailable.stdout);
+    assert.equal(partialEnvelope.sent, false);
+    assert.deepEqual(partialEnvelope.txs, configureEnvelope.txs);
+    assert.equal(partialEnvelope.saleReadiness, undefined);
+    assert.match(unavailable.stderr, /Sale readiness is unavailable/);
     assert.ok(methods.every((method) => !method.startsWith('eth_send')));
   } finally {
     rpc.close();
