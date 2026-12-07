@@ -230,6 +230,48 @@ const rendererField = (name: string) => ({field: name, representation: R.rendere
 const rendererClient = (contentType: string, body: string) =>
   ({readContract: async () => [contentType, stringToHex(body)]}) as never;
 
+test('collection-scope Solidity traits retain their JSON values and outrank operator traits', async () => {
+  const traits = [
+    {trait_type: 'Wallet', value: ADDR},
+    {trait_type: 'Frame', value: 5, display_type: 'number'},
+  ];
+  const fallback = {trait_type: 'Style', value: 'Paper'};
+  const json = await buildTokenMetadata(
+    rendererClient('application/json', JSON.stringify(traits)),
+    project([rendererField('attributes')], {tokenURIRenderer: ADDR, tokenURILocked: true}),
+    token('0'),
+    'http://node',
+    11155111,
+    {attributes: [{trait_type: 'wallet', value: 'operator value'}, fallback]},
+  );
+  assert.deepEqual(json.attributes, [...traits, fallback]);
+  assert.equal(provOf(json, 'attributes').source, 'renderer');
+  assert.match(provOf(json, 'attributes').note, /\[collection\]/);
+  assert.match(provOf(json, 'tokenURI').note, /authoritative.*locked/);
+});
+
+test('invalid or reverted Solidity traits preserve valid fallback metadata', async () => {
+  const attrs = [{trait_type: 'Style', value: 'Paper'}];
+  const failing = [
+    rendererClient('application/json', '{"Style":"wrong shape"}'),
+    rendererClient('application/json', '[{"trait_type":"Wallet","value":{}}]'),
+    {readContract: async () => { throw new Error('renderer reverted'); }} as never,
+  ];
+  for (const read of failing) {
+    const json = await buildTokenMetadata(
+      read, project(), token('0', [rendererField('attributes')]), 'http://node', 11155111, {attributes: attrs},
+    );
+    assert.deepEqual(json.attributes, attrs);
+    assert.match(provOf(json, 'attributes').note, /renderer unavailable or invalid/);
+  }
+  const empty = await buildTokenMetadata(
+    rendererClient('application/json', ''), project(), token('0', [rendererField('attributes')]),
+    'http://node', 11155111, {attributes: attrs},
+  );
+  assert.deepEqual(empty.attributes, attrs);
+  assert.equal(provOf(empty, 'attributes').source, 'off-chain');
+});
+
 test('a renderer-computed description carries the computed bytes as its value', async () => {
   const json = await buildTokenMetadata(
     rendererClient('text/plain', 'Computed from chain state at read.'),
