@@ -37,7 +37,7 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
         res.end(JSON.stringify({
           accountId: 'creator', emailVerified: true,
           wallet: {address: signer, provider: 'privy', providerAppId: 'test'},
-          capabilities: {wallet: true, sponsorship: true, sponsoredChains: [8453, 84532], sponsorshipBudget: true},
+          capabilities: {wallet: true, sponsorship: true, sponsoredChains: [8453, 84532], sponsorshipBudget: true, selfPayment: true, walletChains: [8453]},
           sponsorshipBudget: {checkedAt, balances},
         }));
         return;
@@ -132,6 +132,9 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
     assert.deepEqual(embedded.budget, {remainingMicros, checkedAt});
     assert.ok(embedded.stderr.includes(chain === 'base' ? '$1.250001' : '$0.00'));
     assert.ok(embedded.stderr.includes(checkedAt));
+    assert.match(embedded.stderr, chain === 'base'
+      ? /Who pays: your creator wallet may pay fees/
+      : /Who pays: eligible zero-value transactions use sponsorship/);
     assert.equal(accountReads, 1, 'wallet and balance come from the same read-only request');
     assert.ok(methods.every((method) => !method.startsWith('eth_send')));
   });

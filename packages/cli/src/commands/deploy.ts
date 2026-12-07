@@ -215,7 +215,7 @@ import {parseSeriesTraits} from '../series-traits.js';
 import {decodeOnChainJson} from '../served.js';
 import {openWalletSession, signHotSequence, signTx, type Lane, type SignResult} from '../signer.js';
 import {assertSponsorConfigured, openSponsoredSession, sponsoredPreviewAccount} from '@artblocks/abx-creator-wallet';
-import {deploySponsorship, printDeploySponsorship} from '../deploy-sponsorship.js';
+import {deployPaymentSummary, deploySponsorship, printDeploySponsorship} from '../deploy-sponsorship.js';
 
 // ── plan-object warning capture ──────────────────────────────────────────────────────────────────
 // The structured `--json` plan object (deploy-plan.ts) reports "the warnings the lane raised"
@@ -381,7 +381,9 @@ async function resolvePreviewDeployer(flags: Flags, lane: Lane, required = true)
           'A sponsored preview must use the same owner and CREATE2 salt as the real sponsored send.',
       );
     }
-    const budget = deploySponsorship(resolveChain(CHAIN).id, account);
+    const chainId = resolveChain(CHAIN).id;
+    const budget = deploySponsorship(chainId, account);
+    info(deployPaymentSummary(chainId, account));
     printDeploySponsorship(budget);
     return {deployer, sponsorshipBudget: budget ?? null};
   }
@@ -5236,6 +5238,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
         const account = await sponsoredPreviewAccount(CHAIN).catch(() => undefined);
         if (account?.wallet.address.toLowerCase() === owner.toLowerCase()) {
           const budget = deploySponsorship(resumeChainId, account);
+          info(deployPaymentSummary(resumeChainId, account));
           printDeploySponsorship(budget);
           sponsorshipBudget = budget ?? null;
         }
