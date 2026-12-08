@@ -201,6 +201,8 @@ import {
   parseTransferValidatorValue,
   guardOnChainSize,
   previewImageStaging,
+  parseRecoverStaging,
+  recoverImageField,
   refusePrewrappedImage,
   sessionStagingSender,
   stageImageField,
@@ -482,7 +484,7 @@ export function deployCommandLine(flags: Flags, salt: string): string {
   str('description', flags.description); str('external-url', flags['external-url']);
   for (const [flag] of AUTHORSHIP_DEPLOY_FIELDS) str(flag, flags[flag]);
   str('traits', flags.traits); str('attributes', flags.attributes);
-  bool('traits-onchain'); bool('description-onchain'); bool('onchain-uri'); bool('onchain-image');
+  bool('traits-onchain'); bool('description-onchain'); bool('onchain-uri'); bool('onchain-image'); str('recover-staging', flags['recover-staging']);
   str('compress', flags.compress); str('royalty-bps', flags['royalty-bps']); str('royalty-cap', flags['royalty-cap']); bool('burnable'); bool('no-mint');
   str('721c', flags['721c'] === 'true' ? 'recommended' : flags['721c']); // bare --721c ≡ recommended
   str('backend', flags.backend); str('gateway', flags.gateway); str('bucket', flags.bucket);
@@ -1078,7 +1080,10 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   // protocol's event spine is an ABX token, and the factory is one way to get there, not the
   // definition of the thing. Rather than restate it more carefully, the demo skips it: a first-timer
   // does not need a provenance lecture before they have made anything.
-  if (flags['onchain-image'] && lane === 'unsigned') {
+  const recoverTx = parseRecoverStaging(flags['recover-staging']);
+  if (recoverTx && !flags['onchain-image']) throw new Error('--recover-staging only applies with --onchain-image');
+  const needsImageStaging = !!flags['onchain-image'] && !recoverTx;
+  if (needsImageStaging && lane === 'unsigned') {
     throw new Error(
       'Staging an on-chain image (--onchain-image) needs interactive signing — each chunk tx feeds ' +
         'the next. Use the hot lane (a funded key), --sign (browser wallet), or --sponsor; --unsigned cannot stage content.',
@@ -1086,7 +1091,13 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   }
   if (flags['onchain-image'] && !flags.image) throw new Error('--onchain-image needs --image <path> (the bytes to put on-chain)');
   const explicitSalt = parseSaltFlag(flags.salt);
-  const hotStage = await preflightImageStaging(flags, lane, name, 1, explicitSalt, permanentWarnings);
+  const recoveredImage = recoverTx
+    ? await recoverImageField(flags.image as string, parseCompress(flags.compress), recoverTx, publicClient)
+    : null;
+  if (recoveredImage) info(recoveredImage.note);
+  const hotStage = needsImageStaging
+    ? await preflightImageStaging(flags, lane, name, 1, explicitSalt, permanentWarnings)
+    : undefined;
 
   if (!serveAfter) step('Trust anchor');
   let factory: Address;
@@ -1232,8 +1243,8 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   // doesn't depend on the clone address) and bake it as a `reader` field below. Ownerless
   // staging tx(s) via the env key; the deploy then references the manifest. Skipped on a
   // dry run (no bytes written) — we note that a real deploy would stage it.
-  let bakedImage: OnChainFieldInput[] | undefined;
-  if (onchainImage) {
+  let bakedImage = recoveredImage?.fields;
+  if (needsImageStaging) {
     step('Stage on-chain image');
     if (dryRun) {
       info(await previewImageStaging(flags.image as string, parseCompress(flags.compress)));
@@ -1266,10 +1277,11 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
           mimeType: contentTypeFromPath(resolvePath(flags.image as string)),
           contentHash: hashContent(bytes),
         };
+        if (!needsImageStaging) return 1;
         return (contentPlan.plan.mode === 'single' ? 1 : contentPlan.plan.txCount) + 1; // staging tx(s) + the deploy tx
       })()
     : 1;
-  if (dryRun && onchainImage && imageEndsUpOnChain(flags, false)) {
+  if (dryRun && needsImageStaging && imageEndsUpOnChain(flags, false)) {
     warn(
       `${bold('one-transaction alternative:')} this SVG can be inlined with bare ${bold('--onchain-uri')} instead of staged with ` +
         `${bold('--onchain-image')} (${approvals} transactions here). Dry-run that form before changing lanes.`,
@@ -1392,7 +1404,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
     // values — nothing is added, inferred, or substituted between here and the on-chain tx.
     info(dim('the values above are exactly what a real deploy writes — nothing else is added.'));
     const estimate = await previewImageDeployFees(publicClient, deployer, lane,
-      onchainImage || (onChainUri && (renderer === zeroAddress || (!!flags.image && imageResolvesWithoutServer(flags, false) && !imageEndsUpOnChain(flags, false)))),
+      needsImageStaging || (onChainUri && (renderer === zeroAddress || (!onchainImage && !!flags.image && imageResolvesWithoutServer(flags, false) && !imageEndsUpOnChain(flags, false)))),
       () => prepareDeployOneOfOne({factory, params, salt, chainId: resolveChain(CHAIN).id, clone: predicted}),
     );
     console.log(`\n  ${g('dry run')} ${dim('— nothing sent, no bytes stored. Re-run without --dry-run to deploy.')}\n`);
@@ -1411,7 +1423,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
         lane,
         paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
         sponsorshipBudget: preview!.sponsorshipBudget,
-        transactions: {approvals, legs: onchainImage ? ['onchain-image-staging', 'deploy'] : null},
+        transactions: {approvals, legs: needsImageStaging ? ['onchain-image-staging', 'deploy'] : recoverTx ? ['deploy'] : null},
         // The 1/1 lane's InitParams has no minter/primaryPayee field at all — `null` here means
         // "no concept on this lane", not "unset".
         roles: {signer: deployer, owner: deployer, royaltyReceiver: deployer, primaryPayee: null, minter: null},
@@ -1440,7 +1452,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   }
 
   // opt-in --confirm: a final y/N before the real send (no-op without --confirm; never blocks scripts)
-  if (!onchainImage) await confirmSend(
+  if (!needsImageStaging) await confirmSend(
     `About to deploy 1/1 "${name}" (${symbol})${flags.image ? ' with your image' : ' (generative demo content)'}; mint: ${noMint ? 'deferred' : 'token #0 at deploy'}; approvals: ${approvals} wallet approval(s); owner+royalty: your wallet @ ${royaltyBps / 100}%.` +
       (transferValidator !== zeroAddress ? ` ERC-721C: enrolled at deploy, permanently (validator ${transferValidator}).` : '') + permanentConfirmText(permanentWarnings),
     flags,
@@ -1475,7 +1487,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
         ? 'on-chain image: reader-backed bytes, self-resolving from chain — no separate hash commitment'
         : 'on-chain content commitment: keccak256 of the served image',
     );
-  } else if (lane === 'sign' && onchainImage) {
+  } else if (lane === 'sign' && needsImageStaging) {
     // wallet lane + on-chain staging: ONE sign session signs every chunk write AND the deploy.
     // The connecting wallet pays for (and is the deployer of) all of it — staging can't precede
     // the connect here, so it happens inside the session, then the deploy bakes in the manifest.
@@ -1513,7 +1525,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
     blockNumber = r.blockNumber;
     ok(`deployed ${clone}`);
     info(`tx ${explorerBase()}/tx/${r.txHash}  (block ${blockNumber})`);
-  } else if (lane === 'sponsor' && onchainImage) {
+  } else if (lane === 'sponsor' && needsImageStaging) {
     info(`your ABX creator wallet will stage ${approvals - 1} image transaction(s), then deploy the collection in one authorization session.`);
     const session = await openSponsoredSession(CHAIN, {requireSponsorship});
     let r: {txHash: Hex; blockNumber: bigint};
@@ -1602,7 +1614,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
       lane,
       paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
       sponsorshipBudget: null,
-      transactions: {approvals, legs: onchainImage ? ['onchain-image-staging', 'deploy'] : null},
+      transactions: {approvals, legs: needsImageStaging ? ['onchain-image-staging', 'deploy'] : recoverTx ? ['deploy'] : null},
       roles: {signer: deployerAddr ?? null, owner: deployerAddr ?? null, royaltyReceiver: deployerAddr ?? null, primaryPayee: null, minter: null},
       royalty: {bps: royaltyBps, capBps: maxRoyaltyBps, burnable},
       custody: {
@@ -1807,7 +1819,10 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
   // every lineage, 721 and edition alike. The wallet lane CAN do it (one session signs the chunk
   // writes and the deploy); this edition path was hot-lane-only purely because it lacked that
   // session branch, which it now has.
-  if (onchainImage && lane === 'unsigned') {
+  const recoverTx = parseRecoverStaging(flags['recover-staging']);
+  if (recoverTx && !flags['onchain-image']) throw new Error('--recover-staging only applies with --onchain-image');
+  const needsImageStaging = !!flags['onchain-image'] && !recoverTx;
+  if (needsImageStaging && lane === 'unsigned') {
     throw new Error(
       'Staging an on-chain image (--onchain-image) needs interactive signing — each chunk tx feeds ' +
         'the next. Use the hot lane (a funded key), --sign (browser wallet), or --sponsor; --unsigned cannot stage content.',
@@ -1839,7 +1854,13 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
 
   if (flags['onchain-image'] && !flags.image) throw new Error('--onchain-image needs --image <path> (the bytes to put on-chain)');
   const explicitSalt = parseSaltFlag(flags.salt);
-  const hotStage = await preflightImageStaging(flags, lane, name, 1, explicitSalt, permanentWarnings);
+  const recoveredImage = recoverTx
+    ? await recoverImageField(flags.image as string, parseCompress(flags.compress), recoverTx, publicClient)
+    : null;
+  if (recoveredImage) info(recoveredImage.note);
+  const hotStage = needsImageStaging
+    ? await preflightImageStaging(flags, lane, name, 1, explicitSalt, permanentWarnings)
+    : undefined;
 
   step('Trust anchor');
   let factory: Address;
@@ -1894,7 +1915,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
   }
 
   step(`Deploy an edition of "${name}" to ${CHAIN}`);
-  let bakedImage: OnChainFieldInput[] | undefined;
+  let bakedImage = recoveredImage?.fields;
   // On the WALLET lane staging cannot happen here — it has to run inside the sign session, after the
   // connect, so the connecting wallet pays for and owns every chunk write. `stageNow` is the hot-lane
   // (and dry-run) path; the session branch below calls the same helper with a session-backed sender.
@@ -1903,7 +1924,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
     bakedImage = fields;
     info(note);
   };
-  if (onchainImage) {
+  if (needsImageStaging) {
     step('Stage on-chain image');
     if (dryRun) info(await previewImageStaging(flags.image as string, parseCompress(flags.compress)));
     // lane === 'sign' → staged inside the wallet session further down.
@@ -1938,6 +1959,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
           mimeType: contentTypeFromPath(resolvePath(flags.image as string)),
           contentHash: hashContent(bytes),
         };
+        if (!needsImageStaging) return 1;
         return (contentPlan.plan.mode === 'single' ? 1 : contentPlan.plan.txCount) + 1;
       })()
     : 1;
@@ -2022,7 +2044,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
     }
     info(dim('the values above are exactly what a real deploy writes — nothing else is added.'));
     const estimate = await previewImageDeployFees(publicClient, deployer, lane,
-      onchainImage || (onChainUri && (renderer === zeroAddress || (!!flags.image && imageResolvesWithoutServer(flags, false) && !imageEndsUpOnChain(flags, false)))),
+      needsImageStaging || (onChainUri && (renderer === zeroAddress || (!onchainImage && !!flags.image && imageResolvesWithoutServer(flags, false) && !imageEndsUpOnChain(flags, false)))),
       () => prepareDeployOneOfOneEdition({factory, params, salt, chainId: resolveChain(CHAIN).id, clone: predicted}),
     );
     console.log(`\n  ${g('dry run')} ${dim('— nothing sent, no bytes stored. Re-run without --dry-run to deploy.')}\n`);
@@ -2034,7 +2056,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
         lane,
         paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
         sponsorshipBudget: preview!.sponsorshipBudget,
-        transactions: {approvals, legs: onchainImage ? ['onchain-image-staging', 'deploy'] : null},
+        transactions: {approvals, legs: needsImageStaging ? ['onchain-image-staging', 'deploy'] : recoverTx ? ['deploy'] : null},
         roles: {
           signer: deployer, owner: deployer, royaltyReceiver: deployer,
           primaryPayee: primaryPayee !== zeroAddress ? primaryPayee : null,
@@ -2061,7 +2083,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
     return;
   }
 
-  if (!onchainImage) await confirmSend(
+  if (!needsImageStaging) await confirmSend(
     `About to deploy an edition of "${name}" (${symbol}) — ${editionSize === 0n ? 'open' : editionSize.toString()} copies${flags.image ? ' with your image' : ' (generative demo content)'}; mint: ${mintAmount > 0n ? `${mintAmount} at deploy` : 'deferred'}; approvals: ${approvals} wallet approval(s); owner+royalty: your wallet @ ${royaltyBps / 100}%.` +
       (transferValidator !== zeroAddress ? ` ERC-1155C: enrolled at deploy, permanently (validator ${transferValidator}).` : '') + permanentConfirmText(permanentWarnings),
     flags,
@@ -2084,7 +2106,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
     blockNumber = r.blockNumber;
     ok(`deployed ${clone}`);
     info(`tx ${explorerBase()}/tx/${r.txHash}  (block ${blockNumber})`);
-  } else if (lane === 'sign' && onchainImage) {
+  } else if (lane === 'sign' && needsImageStaging) {
     // Wallet lane + on-chain staging: ONE sign session signs every chunk write AND the deploy, so the
     // connecting wallet pays for and owns all of it. Staging can't precede the connect, so it runs
     // inside the session and the deploy then bakes in the resulting manifest field.
@@ -2115,7 +2137,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
     blockNumber = r.blockNumber;
     ok(`deployed ${clone}`);
     info(`tx ${explorerBase()}/tx/${r.txHash}  (block ${blockNumber})`);
-  } else if (lane === 'sponsor' && onchainImage) {
+  } else if (lane === 'sponsor' && needsImageStaging) {
     info(`your ABX creator wallet will stage ${approvals - 1} image transaction(s), then deploy the edition in one authorization session.`);
     const session = await openSponsoredSession(CHAIN, {requireSponsorship});
     let r: {txHash: Hex; blockNumber: bigint};
@@ -2165,7 +2187,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
       lane,
       paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
       sponsorshipBudget: null,
-      transactions: {approvals, legs: onchainImage ? ['onchain-image-staging', 'deploy'] : null},
+      transactions: {approvals, legs: needsImageStaging ? ['onchain-image-staging', 'deploy'] : recoverTx ? ['deploy'] : null},
       roles: {
         signer: deployerAddr ?? null, owner: deployerAddr ?? null, royaltyReceiver: deployerAddr ?? null,
         primaryPayee: primaryPayee !== zeroAddress ? primaryPayee : null,
@@ -3780,7 +3802,7 @@ export const SHARED_DEPLOY_FLAGS = [
 // A 1/1 `abx deploy` accepts these (see `abx help deploy`). Anything else warns (typo'd/unsupported).
 export const DEPLOY_FLAGS = new Set<string>([
   'image', 'name', 'symbol', 'type', 'description', 'description-onchain', 'external-url', 'traits', 'traits-onchain', 'attributes',
-  'onchain-uri', 'onchain-image', 'compress', 'royalty-bps', 'royalty-cap', 'burnable', 'no-mint',
+  'onchain-uri', 'onchain-image', 'recover-staging', 'compress', 'royalty-bps', 'royalty-cap', 'burnable', 'no-mint',
   ...AUTHORSHIP_DEPLOY_FIELDS.map(([flag]) => flag),
   ...SHARED_DEPLOY_FLAGS,
 ]);

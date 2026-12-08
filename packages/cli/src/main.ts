@@ -341,6 +341,11 @@ async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const flags = parseFlags(rest);
 
+  if (cmd !== 'deploy' && cmd !== 'help' && flags['recover-staging'] !== undefined &&
+      flags.help === undefined && !rest.includes('-h')) {
+    throw new Error('--recover-staging applies only to abx deploy.');
+  }
+
   // `--chain` is the flag people reach for, and it does not exist: chain selection is the ABX_CHAIN
   // env var. It used to be swallowed by the generic stray-flag WARNING and the command then acted on
   // the DEFAULT chain — `abx deploy-code … --chain sepolia` deployed to base-sepolia. On a dry run
@@ -606,6 +611,8 @@ const COMMAND_HELP: Record<string, string> = {
                             ${dim('with size. NO SIZE IS REFUSED. Under ~50M gas (~117KB) every endpoint measured serves it; above that')}
                             ${dim('abx probes YOUR rpc and reports its real cap (sepolia.base.org allows 600M ~= 729KB; publicnode/drpc')}
                             ${dim('allow 50M), and warns that providers capped at 50M will show a revert instead of your token.')}
+    ${g('--recover-staging')} <txHash>   reuse the confirmed image from --onchain-image after checking the local file
+                            and receipt (also works with --copies and --dry-run)
     ${g('--compress')} none|fastlz|gzip   for --onchain-image (default none): ${g('fastlz')} = on-chain decode (stays renderable);
                             ${g('gzip')} = smaller but off-chain decode only
     --royalty-bps <0-10000>   default 500 (5%). Must be <= --royalty-cap

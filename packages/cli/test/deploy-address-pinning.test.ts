@@ -13,6 +13,8 @@ import {fileURLToPath} from 'node:url';
 import {dirname, resolve} from 'node:path';
 import {mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
+import {decodeTag, encodeReader, oneOfOneEditionFactoryAbi, oneOfOneImageFactoryAbi} from '@artblocks/abx-sdk';
+import {decodeFunctionData, stringToHex} from 'viem';
 
 const MAIN = resolve(dirname(fileURLToPath(import.meta.url)), '../src/main.ts');
 const MOCK_RPC = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/mock-rpc-fetch.mjs');
@@ -275,4 +277,47 @@ test('deploy-code --dry-run renderer-only, WITH a --schema: approvals is 2 — d
   assert.equal(code, 0, out);
   assert.match(out, /transactions:\s*2\b/i);
   assert.match(out, /approvals {3}2 wallet approval\(s\)/);
+});
+
+
+test('recovered artwork produces one verified deployment transaction for a 1/1 and its edition', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'abx-recover-deploy-'));
+  const imagePath = resolve(dir, 'image.svg');
+  const artwork = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+  writeFileSync(imagePath, artwork);
+  const hash = '0x' + 'ae'.repeat(32);
+  const store = '0x1111111111111111111111111111111111111111';
+  const manifest = '0x3333333333333333333333333333333333333333';
+  const runRecovery = (args: string[], image = artwork) => run(process.execPath, [
+    '--import', 'tsx', '--import', MOCK_RPC, MAIN, 'deploy', '--name', 'Recovery', '--symbol', 'REC',
+    '--image', imagePath, '--onchain-image', '--recover-staging', hash, '--for', FOR, '--unsigned', '--json', ...args,
+  ], {
+    ...MOCK_ENV, ...NO_KEY, ABX_CHUNK_STORE: store, ABX_TEST_RECOVERY_TX: hash,
+    ABX_TEST_RECOVERY_MANIFEST: manifest, ABX_TEST_RECOVERY_IMAGE: stringToHex(image),
+  });
+
+  for (const [args, abi] of [[[], oneOfOneImageFactoryAbi], [['--copies', '3'], oneOfOneEditionFactoryAbi]] as const) {
+    const preview = await runRecovery([...args, '--dry-run']);
+    assert.equal(preview.code, 0, preview.out);
+    assert.deepEqual(JSON.parse(preview.stdout).plan.transactions, {approvals: 1, legs: ['deploy']});
+    assert.match(preview.out, new RegExp('--recover-staging ' + hash));
+
+    const prepared = await runRecovery([...args]);
+    assert.equal(prepared.code, 0, prepared.out);
+    const {sent, txs} = JSON.parse(prepared.stdout);
+    assert.equal(sent, false);
+    assert.equal(txs.length, 1);
+    const decoded = decodeFunctionData({abi, data: txs[0].data});
+    assert.equal(decoded.functionName, 'deployDeterministic');
+    const params = decoded.args[0];
+    const field = [...params.tokenFields, ...params.contractFields].find((item) => decodeTag(item.field) === 'image');
+    assert.ok(field);
+    assert.equal(decodeTag(field.representation), 'reader');
+    assert.equal(field.value, encodeReader(store, manifest));
+  }
+
+  const different = await runRecovery([], '<svg>Different bytes</svg>');
+  assert.equal(different.code, 1, different.out);
+  assert.equal(different.stdout, '');
+  assert.match(different.out, /do not match the locally prepared bytes/);
 });
