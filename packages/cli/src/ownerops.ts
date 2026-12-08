@@ -151,7 +151,7 @@ import {contentTypeFromPath} from '@artblocks/abx-storage';
 import {toHex as toHexSdk} from 'viem';
 import {existsSync, readFileSync} from 'node:fs';
 import {basename, resolve as resolvePath} from 'node:path';
-import {gzipSync} from 'node:zlib';
+import {gzipSync, gunzipSync} from 'node:zlib';
 import {formatEther, getAddress, hexToBytes, isAddress, parseEther, toHex, zeroAddress} from 'viem';
 import {backendResolution, CHAIN, chainId, chunkStoreAddress, fixedPriceMinterAddress, fixedPriceMinter1155Address, localIndexer} from './config.js';
 import {CliError} from './errors.js';
@@ -2431,13 +2431,13 @@ export async function recoverImageField(
   const type = storedImageTypeFor(bytes, path);
   const canonical = predictChunkStore();
   const configured = resolveChunkStore(chainId()) ?? canonical;
-  const content = compress === 'gzip' ? gzipSync(bytes) : bytes;
   const {manifest, value, representation} = await recoverStagedContent({
-    publicClient, txHash, content, compress, chainId: chainId(), stores: [configured, canonical],
+    publicClient, txHash, content: bytes, compress, chainId: chainId(), stores: [configured, canonical],
+    gunzip: (content, limit) => gunzipSync(content, {maxOutputLength: Math.max(1, limit)}),
   });
   return {
     fields: readerImageFields(value, representation, type),
-    note: `verified ${bytes.length}B from staging tx ${txHash} (manifest ${manifest}). Only the collection deploy remains.`,
+    note: `verified ${bytes.length}B from staging tx ${txHash} (manifest ${manifest}). The deploy can reuse this image.`,
   };
 }
 

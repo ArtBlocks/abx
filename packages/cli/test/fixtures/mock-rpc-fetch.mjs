@@ -11,6 +11,7 @@ const recoveryTx = process.env.ABX_TEST_RECOVERY_TX;
 const store = process.env.ABX_CHUNK_STORE;
 const manifest = process.env.ABX_TEST_RECOVERY_MANIFEST;
 const imageBytes = process.env.ABX_TEST_RECOVERY_IMAGE;
+const chunk = '0x4444444444444444444444444444444444444444';
 const realFetch = globalThis.fetch;
 if (process.env.ABX_TEST_CONFIRM === '1') {
   Object.defineProperty(process.stdin, 'isTTY', {value: true});
@@ -20,7 +21,11 @@ function answer(req) {
   const {id, method, params} = req;
   let result;
   if (method === 'eth_chainId') result = '0xaa36a7'; // sepolia
-  else if (method === 'eth_getCode') result = '0x01';
+  else if (method === 'eth_getCode') {
+    if (imageBytes && params[0] === chunk) result = '0x00' + imageBytes.slice(2);
+    else if (manifest && params[0] === manifest) result = '0x0012';
+    else result = '0x01';
+  }
   else if (method === 'eth_getBalance') result = '0x0';
   else if (method === 'eth_gasPrice') result = '0x2';
   else if (method === 'eth_estimateGas') result = '0x493e0';
@@ -51,8 +56,10 @@ function answer(req) {
       if (selector === toFunctionSelector('specVersion()')) result = encodeAbiParameters([{type: 'uint256'}], [13n]);
     }
     if (imageBytes && params[0].to.toLowerCase() === store?.toLowerCase() &&
-        data.slice(0, 10) === toFunctionSelector('read(address)')) {
-      result = encodeAbiParameters([{type: 'bytes'}], [imageBytes]);
+        data.slice(0, 10) === toFunctionSelector('manifestChunks(address)')) {
+      result = encodeAbiParameters([{
+        type: 'tuple[]', components: [{name: 'pointer', type: 'address'}, {name: 'compressed', type: 'bool'}],
+      }], [[{pointer: chunk, compressed: false}]]);
     }
 
   }
