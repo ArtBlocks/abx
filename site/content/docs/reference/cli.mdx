@@ -173,6 +173,12 @@ checks that the configured hot key matches the required signer, when known, befo
 On mainnet, the hot key requires `--yes` before staging begins. In an interactive terminal,
 `--confirm` asks for approval before the first write in the staged operation.
 
+If image staging completed and the 1/1 collection deploy failed, save the final staging
+transaction hash printed by the CLI. Repeat the deploy with the same image and compression options,
+plus `--recover-staging <txHash>`. This also works with editions from `abx deploy --copies`. The CLI
+checks the receipt on the selected chain and compares the stored bytes with your source file.
+Use `--dry-run` to preview the one remaining collection transaction. Recovery requires a completed
+manifest transaction.
 
 A deploy preview reports the wallet approvals it will need. A predicted address is stable only when you
 reuse the displayed salt with `--salt`. A salt's first 20 bytes are its deployer guard: they must be

@@ -1,4 +1,5 @@
-import type {Address, Hex, PublicClient} from 'viem';
+import {bytesToHex, parseEventLogs, type Address, type Hex, type PublicClient} from 'viem';
+import {abxChunkStoreAbi} from './abi/index.js';
 import {ensureChunkStore, planChunks, planContentTxs, stageContent, type ChunkStoreEvent, type ContentTxPlan} from './chunks.js';
 import {encodeReader} from './token.js';
 import {METADATA_REPRESENTATION as R} from './spine.js';
@@ -162,6 +163,46 @@ export function planStagedContent(content: Uint8Array, compress: Compress, chain
   const representation = compress === 'gzip' ? R.readerGzip : R.reader;
   const stagedBytes = planned.reduce((n, c) => n + c.data.length, 0);
   return {content, fastlz, chunks: planned.length, stagedBytes, plan, representation};
+}
+
+export interface RecoverStagedContentArgs {
+  /** The successful staging transaction (the `writeContent` or final `writeManifest` tx). */
+  txHash: Hex;
+  /** Exact bytes in their final pre-chunking form (gzipped by the caller when `compress === 'gzip'`). */
+  content: Uint8Array;
+  compress: Compress;
+  /** The chain the caller selected; the RPC must report the same id. */
+  chainId: number;
+  /** Allowed chunk stores for the selected chain. The receipt must target one of them. */
+  stores: readonly Address[];
+  publicClient: Pick<PublicClient, 'getChainId' | 'getTransactionReceipt' | 'getCode' | 'readContract'>;
+}
+
+/**
+ * Explicitly recover an already-confirmed single-manifest staging so it is not staged twice.
+ * Fail-closed: throws unless the RPC is on `chainId`, the receipt succeeded and targeted an allowed store,
+ * exactly one `ManifestWritten` was emitted by that store, and the bytes the store reads back for that
+ * manifest equal `content` exactly (`read` decodes fastlz per chunk; gzip is stored as-is). Performs
+ * no writes and never consults a cache — the caller must opt in with a tx hash.
+ */
+export async function recoverStagedContent(args: RecoverStagedContentArgs): Promise<{manifest: Address; value: Hex; representation: string}> {
+  if (!['none', 'fastlz', 'gzip'].includes(args.compress)) throw new Error(`recover staging: unsupported codec '${String(args.compress)}'`);
+  const live = await args.publicClient.getChainId();
+  if (live !== args.chainId) throw new Error(`recover staging: RPC is on chain ${live}, expected ${args.chainId}`);
+  const receipt = await args.publicClient.getTransactionReceipt({hash: args.txHash});
+  if (receipt.status !== 'success') throw new Error(`recover staging: transaction ${args.txHash} did not succeed`);
+  const store = args.stores.find((expected) => expected.toLowerCase() === receipt.to?.toLowerCase());
+  if (!store) throw new Error(`recover staging: transaction ${args.txHash} did not target an allowed chunk store`);
+  const logs = receipt.logs.filter((log) => log.address.toLowerCase() === store.toLowerCase());
+  const events = parseEventLogs({abi: abxChunkStoreAbi, eventName: 'ManifestWritten', logs});
+  if (events.length !== 1) throw new Error(`recover staging: expected one ManifestWritten from ${store}, found ${events.length}`);
+  const {manifest} = events[0].args;
+  const code = await args.publicClient.getCode({address: manifest});
+  if (!code || code === '0x') throw new Error(`recover staging: manifest ${manifest} has no code on chain ${args.chainId}`);
+  const stored = await args.publicClient.readContract({address: store, abi: abxChunkStoreAbi, functionName: 'read', args: [manifest]});
+  const want = bytesToHex(args.content);
+  if (stored.toLowerCase() !== want.toLowerCase()) throw new Error(`recover staging: stored bytes at ${manifest} do not match the locally prepared bytes`);
+  return {manifest, value: encodeReader(store, manifest), representation: args.compress === 'gzip' ? R.readerGzip : R.reader};
 }
 
 /** Progress from {@link stageFieldContent}, so a caller can narrate without the SDK printing

@@ -94,6 +94,9 @@ import {
   type OnChainFieldInput,
   type PreparedTx,
   stageFieldContent,
+  recoverStagedContent,
+  resolveChunkStore,
+  predictChunkStore,
   planStagedContent,
   exceedsOnchainSoftLimit,
   classifyOnchainReadSize,
@@ -2212,6 +2215,13 @@ function planTxLine(p: ContentPlan, finalLabel: string): string {
     : `plan: ${p.plan.batches.length} chunk-batch tx(s) + 1 manifest tx + ${finalLabel} = ${p.plan.txCount + 1} transactions`;
 }
 
+/** Parse `--recover-staging`: a 32-byte transaction hash, or refuse. */
+export function parseRecoverStaging(raw: unknown): Hex | undefined {
+  if (raw === undefined || raw === false) return undefined;
+  if (typeof raw !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(raw)) throw new Error('--recover-staging needs a 0x-prefixed 32-byte transaction hash');
+  return raw as Hex;
+}
+
 /**
  * Put `bytes` on-chain as SSTORE2 chunks behind the shared reader, and return the field's
  * `(representation, value)`. `fastlz` compresses per chunk (reader decodes on read → stays
@@ -2252,6 +2262,9 @@ async function putContentOnChain(
         console.log(dim(`    ${planTxLine(e.contentPlan, finalLabel)}`));
       } else {
         console.log(dim(`    staged in ${e.txHashes.length} tx(s); manifest → ${e.manifest}`));
+        if (field === 'image' && finalLabel === '1 deploy (bakes the reader field)') {
+          console.log(dim(`    Save this to reuse the image on a deploy retry: --recover-staging ${e.txHashes.at(-1)}`));
+        }
       }
     },
   });
@@ -2396,8 +2409,35 @@ export async function stageImageField(
   const {value, representation} = await putContentOnChain(bytes, compress, 'image', send, '1 deploy (bakes the reader field)');
   return {
     // A raster also bakes its declared type — without it every plane serves the bytes as SVG.
-    fields: [{field: encodeTag(F.image), representation: encodeTag(representation), value}, ...(type ? [imageTypeField(type)] : [])],
+    fields: readerImageFields(value, representation, type),
     note: `image: ${bytes.length}B staged ON-CHAIN via reader (${representation})${type ? `, declared ${type}` : ''} — baked into the deploy`,
+  };
+}
+
+function readerImageFields(value: Hex, representation: string, type: string | null): OnChainFieldInput[] {
+  return [{field: encodeTag(F.image), representation: encodeTag(representation), value}, ...(type ? [imageTypeField(type)] : [])];
+}
+
+/** Verify the existing on-chain bytes before a recovered image can enter any deploy plan. */
+export async function recoverImageField(
+  imagePath: string,
+  compress: Compress,
+  txHash: Hex,
+  publicClient: PublicClient,
+): Promise<{fields: OnChainFieldInput[]; note: string}> {
+  const path = resolvePath(imagePath);
+  const bytes = readFileSync(path);
+  refusePrewrappedImage(bytes, basename(path));
+  const type = storedImageTypeFor(bytes, path);
+  const canonical = predictChunkStore();
+  const configured = resolveChunkStore(chainId()) ?? canonical;
+  const content = compress === 'gzip' ? gzipSync(bytes) : bytes;
+  const {manifest, value, representation} = await recoverStagedContent({
+    publicClient, txHash, content, compress, chainId: chainId(), stores: [configured, canonical],
+  });
+  return {
+    fields: readerImageFields(value, representation, type),
+    note: `verified ${bytes.length}B from staging tx ${txHash} (manifest ${manifest}). Only the collection deploy remains.`,
   };
 }
 

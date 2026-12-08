@@ -42,6 +42,11 @@ static projects and their editions in hot, wallet, or sponsored lanes. It stages
 plan has at least two transactions (more when content needs multiple chunks). Cold `--unsigned`
 staging is refused.
 
+If a 1/1 or its edition fails after the image manifest is confirmed, reuse the image with
+`abx deploy --onchain-image --image <path> --recover-staging <stagingTx>` and the original compression
+options. Use the final staging transaction hash printed before the collection write. A dry run
+compares the on-chain bytes with the file and previews the single remaining deploy transaction.
+
 Use `fastlz` for on-chain-readable compression. Gzip is an off-chain decode format and cannot be
 substituted for an on-chain-rendered field. Bare `--onchain-uri` may inline very small SVG/text
 content directly in the deployment transaction. This can keep a tiny static project to one
