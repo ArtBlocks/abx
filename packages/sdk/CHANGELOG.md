@@ -1,5 +1,11 @@
 # @artblocks/abx-sdk
 
+## 0.12.0
+
+### Minor Changes
+
+- d27ee56: Add `--recover-staging <txHash>` to the 1/1 and edition `--onchain-image` deploys, and `recoverStagedContent` to the SDK, to reuse a confirmed staging transaction after verifying chain, chunk store, receipt, and stored bytes.
+
 ## 0.11.1
 
 ### Patch Changes
