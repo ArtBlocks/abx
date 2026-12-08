@@ -72,7 +72,7 @@ import {
 import {assertSaltGuardForDeployer, type Flags, isDryRun, parseBlockTagFlag, parseSaltFlag} from '../flags.js';
 import {jsonSafe, withJson} from '../jsonout.js';
 import {allowLargeScan, bold, c, detectCanonicalFactory, dim, g, info, ok, registerAndIndexLocally, resolveScanFloor, warn} from '../output.js';
-import {parseCopies} from './deploy.js';
+import {commandOnPreviewChain, deployFlagArg, parseCopies} from './deploy.js';
 import {canonicalSeedSource} from '../ownerops.js';
 import {detectTokenKind, describeKind, type TokenKindInfo} from '../kind.js';
 import {isRpcReadFailure} from '../contract-read-error.js';
@@ -107,12 +107,6 @@ export async function cmdPredict(flags: Flags) {
   // Infer the lane from the content flags so `predict` matches what will actually be deployed —
   // otherwise a code/Series creator gets the 1/1 address (a real mismatch, not just a wrong echo).
   const chainId = resolveChain(CHAIN).id;
-  const content =
-    flags.script ? `--script ${flags.script}` :
-    flags['code-dir'] ? `--code-dir ${flags['code-dir']}` :
-    flags['image-renderer'] ? `--image-renderer ${flags['image-renderer']}` :
-    flags.dir ? `--dir ${flags.dir}` :
-    flags.image ? `--image ${flags.image}` : '';
   const baseCmd = (flags.script || flags['code-dir'] || flags['image-renderer'])
     ? 'deploy-code'
     : flags.dir
@@ -175,10 +169,20 @@ export async function cmdPredict(flags: Flags) {
   const guard = saltGuard(salt);
   const clone = await predictClone(publicClient, {factory, salt});
   console.log(`\n  ${bold('predicted address')}  ${g(clone)} ${dim(`(${lane.cmd} lane${isEdition ? ', edition' : ''})`)}`);
+  info(`factory ${factory}`);
   info(`salt   ${salt}`);
   info(guard === zeroAddress ? 'guard  permissionless — anyone may deploy this salt' : `guard  reserved to ${guard} (only this signer can deploy it)`);
-  const copiesFlag = isEdition ? ` --copies ${editionSize === 0n ? 'open' : editionSize!.toString()}` : '';
-  info(`deploy: ${bold(`abx ${lane.cmd}${content ? ` ${content}` : ''}${copiesFlag} --salt ${salt}`)}`);
+  const parts = [lane.cmd, '--dry-run'];
+  const contentFlags = lane.cmd === 'deploy-code' ? [flags.script ? 'script' : 'code-dir', 'image-renderer']
+    : lane.cmd === 'deploy-series' ? ['dir'] : ['image'];
+  for (const key of contentFlags) {
+    if (flags[key]) parts.push(deployFlagArg(key, flags[key]!));
+  }
+  if (editionSize !== undefined) parts.push(deployFlagArg('copies', editionSize === 0n ? 'open' : editionSize.toString()));
+  parts.push(deployFlagArg('factory', factory), deployFlagArg('salt', salt));
+  const deployer = flags.for || (guard === zeroAddress ? undefined : guard);
+  if (deployer) parts.push(deployFlagArg('for', deployer));
+  info(`deploy preview: ${bold(commandOnPreviewChain(parts.join(' ')))}`);
   if (lane.cmd === 'deploy' && !isEdition) info(dim('(this is the 1/1 lane; a Series/code drop uses a different factory → a different address — pass --dir / --script to predict those, or use that command\'s --dry-run)'));
   console.log('');
 }

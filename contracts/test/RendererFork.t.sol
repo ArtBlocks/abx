@@ -20,6 +20,13 @@ import {AbxSalts} from "../script/AbxSalts.sol";
 ///         Skipped unless `ABX_FORK_RPC_1` names an Ethereum RPC (read-only; nothing is sent):
 ///
 ///             ABX_FORK_RPC_1=<url> forge test --match-path test/RendererFork.t.sol -vv
+///
+///         It runs under Ethereum's current rules (the inline `evm_version` below, for this contract only), not
+///         foundry.toml's `paris`. Since its December 2026 upgrade, Art Blocks' registry reads dependency files
+///         through ABX FS's FileDataReader, whose code uses PUSH0 and MCOPY, which `paris` rejects as invalid opcodes:
+///         every registry read burned all its gas and reverted. Inline config changes only how the tests execute. The
+///         build stays `paris`, so the new generation's CREATE2 addresses are the canonical ones.
+/// forge-config: default.evm_version = "osaka"
 contract RendererForkTest is Test {
     address internal constant FACTORY = 0xEAB8a19fEada0DDba2FDE324715eBbB6234B5616; // SeriesCodeFactory
     address internal constant DEPLOYED_RENDERER = 0xBfa4181cd005b2CA64f8F124456c9fb6111a3A27; // spec v12

@@ -94,7 +94,7 @@ export function flzCompress(input: Uint8Array): Uint8Array {
 }
 
 /** Inflate a FastLZ stream — the JS mirror of `LibZip.flzDecompress` (for tests + off-chain serve). */
-export function flzDecompress(input: Uint8Array): Uint8Array {
+export function flzDecompress(input: Uint8Array, maxOutputLength = Infinity): Uint8Array {
   const n = input.length;
   const out: number[] = [];
   let i = 0;
@@ -103,10 +103,13 @@ export function flzDecompress(input: Uint8Array): Uint8Array {
     const t = c >> 5;
     if (t === 0) {
       const count = c + 1; // literal run
+      if (i + count >= n) throw new Error('Truncated FastLZ literal.');
+      if (out.length + count > maxOutputLength) throw new Error('FastLZ output exceeds the expected length.');
       for (let k = 0; k < count; k++) out.push(input[i + 1 + k]);
       i += 2 + c;
     } else {
       const extended = t === 7;
+      if (i + (extended ? 2 : 1) >= n) throw new Error('Truncated FastLZ match.');
       let len: number;
       let dm1: number;
       if (!extended) {
@@ -119,6 +122,8 @@ export function flzDecompress(input: Uint8Array): Uint8Array {
         i += 3;
       }
       const start = out.length - (dm1 + 1);
+      if (start < 0) throw new Error('Invalid FastLZ match distance.');
+      if (out.length + len > maxOutputLength) throw new Error('FastLZ output exceeds the expected length.');
       for (let k = 0; k < len; k++) out.push(out[start + k]); // overlap-safe (RLE)
     }
   }

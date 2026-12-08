@@ -1,5 +1,47 @@
 # @artblocks/abx-cli
 
+## 0.14.0
+
+### Minor Changes
+
+- d27ee56: Add `--recover-staging <txHash>` to the 1/1 and edition `--onchain-image` deploys, and `recoverStagedContent` to the SDK, to reuse a confirmed staging transaction after verifying chain, chunk store, receipt, and stored bytes.
+- af9c8f0: Creator-wallet integrators can opt into required sponsorship. Existing callers keep automatic payer selection.
+
+  Add `--require-sponsorship` to creator-wallet collection deploys, editions, and resumed code setup. Preview the policy in text and JSON and require sponsored gas for every staged write.
+
+### Patch Changes
+
+- 8253328: Explain the separate API-key and creator-wallet grant revocation steps in auth help and bundled guidance.
+- 754ae94: Explain how to preview and configure a sale when the ABX creator wallet owns the collection.
+- 58deb0b: `abx doctor` now shows the redacted first configured RPC endpoint and where the effective list came from (environment, advertised creator RPC, or public defaults), and labels the best archive probe when it differs.
+- 303fc67: Print a dry run from abx predict using the selected network, factory, salt, and known deployer.
+- Updated dependencies [d27ee56]
+- Updated dependencies [af9c8f0]
+  - @artblocks/abx-sdk@0.12.0
+  - @artblocks/abx-creator-wallet@0.3.0
+  - @artblocks/abx-indexer@0.2.9
+  - @artblocks/abx-storage@0.1.21
+  - @artblocks/abx-token-api@0.3.9
+
+## 0.13.1
+
+### Patch Changes
+
+- b7ca788: Show who can pay fees in creator-wallet collection deploy previews. The preview explains when the wallet may pay fees, when zero-value transactions can use sponsorship, and when the payer is chosen at submission.
+- 1ae460c: CLI users and SDK callers receive text for 20-byte hexadecimal addresses in inline traits. The parser preserves casing and leading zeros and continues to infer numbers for decimals and short hex values.
+- a8c1ea5: Show whether holders can burn their own tokens in every fresh collection deploy preview. The CLI labels the choice as permanent and names the opt-in flag.
+- fff9763: Show report status in `abx feedback --mine` when available. Use `--json` to read the full response and any status note.
+- 1a53e2b: Emit one parseable JSON document for `abx minter configure` and `abx minter buy` with `--json`. Send narration to stderr and document the actual dry-run plan and send result.
+- 875bc40: Keep printed deploy preview commands read-only and pin their selected chain. Preserve the confirmation option, signing lane, signer guard, and salt, including for edition previews.
+- bca7f55: Show the exact factory address in `abx predict` alongside the predicted address, lane, and salt.
+- Updated dependencies [b18a40c]
+- Updated dependencies [1ae460c]
+  - @artblocks/abx-token-api@0.3.8
+  - @artblocks/abx-sdk@0.11.1
+  - @artblocks/abx-creator-wallet@0.2.1
+  - @artblocks/abx-indexer@0.2.8
+  - @artblocks/abx-storage@0.1.20
+
 ## 0.13.0
 
 ### Minor Changes

@@ -1,5 +1,17 @@
 # @artblocks/abx-sdk
 
+## 0.12.0
+
+### Minor Changes
+
+- d27ee56: Add `--recover-staging <txHash>` to the 1/1 and edition `--onchain-image` deploys, and `recoverStagedContent` to the SDK, to reuse a confirmed staging transaction after verifying chain, chunk store, receipt, and stored bytes.
+
+## 0.11.1
+
+### Patch Changes
+
+- 1ae460c: CLI users and SDK callers receive text for 20-byte hexadecimal addresses in inline traits. The parser preserves casing and leading zeros and continues to infer numbers for decimals and short hex values.
+
 ## 0.11.0
 
 ### Minor Changes

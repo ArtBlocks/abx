@@ -13,6 +13,18 @@ cover the transaction value plus the quoted fees. Otherwise, an eligible zero-va
 ABX gas sponsorship. A non-zero-value transaction always needs enough native funds for value plus fees.
 There is no automatic switch to a different wallet.
 
+Add `--require-sponsorship` to `--embedded` (or `--sponsor`) on `deploy`, `deploy-series`,
+and `deploy-code`, including their edition variants and `deploy-code --resume`. Every collection
+transaction in the run requires sponsorship, including image staging, collection creation, and code
+setup. A funded wallet still uses sponsorship. The CLI stops when the account is ineligible on the
+selected network, the current budget is zero, or a call needs native value. The provider checks
+sponsorship again at submission. A denial stops the run, and confirmed transactions remain on-chain.
+
+Required sponsorship needs existing shared contracts, such as the factory, renderer, and seed
+source. Set up any missing prerequisites separately. Storage and hosting charges are separate
+from on-chain gas. The dry run shows the required mode in text and as
+`plan.paymentPolicy: "require-sponsorship"` in JSON.
+
 The [network table](/docs/reference/deployments) lists sponsorship availability. Wallet self-payment
 and sponsorship are separate provider capabilities: check `abx remote abx` and account capabilities.
 Self-payment can cover qualified networks without sponsorship, including Ethereum. Sponsorship is
@@ -29,8 +41,13 @@ Use the current CLI and refresh its installed skill after upgrading. During a pr
 older providers retain their sponsored-only behavior; recognition by the CLI does not enable a
 network or payment mode for an account.
 
-Human-readable creator-wallet dry runs for `deploy`, `deploy-series`, `deploy-code` (including
-`--resume`), and `deploy-contract` show the remaining sponsorship budget for an eligible target
+Human-readable creator-wallet collection dry runs (`deploy`, `deploy-series`, and `deploy-code`,
+including `--resume`) show who can pay fees on the target network. When both the creator wallet
+and sponsorship are available, the CLI uses the fee quote and wallet balance at submission to choose
+the payer. Sponsorship applies to eligible zero-value transactions. Collection deploy JSON shows the
+payment policy in `plan.paymentPolicy`.
+
+Those dry runs, plus `deploy-contract`, show the remaining sponsorship budget for an eligible target
 network in USD, with the service's UTC check time. Chains in a shared budget group draw from the
 same balance. The preview shows `$0.00` for a known empty balance and `unknown` when the snapshot is
 missing, invalid, at least 24 hours old, or has no balance for the target network. The service
@@ -51,9 +68,14 @@ The first creator-wallet operation asks you to approve one agent grant. This sin
 wallet transactions, including transferring funds and paying fees. ABX stores it in the operating
 system credential store and reuses it for up to 30 days unless revoked. There is no separate grant
 for sponsorship or self-payment. Review the network, transaction value, and permanent settings
-before sending. Run `abx auth access` to find the browser page for reviewing or revoking grants.
-Access tokens already issued can remain valid for up to 15 minutes after revocation.
-[Manage agent access](https://services.abx.io/authorize).
+before sending.
+
+### Revoke access
+
+- **API key.** Run `abx auth logout` to revoke the current API key and remove the matching saved key.
+- **Creator-wallet grant.** Run `abx auth access` to find the [Manage agent access](https://services.abx.io/authorize)
+  page. Sign in and revoke the grant there. Already-issued access tokens can remain valid for up
+  to 15 minutes after revocation.
 
 On macOS, Keychain may ask whether **Node** can access the saved ABX authorization. Your Mac password
 stays with macOS. This protects access to the cached grant; it does not approve a transaction.

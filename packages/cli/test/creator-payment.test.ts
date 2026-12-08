@@ -95,6 +95,27 @@ test('funded Base wallet self-pays; fee reserve includes L1 and operator charges
   assert.equal((await quoteCreatorPayment(client(0n, 8453), account, call, 100n)).mode, 'sponsored');
 });
 
+test('required sponsorship skips the funded wallet and refuses native value or missing eligibility', async () => {
+  const call = {...tx, chainId: 8453};
+  const funded = client(10_000n, 8453);
+  assert.equal((await quoteCreatorPayment(funded, account, call, 100n, async () => 0n)).mode, 'self-paid');
+  const rpc = {
+    ...funded,
+    getBalance: async () => assert.fail('required sponsorship must not check wallet funds'),
+    estimateFeesPerGas: async () => assert.fail('required sponsorship must not quote self-payment'),
+  } as unknown as PublicClient;
+  await preflightCreatorPayment(rpc, account, call, true);
+  assert.equal((await quoteCreatorPayment(rpc, account, call, 100n, undefined, true)).mode, 'sponsored');
+
+  const paid = {...call, value: '0x1'} as const;
+  await assert.rejects(preflightCreatorPayment(rpc, account, paid, true), /only supports zero-value/);
+  await assert.rejects(quoteCreatorPayment(rpc, account, paid, 100n, undefined, true), /only supports zero-value/);
+
+  const denied = {...account, capabilities: {...account.capabilities, sponsoredChains: []}};
+  await assert.rejects(preflightCreatorPayment(rpc, denied, call, true), /Required ABX sponsorship is not available/);
+  await assert.rejects(quoteCreatorPayment(rpc, denied, call, 100n, undefined, true), /Required ABX sponsorship is not available/);
+});
+
 test('non-zero value never falls back to sponsorship and insufficient funds fail before signing', async () => {
   await assert.rejects(
     quoteCreatorPayment(client(1000n, 8453), account, {...tx, chainId: 8453, value: '0x1'}, 100n, async () => 0n),
@@ -184,9 +205,9 @@ test('signing refuses substitutions of intent, payer, wallet, fees, or extra tra
   const sponsoredTx = (sponsored.signingRequest.body.params as {transaction: Record<string, unknown>}).transaction;
   delete sponsoredTx.max_fee_per_gas;
   delete sponsoredTx.max_priority_fee_per_gas;
-  assert.doesNotThrow(() =>
-    assertCreatorSigningRequest(sponsored, {...input, payment: {mode: 'sponsored', requiredBalance: 0n}}),
-  );
+  const sponsoredInput = {...input, payment: {mode: 'sponsored', requiredBalance: 0n} as const};
+  assert.doesNotThrow(() => assertCreatorSigningRequest(sponsored, sponsoredInput));
+  assert.throws(() => assertCreatorSigningRequest(prepared, sponsoredInput), /Nothing was signed/);
 
   const reject = (change: (p: CreatorPreparedOperation) => void) => {
     const p = structuredClone(prepared);

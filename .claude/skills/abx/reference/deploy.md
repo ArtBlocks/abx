@@ -30,6 +30,12 @@ static contracts cannot gain code extensions later.
 Run `abx capabilities --json` and the chosen command's help before constructing the plan. The
 capability contract, help, flag validation, and dry-run output are current product truth.
 
+Use `--embedded --require-sponsorship` when the creator requires sponsored gas throughout a
+collection deploy, including editions, on-chain staging, and `deploy-code --resume`. Confirm
+`plan.paymentPolicy` is `require-sponsorship` in the JSON preview. Sponsorship needs zero-value
+writes, provider eligibility, and existing shared contracts. `--sponsor` remains an alias for
+`--embedded`. Either spelling alone selects the payer automatically.
+
 ## Choose custody and resolution
 
 Treat custody, resolution, and mutability as separate decisions.
@@ -41,6 +47,11 @@ renderer. It implies on-chain resolution and requires no host or storage provide
 static projects and their editions in hot, wallet, or sponsored lanes. It stages bytes before deployment, so the
 plan has at least two transactions (more when content needs multiple chunks). Cold `--unsigned`
 staging is refused.
+
+If a 1/1 or its edition fails after the image manifest is confirmed, reuse the image with
+`abx deploy --onchain-image --image <path> --recover-staging <stagingTx>` and the original compression
+options. Use the final staging transaction hash printed before the collection write. A dry run
+compares the on-chain bytes with the file and previews the single remaining deploy transaction.
 
 Use `fastlz` for on-chain-readable compression. Gzip is an off-chain decode format and cannot be
 substituted for an on-chain-rendered field. Bare `--onchain-uri` may inline very small SVG/text

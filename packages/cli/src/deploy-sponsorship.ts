@@ -20,6 +20,23 @@ export function deploySponsorship(chainId: number, account: CreatorAccount): Dep
   return balance ? {checkedAt: snapshot.checkedAt, remainingMicros: balance.remainingMicros} : null;
 }
 
+export function deployPaymentSummary(chainId: number, account: CreatorAccount, requireSponsorship?: boolean): string {
+  if (requireSponsorship) return 'Who pays: sponsorship required for every transaction.';
+  const {capabilities} = account;
+  const canSelfPay = capabilities.selfPayment && !!capabilities.walletChains?.includes(chainId);
+  const canSponsor = capabilities.sponsorship && capabilities.sponsoredChains.includes(chainId);
+  if (canSelfPay && canSponsor) {
+    return 'Who pays: your creator wallet may pay fees. Eligible zero-value transactions can use sponsorship. ' +
+      'The payer is chosen at submission from the fee quote.';
+  }
+  if (canSelfPay) {
+    return 'Who pays: your creator wallet pays fees on this network. ' +
+      'The CLI checks funds at submission.';
+  }
+  if (canSponsor) return 'Who pays: eligible zero-value transactions use sponsorship on this network.';
+  return 'Who pays: neither self-payment nor sponsorship is enabled for this account on this network.';
+}
+
 export function printDeploySponsorship(budget: ReturnType<typeof deploySponsorship>): void {
   if (budget === undefined) return;
   const amount = budget

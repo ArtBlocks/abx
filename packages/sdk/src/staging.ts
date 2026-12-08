@@ -1,9 +1,11 @@
-import type {Address, Hex, PublicClient} from 'viem';
+import {concat, hexToBytes, parseEventLogs, type Address, type Hex, type PublicClient} from 'viem';
+import {abxChunkStoreAbi} from './abi/index.js';
 import {ensureChunkStore, planChunks, planContentTxs, stageContent, type ChunkStoreEvent, type ContentTxPlan} from './chunks.js';
 import {encodeReader} from './token.js';
 import {METADATA_REPRESENTATION as R} from './spine.js';
 import type {SendTx} from './execute.js';
 import {detectGasSchedule} from './gas-policy.js';
+import {flzDecompress} from './fastlz.js';
 
 /**
  * Content staging — putting a field's bytes on-chain behind the shared multi-chunk store/reader
@@ -162,6 +164,77 @@ export function planStagedContent(content: Uint8Array, compress: Compress, chain
   const representation = compress === 'gzip' ? R.readerGzip : R.reader;
   const stagedBytes = planned.reduce((n, c) => n + c.data.length, 0);
   return {content, fastlz, chunks: planned.length, stagedBytes, plan, representation};
+}
+
+export interface RecoverStagedContentArgs {
+  /** The successful staging transaction (the `writeContent` or final `writeManifest` tx). */
+  txHash: Hex;
+  /** The original file bytes, before any compression. */
+  content: Uint8Array;
+  compress: Compress;
+  /** The chain the caller selected; the RPC must report the same id. */
+  chainId: number;
+  /** Required for gzip recovery. The decoder must cap output at maxOutputLength. */
+  gunzip?: (bytes: Uint8Array, maxOutputLength: number) => Uint8Array;
+  /** Allowed chunk stores for the selected chain. The receipt must target one of them. */
+  stores: readonly Address[];
+  publicClient: Pick<PublicClient, 'getChainId' | 'getTransactionReceipt' | 'getCode' | 'readContract'>;
+}
+
+/**
+ * Recover an existing manifest only after its receipt and decoded bytes match this deployment.
+ * Fetch each immutable chunk's bytecode separately to avoid assembling the image in one eth_call.
+ */
+export async function recoverStagedContent(args: RecoverStagedContentArgs): Promise<{manifest: Address; value: Hex; representation: string}> {
+  if (!['none', 'fastlz', 'gzip'].includes(args.compress)) throw new Error(`recover staging: unsupported codec '${String(args.compress)}'`);
+  const gunzip = args.compress === 'gzip' ? args.gunzip : undefined;
+  if (args.compress === 'gzip' && !gunzip) throw new Error('recover staging: gzip recovery requires a decoder.');
+  const live = await args.publicClient.getChainId();
+  if (live !== args.chainId) throw new Error(`recover staging: RPC is on chain ${live}, expected ${args.chainId}`);
+  const receipt = await args.publicClient.getTransactionReceipt({hash: args.txHash});
+  if (receipt.status !== 'success') throw new Error(`recover staging: transaction ${args.txHash} did not succeed`);
+  const store = args.stores.find((expected) => expected.toLowerCase() === receipt.to?.toLowerCase());
+  if (!store) throw new Error(`recover staging: transaction ${args.txHash} did not target an allowed chunk store`);
+  const logs = receipt.logs.filter((log) => log.address.toLowerCase() === store.toLowerCase());
+  const events = parseEventLogs({abi: abxChunkStoreAbi, eventName: 'ManifestWritten', logs});
+  if (events.length !== 1) throw new Error(`recover staging: expected one ManifestWritten from ${store}, found ${events.length}`);
+  const {manifest, chunkCount} = events[0].args;
+  const code = await args.publicClient.getCode({address: manifest});
+  if (!code?.startsWith('0x00')) throw new Error(`recover staging: manifest ${manifest} has no SSTORE2 code`);
+  const chunks = await args.publicClient.readContract({
+    address: store, abi: abxChunkStoreAbi, functionName: 'manifestChunks', args: [manifest],
+  });
+  if (BigInt(chunks.length) !== chunkCount) throw new Error('recover staging: receipt and manifest chunk counts differ');
+
+  const mismatch = () => new Error(`recover staging: stored bytes at ${manifest} do not match the locally prepared bytes`);
+  const gzipParts: Uint8Array[] = [];
+  let position = 0;
+  const batchSize = 8;
+  for (let index = 0; index < chunks.length; index += batchSize) {
+    const parts = await Promise.all(chunks.slice(index, index + batchSize).map(async ({pointer, compressed}) => {
+      const chunkCode = await args.publicClient.getCode({address: pointer});
+      if (!chunkCode?.startsWith('0x00')) throw new Error(`recover staging: chunk ${pointer} has no SSTORE2 code`);
+      return {bytes: hexToBytes(chunkCode).subarray(1), compressed};
+    }));
+    for (const part of parts) {
+      if (gunzip) {
+        if (part.compressed) throw new Error('recover staging: expected unwrapped gzip chunks');
+        gzipParts.push(part.bytes);
+        continue;
+      }
+      const bytes = part.compressed ? flzDecompress(part.bytes, args.content.length - position) : part.bytes;
+      if (position + bytes.length > args.content.length ||
+          bytes.some((byte, offset) => byte !== args.content[position + offset])) throw mismatch();
+      position += bytes.length;
+    }
+  }
+  if (gunzip) {
+    const bytes = gunzip(concat(gzipParts), args.content.length);
+    if (bytes.length !== args.content.length || bytes.some((byte, offset) => byte !== args.content[offset])) throw mismatch();
+  } else if (position !== args.content.length) {
+    throw mismatch();
+  }
+  return {manifest, value: encodeReader(store, manifest), representation: args.compress === 'gzip' ? R.readerGzip : R.reader};
 }
 
 /** Progress from {@link stageFieldContent}, so a caller can narrate without the SDK printing

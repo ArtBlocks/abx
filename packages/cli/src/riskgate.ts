@@ -60,6 +60,10 @@ export function laneFromFlags(flags: Flags): Lane {
   // is falsy — so a truthiness test sent that caller down the hot-key lane after they explicitly named
   // the wallet one. That is the one direction that matters: asking for a browser approval and getting
   // an unattended key signature instead. Naming a lane selects it, full stop.
+  if (flags['require-sponsorship'] !== undefined) {
+    if (flags['require-sponsorship'] !== 'true') throw new Error('--require-sponsorship takes no value.');
+    if (!named.includes('sponsor')) throw new Error('--require-sponsorship requires --embedded or --sponsor.');
+  }
   if (named.includes('unsigned')) return 'unsigned';
   if (named.includes('sign')) return 'sign';
   if (named.includes('sponsor')) return 'sponsor';
@@ -383,8 +387,14 @@ async function simulateDryRun(
   return {status: 'would-succeed', ...priced};
 }
 
+export function deployPaymentPolicy(lane: Lane, requireSponsorship?: boolean): DeployPlan['paymentPolicy'] {
+  if (lane !== 'sponsor') return null;
+  return requireSponsorship ? 'require-sponsorship' : 'prefer-self-payment';
+}
+
 export interface GatedSendOptions {
   chainKey: string;
+  requireSponsorship?: boolean;
   /** An authenticated budget reading already obtained by the caller for this deploy preview. */
   sponsorshipBudget?: DeployPlan['sponsorshipBudget'];
   /** The address that must sign (onlyOwner / token holder) — shown to the human, guards the hot
@@ -395,6 +405,8 @@ export interface GatedSendOptions {
   client?: PublicClient;
   /** Reuse the same dry-run result in a command's outer JSON envelope. Never runs on a send. */
   onSimulation?: (simulation: DryRunSimulation) => void;
+  /** Receive the --json dry-run plan instead of printing it, so the caller can emit one document. */
+  onPlan?: (plan: Record<string, unknown>) => void;
 }
 
 /** Resolve the signer a preview should simulate from the same source the hot send will use.
@@ -430,11 +442,11 @@ export async function gatedSend(provider: TxProvider, flags: Flags, opts: GatedS
     if (flags.json !== undefined) {
       const simulation = await simulateDryRun(prepared, opts.chainKey, expectedSigner, false, opts.client, lane === 'sponsor');
       opts.onSimulation?.(simulation);
-      console.log(JSON.stringify({
+      const plan = {
         dryRun: true,
         sent: false,
         lane,
-        paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+        paymentPolicy: deployPaymentPolicy(lane, opts.requireSponsorship),
         ...(opts.sponsorshipBudget !== undefined ? {sponsorshipBudget: opts.sponsorshipBudget} : {}),
         expectedSigner: expectedSigner ?? null,
         transaction: prepared,
@@ -444,9 +456,13 @@ export async function gatedSend(provider: TxProvider, flags: Flags, opts: GatedS
         simulation,
         readiness: currentSigningReadiness(lane, expectedSigner, simulation, BigInt(prepared.value)),
         transactions: {count: 1, approvals: 1},
-      }, null, 2));
+      };
+      // A caller that owns stdout (one-document --json commands) takes the plan instead of printing it.
+      if (opts.onPlan) opts.onPlan(plan);
+      else console.log(JSON.stringify(plan, null, 2));
     } else {
       printDryRunPreview(prepared, expectedSigner);
+      if (opts.requireSponsorship) console.log('    Who pays: sponsorship required for every transaction.');
       const simulation = await simulateDryRun(prepared, opts.chainKey, expectedSigner, true, opts.client, lane === 'sponsor');
       opts.onSimulation?.(simulation);
       const readiness = currentSigningReadiness(lane, expectedSigner, simulation, BigInt(prepared.value));
@@ -462,6 +478,7 @@ export async function gatedSend(provider: TxProvider, flags: Flags, opts: GatedS
   return signTx(provider, {
     lane,
     chainKey: opts.chainKey,
+    requireSponsorship: opts.requireSponsorship,
     expectedSigner,
     yes: !!flags.yes,
     port: flags.port ? Number(flags.port) : undefined,
