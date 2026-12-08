@@ -230,11 +230,19 @@ keys are real and independently lockable but are not enumerable from a bare head
 than implying the field scan is exhaustive. Every lock is independent: never infer one lock's state
 from another's.
 
-`abx verify --json` separates two verdicts that must not be conflated: `ok`/`contentIntegrity` is
-content-integrity ONLY (a hash mismatch, or none to check) and is the only field the exit code
-reflects; `availability` is a sibling verdict for render/serve readiness (`available` / `partial` /
-`unavailable` / `unknown`) that a missing render or an un-refetched `ipfs`/`arweave`/`url` locator
-moves, while `ok` stays unaffected by design. Report both, never collapse one into the other.
+`abx verify --json` reports `contentIntegrity` for hash comparisons and `availability` for whether
+the expected output is available. Report them separately. A missing render or an unconfirmed
+IPFS, Arweave, or URL locator affects availability.
+
+For `abx verify <address> --remote <name|url> --json`, the resolver's credentialed route performs
+the byte-hash comparison. A hosted report can show `ok: true` and exit successfully with
+`contentIntegrity: "not-checked"` if that comparison did not run. `no-commitments` means the route
+responded with nothing to compare. `ok` means the compared hashes matched, and `mismatch` means
+at least one failed and the command exits nonzero. A request failure can also exit nonzero.
+Use the remote's configured credential when the user authorizes the check. For automation that
+requires a match, check `.contentIntegrity == "ok"` in addition to the command's exit status.
+ABX FS uses `abxfs verify` for its CID comparison.
+
 `abx verify` also flags whether the project's stored `tokenURIRenderer`/generator pointers are the
 CURRENT canonical singletons — a `false` here means an older-but-working deployment (or a fully
 custom one), never "broken". `abx verify` names the previous canonical generation (the spec v12
