@@ -214,7 +214,7 @@ import {describeSchema, editionSchemaAdvisory, parseSchemaSpecs} from '../schema
 import {parseSeriesTraits} from '../series-traits.js';
 import {decodeOnChainJson} from '../served.js';
 import {openWalletSession, signHotSequence, signTx, type Lane, type SignResult} from '../signer.js';
-import {assertSponsorConfigured, openSponsoredSession, sponsoredPreviewAccount} from '@artblocks/abx-creator-wallet';
+import {assertSponsorConfigured, openSponsoredSession, sponsoredPreviewAccount, sponsoredWalletAccount} from '@artblocks/abx-creator-wallet';
 import {deployPaymentSummary, deploySponsorship, printDeploySponsorship} from '../deploy-sponsorship.js';
 
 // ── plan-object warning capture ──────────────────────────────────────────────────────────────────
@@ -369,28 +369,32 @@ export function assertRealIdentity(flags: Flags, o: {name: string; symbol: strin
   );
 }
 
+async function resolveCreatorDeployer(flags: Flags, provision: boolean): Promise<{
+  deployer: Address; sponsorshipBudget: DeployPlan['sponsorshipBudget'];
+}> {
+  const requireSponsorship = flags['require-sponsorship'] !== undefined;
+  const account = await sponsoredWalletAccount(CHAIN, {requireSponsorship, provision});
+  const deployer = account.wallet.address;
+  if (flags.for && String(flags.for).toLowerCase() !== deployer.toLowerCase()) {
+    throw new Error(
+      `--for ${String(flags.for)} does not match this account's ABX creator wallet ${deployer}. ` +
+        'Use the same ABX creator wallet for the preview and the sponsored send.',
+    );
+  }
+  const chainId = resolveChain(CHAIN).id;
+  const budget = deploySponsorship(chainId, account);
+  info(deployPaymentSummary(chainId, account, requireSponsorship));
+  printDeploySponsorship(budget);
+  if (requireSponsorship && budget?.remainingMicros === 0) {
+    throw new Error('Required ABX sponsorship has no remaining budget on this network.');
+  }
+  return {deployer, sponsorshipBudget: budget ?? null};
+}
+
 async function resolvePreviewDeployer(flags: Flags, lane: Lane, required = true): Promise<{
   deployer: Address | null; sponsorshipBudget: DeployPlan['sponsorshipBudget'];
 }> {
-  if (lane === 'sponsor') {
-    const requireSponsorship = flags['require-sponsorship'] !== undefined;
-    const account = await sponsoredPreviewAccount(CHAIN, {requireSponsorship});
-    const deployer = account.wallet.address;
-    if (flags.for && String(flags.for).toLowerCase() !== deployer.toLowerCase()) {
-      throw new Error(
-        `--for ${String(flags.for)} does not match this account's ABX creator wallet ${deployer}. ` +
-          'Use the same ABX creator wallet for the preview and the sponsored send.',
-      );
-    }
-    const chainId = resolveChain(CHAIN).id;
-    const budget = deploySponsorship(chainId, account);
-    info(deployPaymentSummary(chainId, account, requireSponsorship));
-    printDeploySponsorship(budget);
-    if (requireSponsorship && budget?.remainingMicros === 0) {
-      throw new Error('Required ABX sponsorship has no remaining budget on this network.');
-    }
-    return {deployer, sponsorshipBudget: budget ?? null};
-  }
+  if (lane === 'sponsor') return resolveCreatorDeployer(flags, false);
   if (flags.for) return {deployer: flags.for as Address, sponsorshipBudget: null};
   try {
     return {deployer: makeWalletClient({chainKey: CHAIN}).account.address, sponsorshipBudget: null};
@@ -1043,7 +1047,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   // A keyless preview needs `--for` (the address is a pure function of factory+salt+deployer). Check
   // it HERE, before the trust-anchor/content/plan steps print — hitting this after a wall of output
   // reads as "it half-worked", and a first-timer previewing with no key in .env always hits it.
-  if (requireSponsorship && !dryRun) await resolvePreviewDeployer(flags, lane);
+  if (requireSponsorship && !dryRun) await resolveCreatorDeployer(flags, true);
   const preview = dryRun ? await resolvePreviewDeployer(flags, lane) : null;
   const publicClient = makePublicClient({chainKey: CHAIN});
   // Verify the RPC really is CHAIN before any send (factory/renderer/staging/deploy). A dry run
@@ -1809,7 +1813,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
         'the next. Use the hot lane (a funded key), --sign (browser wallet), or --sponsor; --unsigned cannot stage content.',
     );
   }
-  if (requireSponsorship && !dryRun) await resolvePreviewDeployer(flags, lane);
+  if (requireSponsorship && !dryRun) await resolveCreatorDeployer(flags, true);
   const preview = dryRun ? await resolvePreviewDeployer(flags, lane) : null;
   const publicClient = makePublicClient({chainKey: CHAIN});
   await assertChainId(CHAIN, {allowUnreachable: dryRun});
@@ -2297,7 +2301,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
   const requireSponsorship = flags['require-sponsorship'] !== undefined;
   if (lane === 'sponsor') assertSponsorConfigured(CHAIN);
   const dryRun = isDryRun(flags);
-  if (requireSponsorship && !dryRun) await resolvePreviewDeployer(flags, lane);
+  if (requireSponsorship && !dryRun) await resolveCreatorDeployer(flags, true);
   const preview = dryRun ? await resolvePreviewDeployer(flags, lane) : null;
   assertRealIdentity(flags, {name, symbol, dryRun});
   const publicClient = makePublicClient({chainKey: CHAIN});
@@ -2991,7 +2995,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
   const requireSponsorship = flags['require-sponsorship'] !== undefined;
   if (lane === 'sponsor') assertSponsorConfigured(CHAIN);
   const dryRun = isDryRun(flags);
-  if (requireSponsorship && !dryRun) await resolvePreviewDeployer(flags, lane);
+  if (requireSponsorship && !dryRun) await resolveCreatorDeployer(flags, true);
   const preview = dryRun ? await resolvePreviewDeployer(flags, lane) : null;
   assertRealIdentity(flags, {name, symbol, dryRun});
   const onchainImage = !!flags['onchain-image'];
@@ -4130,7 +4134,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
   const requireSponsorship = flags['require-sponsorship'] !== undefined;
   if (lane === 'sponsor') assertSponsorConfigured(CHAIN);
   const dryRun = isDryRun(flags);
-  if (requireSponsorship && !dryRun && !isResume) await resolvePreviewDeployer(flags, lane);
+  if (requireSponsorship && !dryRun && !isResume) await resolveCreatorDeployer(flags, true);
   const name = flags.name ?? 'ABX Code';
   const symbol = flags.symbol ?? 'ABXC';
   assertRealIdentity(flags, {name, symbol, dryRun});
@@ -5199,7 +5203,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
       return;
     }
     const requiredSponsorship = requireSponsorship
-      ? await resolvePreviewDeployer({...flags, for: owner}, lane)
+      ? await resolveCreatorDeployer({...flags, for: owner}, !dryRun)
       : null;
     // Reconstruct `plan.calls` (one flat, ORDERED array) back into the four leg groups it was built
     // from — chunks, schemas, deps, uri, in that exact order (resume.ts's `planCoreLegs` guarantees
@@ -5669,7 +5673,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
   const requireSponsorship = flags['require-sponsorship'] !== undefined;
   if (lane === 'sponsor') assertSponsorConfigured(CHAIN);
   const dryRun = isDryRun(flags);
-  if (requireSponsorship && !dryRun) await resolvePreviewDeployer(flags, lane);
+  if (requireSponsorship && !dryRun) await resolveCreatorDeployer(flags, true);
   const name = flags.name ?? 'ABX Edition Code';
   const symbol = flags.symbol ?? 'ABXEC';
   assertRealIdentity(flags, {name, symbol, dryRun});

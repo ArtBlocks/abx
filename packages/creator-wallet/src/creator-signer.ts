@@ -79,15 +79,16 @@ type BoundCreatorAccount = CreatorAccount & {wallet: NonNullable<CreatorAccount[
 export function sponsoredPreviewAccount(
   chainKey: string, options: Pick<WalletOptions, 'env' | 'fetchImpl' | 'requireSponsorship'> = {},
 ): Promise<BoundCreatorAccount> {
-  return resolveWalletAccount(chainKey, {...options, provision: false});
+  return sponsoredWalletAccount(chainKey, {...options, provision: false});
 }
 
 /** A real send can provision the wallet. Existing address-only callers need no account details. */
 export async function sponsoredWalletAddress(chainKey: string, options: WalletOptions = {}): Promise<Address> {
-  return (await resolveWalletAccount(chainKey, options)).wallet.address;
+  return (await sponsoredWalletAccount(chainKey, options)).wallet.address;
 }
 
-async function resolveWalletAccount(chainKey: string, options: WalletOptions): Promise<BoundCreatorAccount> {
+/** Resolve the account, optionally provisioning an eligible wallet for a real command. */
+export async function sponsoredWalletAccount(chainKey: string, options: WalletOptions = {}): Promise<BoundCreatorAccount> {
   const env = options.env ?? process.env;
   const chain = resolveChain(chainKey);
   assertSponsorConfiguredWithEnv(chainKey, env);
@@ -99,6 +100,7 @@ async function resolveWalletAccount(chainKey: string, options: WalletOptions): P
   });
   let account = await api.account();
   if (!account.wallet && options.provision) {
+    if (options.requireSponsorship) assertCreatorSponsorship(account, chain.id);
     await api.provisionWallet();
     account = await api.account();
   }

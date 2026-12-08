@@ -25,20 +25,30 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
     const methods: string[] = [];
     let failL1 = false;
     let accountReads = 0;
+    let walletProvisions = 0;
+    let hasWallet = true;
     let sponsorEligible = true;
     const checkedAt = new Date().toISOString();
     const balances = [
       {chainIds: [8453, 42161], remainingMicros: 1_250_001},
       {chainIds: [84532, 421614], remainingMicros: 0},
     ];
+    const wallet = {address: signer, provider: 'privy', providerAppId: 'test'};
     const server = createServer(async (req, res) => {
+      if (req.url === '/v1/wallet' && req.method === 'POST') {
+        walletProvisions++;
+        hasWallet = true;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({...wallet, created: true}));
+        return;
+      }
       if (req.url === '/v1/account' && req.method === 'GET') {
         accountReads++;
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify({
           accountId: 'creator', emailVerified: true,
-          wallet: {address: signer, provider: 'privy', providerAppId: 'test'},
-          capabilities: {wallet: true, sponsorship: sponsorEligible, sponsoredChains: [8453, 84532], sponsorshipBudget: true, selfPayment: true, walletChains: [8453]},
+          wallet: hasWallet ? wallet : null,
+          capabilities: {wallet: hasWallet, sponsorship: sponsorEligible, sponsoredChains: [8453, 84532], sponsorshipBudget: true, selfPayment: true, walletChains: [8453]},
           sponsorshipBudget: {checkedAt, balances},
         }));
         return;
@@ -164,16 +174,24 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
         run(process.execPath, ['--import', 'tsx', main, 'utils', '--require-sponsorship'], {env, timeout: 30_000}),
         /supported by deploy, deploy-series, and deploy-code/,
       );
-      sponsorEligible = false;
-      await assert.rejects(preview(['deploy'], '--embedded', '--require-sponsorship'), /Required ABX sponsorship is not available/);
-      const rpcReadsBeforeSend = methods.length;
-      const accountReadsBeforeSend = accountReads;
-      await assert.rejects(run(process.execPath, ['--import', 'tsx', main, 'deploy',
+      const liveDeploy = (...args: string[]) => run(process.execPath, ['--import', 'tsx', main, 'deploy',
         '--name', 'Fee test', '--symbol', 'FEE', '--image', image, '--onchain-image',
-        '--embedded', '--require-sponsorship', '--yes'], {env, timeout: 30_000}),
-      /Required ABX sponsorship is not available/);
+        '--embedded', '--require-sponsorship', '--yes', ...args], {env, timeout: 30_000});
+      const rpcReadsBeforeSend = methods.length;
+      hasWallet = false;
+      await assert.rejects(preview(['deploy'], '--embedded', '--require-sponsorship'), /has not provisioned one yet/);
+      assert.equal(walletProvisions, 0, 'a dry run only reads the account');
+
+      sponsorEligible = false;
+      const accountReadsBeforeSend = accountReads;
+      await assert.rejects(liveDeploy(), /Required ABX sponsorship is not available/);
       assert.equal(accountReads, accountReadsBeforeSend + 1, 'a real send preflights the creator account');
-      assert.equal(methods.length, rpcReadsBeforeSend, 'an ineligible wallet stops before deploy RPCs');
+      assert.equal(walletProvisions, 0, 'an ineligible account stops before wallet provisioning');
+
+      sponsorEligible = true;
+      await assert.rejects(liveDeploy('--for', clone), /does not match this account's ABX creator wallet/);
+      assert.equal(walletProvisions, 1, 'an eligible live deploy provisions the wallet before checking its address');
+      assert.equal(methods.length, rpcReadsBeforeSend, 'each refusal stops before deploy RPCs');
     } else {
       await assert.rejects(preview(['deploy'], '--embedded', '--require-sponsorship'), /has no remaining budget/);
     }
