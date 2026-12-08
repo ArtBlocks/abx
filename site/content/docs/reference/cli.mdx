@@ -28,6 +28,11 @@ built-in help.
 | `status` | Show resolver indexing state |
 | `version` / `help` | Show the installed version or command help |
 
+If the RPC explicitly refuses an `abx tokenuri` read because of its gas allowance or cap,
+set the chain-specific override (for example, `ABX_RPC_URLS_BASE_SEPOLIA`) to an endpoint
+with a higher `eth_call` gas limit and retry. An unavailable bytecode check leaves contract
+presence unknown.
+
 ## Deploy
 
 | Command | Use |
