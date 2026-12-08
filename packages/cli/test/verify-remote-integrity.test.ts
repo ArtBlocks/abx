@@ -21,6 +21,10 @@ function mockResolver(opts: {
   verified: boolean | 'unauthorized' | 'missing' | 'none';
   imageRepresentation?: string;
   effectStatus?: 'failed' | 'stale';
+  effectError?: unknown;
+  /** `self-hosted` serves no managed renderer; `maxLoadMs` adds the declared load limit. */
+  render?: 'managed' | 'self-hosted';
+  maxLoadMs?: number;
 }): Promise<{server: Server; port: number; seen: string[]}> {
   const seen: string[] = [];
   const server = createServer((req, res) => {
@@ -34,11 +38,19 @@ function mockResolver(opts: {
         service: {name: 'Managed Test'},
         interfaces: ['abx-token-api/v1'],
         chains: [11155111],
-        render: {
-          attached: true,
-          constraints: {hardwareAcceleration: false, maxCaptureDelayMs: 45_000},
-          effects: [{key: 'render', outputs: [{key: 'image', mimeType: 'image/png'}]}],
-        },
+        ...(opts.render === 'self-hosted'
+          ? {}
+          : {
+              render: {
+                attached: true,
+                constraints: {
+                  hardwareAcceleration: false,
+                  maxCaptureDelayMs: 45_000,
+                  ...(opts.maxLoadMs !== undefined ? {maxLoadMs: opts.maxLoadMs} : {}),
+                },
+                effects: [{key: 'render', outputs: [{key: 'image', mimeType: 'image/png'}]}],
+              },
+            }),
       });
     }
     if (req.url === `/api/project/${ADDR}`) {
@@ -59,7 +71,7 @@ function mockResolver(opts: {
       if (opts.effectStatus) {
         return json(200, {
           counts: {upToDate: 0, stale: opts.effectStatus === 'stale' ? 1 : 0, rendering: 0, failed: opts.effectStatus === 'failed' ? 1 : 0},
-          tokens: [{tokenId: '0', effectKey: 'render', status: opts.effectStatus, error: 'render_timeout', attempts: 5}],
+          tokens: [{tokenId: '0', effectKey: 'render', status: opts.effectStatus, error: opts.effectError ?? 'the page exceeded the navigation time budget (retry scheduled)', attempts: 2}],
         });
       }
       // a static-image project: nothing to render, so the render lane has nothing to report
@@ -86,6 +98,66 @@ test('failed hosted renders explain completion, bounded delay, and explicit no-G
     assert.match(out, /explicitly has no GPU\/WebGL hardware acceleration/i);
     assert.match(out, /GPU-capable effects worker/i);
     assert.doesNotMatch(out, /blank.*means.*GPU/i);
+  } finally {
+    server.close();
+  }
+});
+
+test('a failed managed render without the remote token never suggests an un-runnable re-render', async () => {
+  const {server, port} = await mockResolver({verified: true, effectStatus: 'failed', maxLoadMs: 30_000});
+  try {
+    const {out} = await runCli(['verify', ADDR, '--remote', `http://127.0.0.1:${port}`]);
+    assert.doesNotMatch(out, /--force --remote/);
+    assert.match(out, /scheduled another attempt/i);
+    assert.match(out, /fit the 30000ms load limit/i);
+    assert.match(out, /publish your own render: https:\/\/docs\.abx\.io\/docs\/protocol\/effects#publishing-externally-rendered-outputs/);
+    // the general guidance names the load clock as separate from the capture delay
+    assert.match(out, /longer than 30000ms to load \(render\.captureDelay does not extend that\)/i);
+  } finally {
+    server.close();
+  }
+});
+
+test('a failed render with a non-text diagnostic still reports the retry guidance', async () => {
+  const {server, port} = await mockResolver({verified: true, effectStatus: 'failed', effectError: 42});
+  try {
+    const {out} = await runCli(['verify', ADDR, '--remote', `http://127.0.0.1:${port}`]);
+    assert.match(out, /see runner logs/);
+    assert.match(out, /Check the renderer status for retry information/);
+  } finally {
+    server.close();
+  }
+});
+
+test('a failed managed render from an older service omits the load limit it never declared', async () => {
+  const {server, port} = await mockResolver({verified: true, effectStatus: 'failed'});
+  try {
+    const {out} = await runCli(['verify', ADDR, '--remote', `http://127.0.0.1:${port}`]);
+    assert.doesNotMatch(out, /--force --remote/);
+    assert.match(out, /Reduce the work before DOMContentLoaded/i);
+    assert.doesNotMatch(out, /\d+ms to load/);
+  } finally {
+    server.close();
+  }
+});
+
+test('a token holder on a managed remote also gets the re-render command as the publish-your-own path', async () => {
+  const {server, port} = await mockResolver({verified: true, effectStatus: 'failed', maxLoadMs: 30_000});
+  try {
+    const {out} = await runCli(['verify', ADDR, '--remote', `http://127.0.0.1:${port}`, '--remote-token', 'k']);
+    assert.match(out, /scheduled another attempt/i);
+    assert.match(out, new RegExp(`abx render ${ADDR} 0 --force --remote http://127\\.0\\.0\\.1:${port}\` with a backend that can publish a URL`));
+  } finally {
+    server.close();
+  }
+});
+
+test('a failed render on a self-hosted remote keeps the re-render hint', async () => {
+  const {server, port} = await mockResolver({verified: true, effectStatus: 'failed', render: 'self-hosted'});
+  try {
+    const {out} = await runCli(['verify', ADDR, '--remote', `http://127.0.0.1:${port}`, '--remote-token', 'k']);
+    assert.match(out, new RegExp(`\\(fix, then \`abx render ${ADDR} 0 --force --remote http://127\\.0\\.0\\.1:${port}\`\\)`));
+    assert.doesNotMatch(out, /scheduled another attempt/i);
   } finally {
     server.close();
   }

@@ -95,7 +95,7 @@ import {
 } from '../remote.js';
 import {describeSchema} from '../schema.js';
 import {looksPerTokenAttributes, parseSeriesTraitsById} from '../series-traits.js';
-import {renderFailureGuidance} from '../renderer-guidance.js';
+import {failedRenderHint, renderFailureGuidance} from '../renderer-guidance.js';
 
 // ── predict ──────────────────────────────────────────────────────────────────
 // Pre-compute a deploy address from a salt — so you can stand up the resolver and
@@ -960,6 +960,9 @@ export async function cmdVerifyRemote(
   }
   const base = (await serviceInterfaceClient(remote, TOKEN_API_INTERFACE, descriptor)).baseUrl;
   const managedRender = descriptor?.render?.attached ? descriptor.render : undefined;
+  // How to name this remote in a suggested command: its name when it has one (so the right
+  // credential variable is read), otherwise the service URL.
+  const remoteLabel = remote.name?.toLowerCase() ?? base;
   const chainId = resolveChain(CHAIN).id;
   // Same shape, same field names as the local lane's `verifyReport` (cmdVerifyBody) wherever the
   // two lanes answer the same question, so a caller doesn't need a second parser for `--remote`.
@@ -1059,14 +1062,18 @@ export async function cmdVerifyRemote(
   if (statusRes?.ok) {
     const report = (await statusRes.json()) as {
       counts: {upToDate: number; stale: number; rendering: number; failed: number};
-      tokens: Array<{tokenId: string; effectKey: string; status: string; error?: string; attempts?: number}>;
+      tokens: Array<{tokenId: string; effectKey: string; status: string; error?: unknown; attempts?: number}>;
     };
     const relevant = report.tokens.filter((t) => renderableIds.has(t.tokenId));
     for (const t of relevant) {
       const label = `token #${t.tokenId} ${t.effectKey}`;
       if (t.status === 'up-to-date') ok(`${label}: current artifact present at the current state`);
       else if (t.status === 'rendering') info(`${label}: rendering — the effects runner is on it`);
-      else if (t.status === 'failed') console.log(`    ${c.red}✗${c.reset} ${label}: FAILED${t.attempts ? ` after ${t.attempts} attempt(s)` : ''} — ${t.error ?? 'see runner logs'} ${dim(`(fix, then \`abx render ${address} ${t.tokenId} --force --remote ${base}\`)`)}`);
+      else if (t.status === 'failed') {
+        const error = typeof t.error === 'string' ? t.error : undefined;
+        const hint = failedRenderHint({address, tokenId: t.tokenId, remoteLabel, hasToken: Boolean(remote.token), managedRender, error});
+        console.log(`    ${c.red}✗${c.reset} ${label}: FAILED${t.attempts ? ` after ${t.attempts} attempt(s)` : ''} — ${error ?? 'see runner logs'} ${dim(`(${hint})`)}`);
+      }
       else console.log(`    ${c.orange}⚠${c.reset} ${label}: stale — no render at the current state yet (the runner's next notify/sweep picks it up, or \`abx render ${address} --remote ${base}\`)`);
     }
     const upToDate = relevant.filter((t) => t.status === 'up-to-date').length;

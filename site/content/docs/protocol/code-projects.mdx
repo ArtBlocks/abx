@@ -123,6 +123,12 @@ requires hardware acceleration needs a GPU-capable effects worker; the default s
 Playwright/Fly scaffold does not itself guarantee GPU access. For slow software-compatible projects,
 signal readiness with `abx.done()` and use a supported `render.captureDelay` when necessary.
 
+A service may also declare `render.constraints.maxLoadMs`, the longest it waits for the document to
+load. Synchronous work at load counts against it. `render.captureDelay` is a separate clock that
+starts only after load succeeds, so it does not extend the load limit. If initial load cannot be made
+faster, render elsewhere and
+[publish the outputs](/docs/protocol/effects#publishing-externally-rendered-outputs).
+
 Set the collection parameters `render.imageWidth` and `render.aspectRatio` (width divided by height)
 to frame hosted and self-hosted captures consistently. They are part of token data, so a change
 creates a new render input rather than mutating an existing output.
