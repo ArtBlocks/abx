@@ -49,7 +49,7 @@ test('splitScriptChunks: a 22 kB+ span with no newline is refused (the `mass` sp
   // `\n` join made that a SyntaxError. Refusing is the honest outcome — there is no split that
   // matches the on-chain join.
   const src = `${'x'.repeat(DEFAULT_SCRIPT_CHUNK_SIZE)}mass`;
-  assert.throws(() => splitScriptChunks(src), /no newline/);
+  assert.throws(() => splitScriptChunks(src), /no newline[\s\S]*p5\.js or three\.js belong in --dep, not --script/);
 });
 
 test('splitScriptChunks: CRLF files still reassemble (split is on LF)', () => {

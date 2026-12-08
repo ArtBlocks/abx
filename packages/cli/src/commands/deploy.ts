@@ -20,6 +20,9 @@ import {SelfHostIndexer} from '@artblocks/abx-indexer';
 import {
   type Address,
   DEFAULT_CHAIN_KEY,
+  DEFAULT_CHUNK_SIZE,
+  MAX_MANIFEST_CHUNKS,
+  assertManifestFits,
   DEP_RESOLUTION,
   type DepCheck,
   METADATA_FIELD as F,
@@ -235,6 +238,10 @@ function beginPlanWarnings(): void {
 }
 function recordPlanWarnings(lines: string[]): void {
   for (const l of lines) planWarnings.push(stripAnsiForPlan(l));
+}
+function reportPreviewSize(line: string): void {
+  recordPlanWarnings([line]);
+  console.log(line);
 }
 function warn(s: string): void {
   planWarnings.push(stripAnsiForPlan(s));
@@ -683,6 +690,39 @@ export function imageResolvesWithoutServer(flags: Flags, onchainImage: boolean):
   return !!flags.image && DIRECT_URL_BACKENDS.has(backendResolution(storageOverrides(flags)).backend);
 }
 
+// On the legacy schedule, one fresh 32-byte storage slot costs 22,100 gas. Calldata and
+// event data add about 24 gas/byte. Scale that bound for chains with higher state pricing.
+export const INLINE_FIELD_GAS_PER_BYTE = 715;
+
+function estimatedInlineSvgGas(svgBytes: number, stagedDeployGas: bigint, chainId?: number): bigint {
+  const {storageScale} = gasPolicyForChain(chainId);
+  return stagedDeployGas + BigInt(svgBytes) * BigInt(INLINE_FIELD_GAS_PER_BYTE * storageScale);
+}
+
+export function inlineSvgFitsEstimate(svgBytes: number, stagedDeployGas: bigint | null, chainId?: number): boolean {
+  if (stagedDeployGas === null || stagedDeployGas <= 0n) return false;
+  const estimate = estimatedInlineSvgGas(svgBytes, stagedDeployGas, chainId);
+  return estimate * 10n <= BigInt(estimateGasAllowanceForChain(chainId)) * 9n;
+}
+
+function inlineSvgHint(approvals: number, svgBytes: number, stagedDeployGas: bigint, chainId: number): string {
+  const estimate = estimatedInlineSvgGas(svgBytes, stagedDeployGas, chainId);
+  return (
+    `${bold('one-transaction alternative:')} the gas estimate suggests this SVG could fit inline with ${bold('--onchain-uri')} ` +
+    `instead of ${bold('--onchain-image')} (${approvals} transactions here). Inline stores the bytes directly in contract storage. ` +
+    `Estimated inline gas: ~${estimate.toLocaleString('en-US')}. Preview that form before changing lanes.`
+  );
+}
+
+async function estimateStagedDeployGas(client: PublicClient, account: Address, prepare: () => PreparedTx): Promise<bigint | null> {
+  try {
+    const tx = prepare();
+    return await client.estimateGas({account, to: tx.to ?? undefined, data: tx.data, value: BigInt(tx.value)});
+  } catch {
+    return null;
+  }
+}
+
 export function imageEndsUpOnChain(flags: Flags, onchainImage: boolean): boolean {
   if (onchainImage) return true;
   const image = typeof flags.image === 'string' ? flags.image : undefined;
@@ -904,18 +944,31 @@ async function preflightImageStaging(
   flags: Flags,
   lane: Lane,
   name: string,
-  count: number,
+  imagePaths: readonly string[],
   explicitSalt: Hex | undefined,
   permanentWarnings: string[],
 ): Promise<SendTx | undefined> {
-  if (!flags['onchain-image'] || isDryRun(flags)) return;
+  if (!flags['onchain-image']) return;
+  const compress = parseCompress(flags.compress);
+  const manifestCapacity = MAX_MANIFEST_CHUNKS * DEFAULT_CHUNK_SIZE;
+  for (const imagePath of imagePaths) {
+    const bytes = statSync(imagePath).size;
+    if (compress !== 'gzip') {
+      assertManifestFits(Math.ceil(bytes / DEFAULT_CHUNK_SIZE));
+    } else if (bytes > manifestCapacity - DEFAULT_CHUNK_SIZE) {
+      // Near the limit, gzip header and block overhead may affect the chunk count even when
+      // the input fits. Compute the exact plan before any trust-anchor setup or staging.
+      computeContentPlan(readFileSync(imagePath), compress);
+    }
+  }
+  if (isDryRun(flags)) return;
   const deployer = flags.for as Address | undefined;
   if (explicitSalt && deployer) assertSaltGuardForDeployer(explicitSalt, deployer);
   const guard = explicitSalt ? saltGuard(explicitSalt) : zeroAddress;
   const expectedSigner = deployer ?? (guard === zeroAddress ? undefined : guard);
   const hotStage = lane === 'send' ? envStagingSender(!!flags.yes, expectedSigner) : undefined;
   await confirmSend(
-    `About to stage ${count} image(s) on-chain and deploy "${name}" on ${CHAIN}. Staging and any required contract setup spend gas before the collection deploys.` + permanentConfirmText(permanentWarnings),
+    `About to stage ${imagePaths.length} image(s) on-chain and deploy "${name}" on ${CHAIN}. Staging and any required contract setup spend gas before the collection deploys.` + permanentConfirmText(permanentWarnings),
     flags,
   );
   return hotStage;
@@ -1096,7 +1149,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
     : null;
   if (recoveredImage) info(recoveredImage.note);
   const hotStage = needsImageStaging
-    ? await preflightImageStaging(flags, lane, name, 1, explicitSalt, permanentWarnings)
+    ? await preflightImageStaging(flags, lane, name, [flags.image as string], explicitSalt, permanentWarnings)
     : undefined;
 
   if (!serveAfter) step('Trust anchor');
@@ -1247,7 +1300,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   if (needsImageStaging) {
     step('Stage on-chain image');
     if (dryRun) {
-      info(await previewImageStaging(flags.image as string, parseCompress(flags.compress)));
+      info(await previewImageStaging(flags.image as string, parseCompress(flags.compress), reportPreviewSize));
     } else if (lane !== 'send') {
       // wallet lane: the staging tx(s) are signed by the connecting wallet, so they're deferred
       // into the sign session below (one connect, then approve each step) and baked there.
@@ -1281,12 +1334,6 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
         return (contentPlan.plan.mode === 'single' ? 1 : contentPlan.plan.txCount) + 1; // staging tx(s) + the deploy tx
       })()
     : 1;
-  if (dryRun && needsImageStaging && imageEndsUpOnChain(flags, false)) {
-    warn(
-      `${bold('one-transaction alternative:')} this SVG can be inlined with bare ${bold('--onchain-uri')} instead of staged with ` +
-        `${bold('--onchain-image')} (${approvals} transactions here). Dry-run that form before changing lanes.`,
-    );
-  }
 
   // Mint-on-deploy is the default; --no-mint defers it so you can stand up + warm
   // the resolver at the (known) address first, then `abx mint`. The demo always mints.
@@ -1403,10 +1450,20 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
     // The whole point of the readout: it is the contract. The real deploy writes EXACTLY these
     // values — nothing is added, inferred, or substituted between here and the on-chain tx.
     info(dim('the values above are exactly what a real deploy writes — nothing else is added.'));
+    const targetChainId = resolveChain(CHAIN).id;
+    const prepare = () => prepareDeployOneOfOne({factory, params, salt, chainId: targetChainId, clone: predicted});
     const estimate = await previewImageDeployFees(publicClient, deployer, lane,
       needsImageStaging || (onChainUri && (renderer === zeroAddress || (!onchainImage && !!flags.image && imageResolvesWithoutServer(flags, false) && !imageEndsUpOnChain(flags, false)))),
-      () => prepareDeployOneOfOne({factory, params, salt, chainId: resolveChain(CHAIN).id, clone: predicted}),
+      prepare,
     );
+    if (needsImageStaging && renderer !== zeroAddress && planImageFile && imageEndsUpOnChain(flags, false)) {
+      // The staged deploy preview omits the artwork bytes. Estimate that transaction as the
+      // fixed cost so the dry run never sends the private SVG to the RPC to price the alternative.
+      const stagedGas = await estimateStagedDeployGas(publicClient, deployer, prepare);
+      if (stagedGas !== null && inlineSvgFitsEstimate(planImageFile.bytes, stagedGas, targetChainId)) {
+        warn(inlineSvgHint(approvals, planImageFile.bytes, stagedGas, targetChainId));
+      }
+    }
     console.log(`\n  ${g('dry run')} ${dim('— nothing sent, no bytes stored. Re-run without --dry-run to deploy.')}\n`);
     // A dry run DOES know the address when --salt pinned it (a pure function of factory+salt); without
     // --salt it's null — reporting the freshly-reserved one would be a real-looking value a script
@@ -1859,7 +1916,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
     : null;
   if (recoveredImage) info(recoveredImage.note);
   const hotStage = needsImageStaging
-    ? await preflightImageStaging(flags, lane, name, 1, explicitSalt, permanentWarnings)
+    ? await preflightImageStaging(flags, lane, name, [flags.image as string], explicitSalt, permanentWarnings)
     : undefined;
 
   step('Trust anchor');
@@ -1926,7 +1983,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
   };
   if (needsImageStaging) {
     step('Stage on-chain image');
-    if (dryRun) info(await previewImageStaging(flags.image as string, parseCompress(flags.compress)));
+    if (dryRun) info(await previewImageStaging(flags.image as string, parseCompress(flags.compress), reportPreviewSize));
     // lane === 'sign' → staged inside the wallet session further down.
   }
 
@@ -2380,7 +2437,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
   const explicitSalt = parseSaltFlag(flags.salt);
   const hasPublicUrl = !!(flags['public-base-url'] || process.env.ABX_PUBLIC_BASE_URL);
 
-  const hotStage = await preflightImageStaging(flags, lane, name, count, explicitSalt, permanentWarnings);
+  const hotStage = await preflightImageStaging(flags, lane, name, slots.map((slot) => joinPath(dirPath, slot)), explicitSalt, permanentWarnings);
 
   step('Trust anchor');
   let factory: Address;
@@ -2679,7 +2736,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
     }
     if (onchainImage) {
       for (const {tokenId, name: fname, path} of tokenPaths) {
-        info(`token ${tokenId} ← ${fname}: ${await previewImageStaging(path, compress)}`);
+        info(`token ${tokenId} ← ${fname}: ${await previewImageStaging(path, compress, reportPreviewSize)}`);
       }
     }
     info(`approvals   ${approvals} wallet approval(s)`); // TX signatures only
@@ -3063,7 +3120,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
   const explicitSalt = parseSaltFlag(flags.salt);
   const hasPublicUrl = !!(flags['public-base-url'] || process.env.ABX_PUBLIC_BASE_URL);
 
-  const hotStage = await preflightImageStaging(flags, lane, name, count, explicitSalt, permanentWarnings);
+  const hotStage = await preflightImageStaging(flags, lane, name, slots.map((slot) => joinPath(dirPath, slot)), explicitSalt, permanentWarnings);
 
   step('Trust anchor');
   let factory: Address;
@@ -3127,7 +3184,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
   // refused once `buildFields` reached the first real staging call — i.e. after the chunk store was
   // already deployed. Same per-id predicate either way (`guardOnChainSize` runs again during staging).
   if (onchainImage && dryRun) {
-    for (const {name, path} of tokenPaths) await guardOnChainSize(statSync(path).size, name);
+    for (const {name, path} of tokenPaths) await guardOnChainSize(statSync(path).size, name, undefined, reportPreviewSize);
   }
   // Say WHICH backend holds the bytes, exactly as the 1/1 lane does. Both Series lanes resolved a
   // backend and never named it, so a creator asking for "images on IPFS" had no way to confirm from

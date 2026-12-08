@@ -64,6 +64,35 @@ export function planChunks(
 const toHex = (b: Uint8Array): Hex => bytesToHex(b);
 
 /**
+ * The most chunks one piece of on-chain content can have.
+ *
+ * `AbxChunkStore.writeManifest` / `writeContent` store the manifest as SSTORE2 data:
+ * `abi.encode(Chunk[])`, where each `Chunk` is `(address pointer, bool compressed)`. That encoding is
+ * 32 bytes of offset + 32 bytes of length + 64 bytes per chunk, and SSTORE2 prepends one STOP byte,
+ * so the manifest contract's code is `1 + 64 + 64·n` bytes. EIP-170 caps code at 24,576 bytes, so
+ * `1 + 64 + 64·n ≤ 24,576` → `n ≤ 382` (382 → 24,513 B, 383 → 24,577 B). The cap is a property of the
+ * deployed contract, not a tunable: a manifest past it can never be written.
+ *
+ * At {@link DEFAULT_CHUNK_SIZE} (22,000 B) that is ~8.4 MB of staged bytes. FastLZ does NOT raise it:
+ * {@link planChunks} slices the RAW content into 22,000 B pieces first and compresses each piece, so
+ * the chunk count is set by the raw size. Only whole-content gzip (applied before chunking) shrinks it.
+ */
+export const MAX_MANIFEST_CHUNKS = 382;
+
+/**
+ * Refuse a chunk plan whose manifest cannot be written — before any chain call, so a dry run and a
+ * real run fail identically and nothing is sent. Pure.
+ */
+export function assertManifestFits(chunkCount: number): void {
+  if (chunkCount <= MAX_MANIFEST_CHUNKS) return;
+  throw new Error(
+    `This content needs ${chunkCount} chunks, past the ${MAX_MANIFEST_CHUNKS}-chunk limit ` +
+      `for a single 24,576-byte manifest contract (about 8.4 MB at the default chunk size). Use --compress gzip for off-chain decoding, ` +
+      `an off-chain backend (--backend ipfs|arweave|cloud), or a smaller file.`,
+  );
+}
+
+/**
  * A per-transaction gas ceiling for packing chunk writes; the planner splits content across
  * multiple transactions to stay beneath it.
  *
@@ -185,6 +214,7 @@ export function planContentTxs(
   chunks: PlannedChunk[],
   opts: {gasBudget?: number; chainId?: number} = {},
 ): ContentTxPlan {
+  assertManifestFits(chunks.length);
   const budget = opts.gasBudget ?? txGasBudgetForChain(opts.chainId);
   const total = chunks.reduce((g, c) => g + estimateChunkGas(c, opts.chainId), 0);
   if (total + gasPolicyForChain(opts.chainId).manifestGas <= budget) return {mode: 'single', chunks, txCount: 1};

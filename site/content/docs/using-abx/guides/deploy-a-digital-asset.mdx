@@ -53,6 +53,10 @@ Useful choices:
 - `--onchain-image` also writes the media bytes to the chunk store. It implies `--onchain-uri`.
 - Bare `--onchain-uri` can inline SVG bytes in the deploy transaction if the payload fits. Run a
   dry run to check. `--onchain-image` uses separate staging transactions and a hash-committed reader.
+  The dry run suggests the inline SVG alternative only when the gas estimate supports it.
+  Staged content must fit in one manifest of up to 382 chunks. For larger files, use whole-file
+  gzip when off-chain decoding is acceptable, an off-chain storage backend, or a smaller file.
+  Read-cost warnings also appear in `plan.warnings` when you use `--dry-run --json`.
   Compare both plans before choosing.
 - `--backend arweave|ipfs|cloud` keeps media offchain. `arweave` needs one extra package. See
   [Storage](/docs/using-abx/guides/storage#arweave-identity).

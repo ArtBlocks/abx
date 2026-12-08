@@ -67,7 +67,7 @@ export function splitScriptChunks(
         `script has a ${chunkSize}+ byte span with no newline — the on-chain generator joins ` +
           `chunks with a newline, so a split here would insert a byte and can break the program ` +
           `(a 22 kB minified line has been observed to turn \`mass\` into \`ma\\nss\`). ` +
-          `Insert a line break, or shrink the file.`,
+          `Insert a line break, or shrink the file. (Libraries such as p5.js or three.js belong in --dep, not --script.)`,
       );
     }
     chunks.push(bytes.subarray(i, split));

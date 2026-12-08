@@ -28,7 +28,16 @@ function answer(req) {
   }
   else if (method === 'eth_getBalance') result = '0x0';
   else if (method === 'eth_gasPrice') result = '0x2';
-  else if (method === 'eth_estimateGas') result = '0x493e0';
+  else if (method === 'eth_estimateGas') {
+    const forbidden = process.env.ABX_TEST_ESTIMATE_FORBIDDEN_HEX;
+    if (forbidden && params[0]?.data?.includes(forbidden)) {
+      throw new Error('SVG bytes reached the staged RPC estimate');
+    }
+    if (process.env.ABX_TEST_ESTIMATE_GAS_UNAVAILABLE === '1') {
+      return {jsonrpc: '2.0', id, error: {code: -32000, message: 'gas estimate unavailable'}};
+    }
+    result = '0x493e0';
+  }
   else if (method === 'eth_getTransactionReceipt' && recoveryTx && params[0] === recoveryTx) {
     const blockHash = '0x' + '01'.repeat(32);
     result = {
