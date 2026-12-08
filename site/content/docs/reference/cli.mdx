@@ -246,6 +246,13 @@ standard EVM transaction; Tempo uses the account's TIP-20 fee-token preference o
 `abx utils abxfs` describes ABX FS. The same descriptors appear in capability output.
 Discovery does not install or execute utility packages; see the [utilities guide](/docs/using-abx/guides/utilities).
 
+## RPC selection in `abx doctor`
+
+In the RPC check, `abx doctor` shows which endpoint the CLI tries first. The source is shown as an
+environment variable (`ABX_RPC_URLS_<CHAIN>` or `ABX_RPC_URLS`), an advertised creator RPC, or the
+public defaults. When the archive probe prefers another endpoint, its redacted label appears on
+the same line. Requests try endpoints in configuration order.
+
 ## Agent skill and updates
 
 `abx skill install` installs the version-matched agent skill. `abx doctor` reports drift between the
