@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -25,6 +25,7 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
     const methods: string[] = [];
     let failL1 = false;
     let accountReads = 0;
+    let sponsorEligible = true;
     const checkedAt = new Date().toISOString();
     const balances = [
       {chainIds: [8453, 42161], remainingMicros: 1_250_001},
@@ -37,7 +38,7 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
         res.end(JSON.stringify({
           accountId: 'creator', emailVerified: true,
           wallet: {address: signer, provider: 'privy', providerAppId: 'test'},
-          capabilities: {wallet: true, sponsorship: true, sponsoredChains: [8453, 84532], sponsorshipBudget: true, selfPayment: true, walletChains: [8453]},
+          capabilities: {wallet: true, sponsorship: sponsorEligible, sponsoredChains: [8453, 84532], sponsorshipBudget: true, selfPayment: true, walletChains: [8453]},
           sponsorshipBudget: {checkedAt, balances},
         }));
         return;
@@ -87,13 +88,13 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
       ABX_SERVICES_API_KEY: 'fixture', ABX_CREATORS_API_URL: `http://127.0.0.1:${address.port}`,
       [chain === 'base' ? 'ABX_RPC_URLS_BASE' : 'ABX_RPC_URLS_BASE_SEPOLIA']: `http://127.0.0.1:${address.port}`,
     };
-    const preview = async (args: string[], lane = '--unsigned') => {
+    const preview = async (args: string[], ...lanes: string[]) => {
       const {stdout, stderr} = await run(process.execPath, ['--import', 'tsx', main, ...args,
         '--for', signer, '--name', 'Fee test', '--symbol', 'FEE', '--public-base-url', 'https://example.test',
-        lane, '--dry-run', '--json'], {env, timeout: 30_000});
+        ...(lanes.length ? lanes : ['--unsigned']), '--dry-run', '--json'], {env, timeout: 30_000});
       const output = JSON.parse(stdout);
       assert.equal(output.sent, false);
-      return {estimate: output.plan.estimate, budget: output.plan.sponsorshipBudget, stderr};
+      return {estimate: output.plan.estimate, budget: output.plan.sponsorshipBudget, plan: output.plan, stderr};
     };
     const {estimate} = await preview(['deploy-code', '--script', script, '--no-mint']);
     const [deploy, setup] = l1Requests.map((input) => parseTransaction(input as `0x02${string}`));
@@ -136,6 +137,46 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
       ? /Who pays: your creator wallet may pay fees/
       : /Who pays: eligible zero-value transactions use sponsorship/);
     assert.equal(accountReads, 1, 'wallet and balance come from the same read-only request');
+    assert.equal(embedded.plan.paymentPolicy, 'prefer-self-payment');
+    if (chain === 'base') {
+      const series = join(dir, 'series');
+      await mkdir(series);
+      await writeFile(join(series, '1.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+      for (const [args, family] of [
+        [['deploy', '--image', image, '--onchain-image'], '1of1'],
+        [['deploy', '--image', image, '--onchain-image', '--copies', '3'], '1of1-edition'],
+        [['deploy-series', '--dir', series, '--onchain-image'], 'series'],
+        [['deploy-series', '--dir', series, '--onchain-image', '--copies', '3'], 'series-edition'],
+        [['deploy-code', '--script', script], 'code'],
+        [['deploy-code', '--script', script, '--copies', '3'], 'code-edition'],
+      ] as const) {
+        const required = await preview([...args], '--embedded', '--require-sponsorship');
+        assert.equal(required.plan.family, family);
+        assert.equal(required.plan.paymentPolicy, 'require-sponsorship');
+        assert.match(required.stderr, /Who pays: sponsorship required for every transaction/);
+        assert.match(required.stderr, /--embedded --require-sponsorship/);
+        assert.ok(required.plan.transactions.approvals > 1);
+      }
+      await assert.rejects(preview(['deploy'], '--sign', '--require-sponsorship'), /requires --embedded or --sponsor/);
+      const alias = await preview(['deploy'], '--sponsor', '--require-sponsorship');
+      assert.equal(alias.plan.paymentPolicy, 'require-sponsorship');
+      await assert.rejects(
+        run(process.execPath, ['--import', 'tsx', main, 'utils', '--require-sponsorship'], {env, timeout: 30_000}),
+        /supported by deploy, deploy-series, and deploy-code/,
+      );
+      sponsorEligible = false;
+      await assert.rejects(preview(['deploy'], '--embedded', '--require-sponsorship'), /Required ABX sponsorship is not available/);
+      const rpcReadsBeforeSend = methods.length;
+      const accountReadsBeforeSend = accountReads;
+      await assert.rejects(run(process.execPath, ['--import', 'tsx', main, 'deploy',
+        '--name', 'Fee test', '--symbol', 'FEE', '--image', image, '--onchain-image',
+        '--embedded', '--require-sponsorship', '--yes'], {env, timeout: 30_000}),
+      /Required ABX sponsorship is not available/);
+      assert.equal(accountReads, accountReadsBeforeSend + 1, 'a real send preflights the creator account');
+      assert.equal(methods.length, rpcReadsBeforeSend, 'an ineligible wallet stops before deploy RPCs');
+    } else {
+      await assert.rejects(preview(['deploy'], '--embedded', '--require-sponsorship'), /has no remaining budget/);
+    }
     assert.ok(methods.every((method) => !method.startsWith('eth_send')));
   });
 }

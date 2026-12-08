@@ -367,9 +367,15 @@ async function main() {
     return;
   }
 
+  const showHelp = flags.help !== undefined || rest.includes('-h');
+  if (!showHelp && cmd !== 'help' && flags['require-sponsorship'] !== undefined &&
+      !['deploy', 'deploy-series', 'deploy-code'].includes(cmd ?? '')) {
+    throw new Error('--require-sponsorship is supported by deploy, deploy-series, and deploy-code.');
+  }
+
   // Utility discovery is local and works before any utility package, remote, or wallet is configured.
   if (cmd === 'utils') {
-    if (flags.help !== undefined || rest.includes('-h')) return printCommandHelp('utils');
+    if (showHelp) return printCommandHelp('utils');
     warnStrayFlags(flags, allowlistFor('utils')!, 'utils');
     return cmdUtils(positionalArgs(rest), flags);
   }
@@ -381,7 +387,7 @@ async function main() {
 
   // SAFETY: --help / -h on ANY command is read-only — print usage, never execute.
   // (A write command must never deploy/mint/spend just because someone asked for help.)
-  if (cmd && cmd !== 'help' && (flags.help !== undefined || rest.includes('-h'))) {
+  if (cmd && cmd !== 'help' && showHelp) {
     return printCommandHelp(cmd, positionalArgs(rest)[0]);
   }
 
@@ -623,6 +629,7 @@ const COMMAND_HELP: Record<string, string> = {
     ${g('--storage-signer')} arweave|eth   who signs+pays Turbo (arweave) uploads: the CLI-managed key (default) or your ${g('.env')} EVM key
                             ${dim('(eth reuses credits you funded on that wallet; with --sign your browser wallet pays instead)')}
     signing: ${g('--send')} hot/env key ${dim('(default)')} · ${g('--sign')} wallet page · ${g('--embedded')} ABX creator wallet ${dim('(auto gas payment; --sponsor alias)')} · ${g('--unsigned')} print tx
+    ${g('--embedded --require-sponsorship')}   require sponsored gas for every collection write (also accepts --sponsor)
     ${dim('No key in .env? Deploy from your own wallet: ')}${g('--sign --for <your-addr>')}${dim(' (you approve in the browser; nothing is pasted).')}
     ${g('--dry-run')}             preview (commitment · URIs · mint plan · approvals) WITHOUT sending or storing
                             ${dim('(needs a deployer to compute anything address-dependent — pass --for 0x.. if no signing key is set)')}
@@ -666,6 +673,7 @@ const COMMAND_HELP: Record<string, string> = {
                             a collection preference, repointable later with ${g('abx set-gateway')} (one tx, no re-upload).
                             ${dim('Unset = the public floors')} ${bold('https://ipfs.io/ipfs/')} ${dim('and')} ${bold('https://arweave.net/')}${dim('. Plain')} ${g('--gateway')} ${dim('is the UPLOAD/probe')}
                             ${dim('gateway and seeds the serving one for the backend in use, so passing only it still does what you meant.')}
+    ${g('--embedded --require-sponsorship')}   require sponsored gas for every collection write (also accepts --sponsor)
     ${g('--dry-run')}             preview (per-token plan · custody · mint plan · approvals) WITHOUT sending or storing
                             ${dim('(needs a deployer to compute anything address-dependent — pass --for 0x.. if no signing key is set)')}
                             ${dim('address only prints WITH --salt — without it this shows the salt + how to pin it, or use `abx predict --dir <folder>`.')}
@@ -783,6 +791,7 @@ const COMMAND_HELP: Record<string, string> = {
                             ${dim('gateway and seeds the serving one for the backend in use, so passing only it still does what you meant.')}
     ${dim('a fixed-price PRIMARY SALE is set up AFTER deploy, not by these flags: ')}${g('abx minter configure <addr> --price <eth>')}${dim(' → ')}${g('set-minter')}${dim(' → ')}${g('set-primary-payee')}${dim(' → ')}${g('unpause')}${dim(' (see `abx minter --help`). --minter/--primary-payee here only pre-authorize an already-known minter.')}
     signing: ${g('--send')} (default) · ${g('--sign')} · ${g('--unsigned')} ${dim('(needs --for 0x..)')}   ${g('--bootstrap-factory')} ${dim('(private chains/sandboxes only)')}
+    ${g('--embedded --require-sponsorship')}   require sponsored gas for every collection write (also accepts --sponsor)
     ${g('--yes')}                 accept inferred --name/--symbol defaults (the real send otherwise REFUSES to bake placeholders)
     ${g('--dry-run')}             preview (resolver base · schema · mint plan · tx count · approvals · render/storage combo) — nothing sent
                             ${dim('address only prints WITH --salt — without it this shows the salt + how to pin it, or use `abx predict --script/--code-dir ..`.')}

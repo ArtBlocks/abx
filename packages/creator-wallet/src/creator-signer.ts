@@ -25,7 +25,7 @@ import {
 import {type TransactionReceipt} from 'viem';
 import {CreatorAgentAuthorization, restoreOrAuthorizeCreatorAgent} from './creator-agent.js';
 import {CreatorKeyringStore} from './creator-keyring.js';
-import {quoteCreatorPayment, assertCreatorSigningRequest, preflightCreatorPayment, describeCreatorPayment} from './creator-payment.js';
+import {assertCreatorSponsorship, quoteCreatorPayment, assertCreatorSigningRequest, preflightCreatorPayment, describeCreatorPayment} from './creator-payment.js';
 import {ABX_SERVICES_URL} from './service.js';
 import {readCreatorAccountToken} from './device-login.js';
 
@@ -72,12 +72,12 @@ export async function sponsoredPreviewAddress(
   return (await sponsoredPreviewAccount(chainKey, options)).wallet.address;
 }
 
-type WalletOptions = {env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; provision?: boolean; requireSponsorshipBudget?: boolean};
+type WalletOptions = {env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; provision?: boolean; requireSponsorshipBudget?: boolean; requireSponsorship?: boolean};
 type BoundCreatorAccount = CreatorAccount & {wallet: NonNullable<CreatorAccount['wallet']>};
 
 /** Read the validated signer and its account-scoped allowances together. Never provisions a wallet. */
 export function sponsoredPreviewAccount(
-  chainKey: string, options: Pick<WalletOptions, 'env' | 'fetchImpl'> = {},
+  chainKey: string, options: Pick<WalletOptions, 'env' | 'fetchImpl' | 'requireSponsorship'> = {},
 ): Promise<BoundCreatorAccount> {
   return resolveWalletAccount(chainKey, {...options, provision: false});
 }
@@ -110,6 +110,7 @@ async function resolveWalletAccount(chainKey: string, options: WalletOptions): P
           'Run `abx auth wallet` once, then rerun; the preview will not create external state.',
     );
   }
+  if (options.requireSponsorship) assertCreatorSponsorship(account, chain.id);
   if (!(account.capabilities.selfPayment && account.capabilities.walletChains?.includes(chain.id)) &&
       !(account.capabilities.sponsorship && account.capabilities.sponsoredChains.includes(chain.id))) {
     throw new Error(`ABX creator-wallet payment is not enabled for ${chain.name} on this account.`);
@@ -285,6 +286,7 @@ export async function openSponsoredSession(
     env?: NodeJS.ProcessEnv;
     recoveryCommand?: string;
     requireSponsorshipBudget?: boolean;
+    requireSponsorship?: boolean;
   } = {},
 ): Promise<SponsoredSession> {
   const env = options.env ?? process.env;
@@ -299,8 +301,9 @@ export async function openSponsoredSession(
   const account = await api.account();
   if (options.requireSponsorshipBudget) {
     assertBudgetedSponsorship(account, chain.id);
-    account.capabilities.selfPayment = false;
   }
+  const requireSponsorship = options.requireSponsorship || options.requireSponsorshipBudget;
+  if (requireSponsorship) assertCreatorSponsorship(account, chain.id);
   if (!account.wallet || !account.capabilities.wallet || account.wallet.address.toLowerCase() !== wallet.address.toLowerCase()) {
     throw new Error('ABX Creators returned inconsistent wallet binding. Nothing was signed.');
   }
@@ -358,7 +361,7 @@ export async function openSponsoredSession(
       async send(tx: PreparedTx): Promise<SponsoredReceipt> {
         if (closed) throw new Error('The creator authorization session is closed.');
         assertCreatorPreparedTx(tx, chain.id);
-        await preflightCreatorPayment(publicClient, account, tx);
+        await preflightCreatorPayment(publicClient, account, tx, requireSponsorship);
         if (tx.gasFloor && tx.to) await waitForCodeAt(publicClient, tx.to);
         const gas = await pinGas(publicClient, {
           from: wallet.address,
@@ -368,7 +371,7 @@ export async function openSponsoredSession(
           gasFloor: tx.gasFloor,
         });
         const operationId = `op_${randomUUID().replaceAll('-', '')}`;
-        const payment = await quoteCreatorPayment(publicClient, account, tx, gas);
+        const payment = await quoteCreatorPayment(publicClient, account, tx, gas, undefined, requireSponsorship);
         console.log(describeCreatorPayment(payment));
         const gasLimit = sponsoredGasLimit(gas);
         const prepared = await api.prepare({
