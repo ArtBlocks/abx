@@ -350,6 +350,38 @@ test('dry run: insufficient balance → would-revert, naming "insufficient funds
   assert.ok(BigInt(simulation.estimatedCostWei as string) > 1n);
 });
 
+test('dry run: Tempo reports TIP-20 fee-token units under feeToken, never as native wei', async () => {
+  const tempoClient = (tokenBalance: bigint) =>
+    ({
+      ...fakeClient({}),
+      chain: {id: 42_431},
+      readContract: async ({functionName}: {functionName: string}) =>
+        functionName === 'userTokens' ? zeroAddress : functionName === 'balanceOf' ? tokenBalance : 6,
+    }) as unknown as PublicClient;
+  // 125_000 gas × 1 gwei = 1.25e14 (1e18-scaled USD) = 125 units of a 6-decimal token.
+  const ok = await dryRunSimulation(preparedTx(), tempoClient(1_000_000n));
+  assert.equal(ok.status, 'would-succeed');
+  assert.equal(ok.estimatedCostWei, undefined);
+  assert.equal(ok.balanceWei, undefined);
+  assert.deepEqual(ok.feeToken, {
+    address: '0x20c0000000000000000000000000000000000000',
+    decimals: 6,
+    estimatedCost: '125',
+    balance: '1000000',
+  });
+
+  const short = await dryRunSimulation(preparedTx(), tempoClient(1n));
+  assert.equal(short.status, 'would-revert');
+  assert.match(short.reason as string, /insufficient fee-token funds/);
+  assert.equal(short.estimatedCostWei, undefined);
+  assert.deepEqual(short.feeToken, {...(ok.feeToken as object), balance: '1'});
+
+  const sponsored = await sponsoredDryRunSimulation(preparedTx(), tempoClient(0n));
+  assert.equal(sponsored.status, 'unknown');
+  assert.equal(sponsored.estimatedCostWei, undefined);
+  assert.match(sponsored.reason as string, /USD in fees/);
+});
+
 test('dry run: sponsored direct CREATE estimates exact initcode without treating the zero-balance creator wallet as the gas payer', async () => {
   let sawTarget: Address | undefined = SIGNER;
   const simulation = await sponsoredDryRunSimulation(

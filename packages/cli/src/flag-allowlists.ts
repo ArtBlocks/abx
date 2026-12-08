@@ -134,6 +134,7 @@ export const COMMAND_FLAGS: Record<string, ReadonlySet<string>> = {
   'auth revoke-key': set(['remote']),
   'auth wallet': set([]),
   'auth operation': set([]),
+  'auth access': set([]),
 
   // ── rendering / effects ──
   render: set(['force', 'effects-url'], REMOTE, STORAGE_OVERRIDE),

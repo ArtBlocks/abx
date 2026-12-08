@@ -48,6 +48,9 @@ import {
   fieldOf,
   isCurrentRenderer,
   isCurrentGenerator,
+  resolveGenerator,
+  isPriorCanonicalGenerator,
+  isPriorCanonicalRenderer,
   type MetadataField,
   type ServiceDescriptor,
 } from '@artblocks/abx-sdk';
@@ -69,7 +72,7 @@ import {
 import {assertSaltGuardForDeployer, type Flags, isDryRun, parseBlockTagFlag, parseSaltFlag} from '../flags.js';
 import {jsonSafe, withJson} from '../jsonout.js';
 import {allowLargeScan, bold, c, detectCanonicalFactory, dim, g, info, ok, registerAndIndexLocally, resolveScanFloor, warn} from '../output.js';
-import {parseCopies} from './deploy.js';
+import {commandOnPreviewChain, deployFlagArg, parseCopies} from './deploy.js';
 import {canonicalSeedSource} from '../ownerops.js';
 import {detectTokenKind, describeKind, type TokenKindInfo} from '../kind.js';
 import {isRpcReadFailure} from '../contract-read-error.js';
@@ -92,7 +95,7 @@ import {
 } from '../remote.js';
 import {describeSchema} from '../schema.js';
 import {looksPerTokenAttributes, parseSeriesTraitsById} from '../series-traits.js';
-import {renderFailureGuidance} from '../renderer-guidance.js';
+import {failedRenderHint, renderFailureGuidance} from '../renderer-guidance.js';
 
 // ── predict ──────────────────────────────────────────────────────────────────
 // Pre-compute a deploy address from a salt — so you can stand up the resolver and
@@ -104,12 +107,6 @@ export async function cmdPredict(flags: Flags) {
   // Infer the lane from the content flags so `predict` matches what will actually be deployed —
   // otherwise a code/Series creator gets the 1/1 address (a real mismatch, not just a wrong echo).
   const chainId = resolveChain(CHAIN).id;
-  const content =
-    flags.script ? `--script ${flags.script}` :
-    flags['code-dir'] ? `--code-dir ${flags['code-dir']}` :
-    flags['image-renderer'] ? `--image-renderer ${flags['image-renderer']}` :
-    flags.dir ? `--dir ${flags.dir}` :
-    flags.image ? `--image ${flags.image}` : '';
   const baseCmd = (flags.script || flags['code-dir'] || flags['image-renderer'])
     ? 'deploy-code'
     : flags.dir
@@ -172,10 +169,20 @@ export async function cmdPredict(flags: Flags) {
   const guard = saltGuard(salt);
   const clone = await predictClone(publicClient, {factory, salt});
   console.log(`\n  ${bold('predicted address')}  ${g(clone)} ${dim(`(${lane.cmd} lane${isEdition ? ', edition' : ''})`)}`);
+  info(`factory ${factory}`);
   info(`salt   ${salt}`);
   info(guard === zeroAddress ? 'guard  permissionless — anyone may deploy this salt' : `guard  reserved to ${guard} (only this signer can deploy it)`);
-  const copiesFlag = isEdition ? ` --copies ${editionSize === 0n ? 'open' : editionSize!.toString()}` : '';
-  info(`deploy: ${bold(`abx ${lane.cmd}${content ? ` ${content}` : ''}${copiesFlag} --salt ${salt}`)}`);
+  const parts = [lane.cmd, '--dry-run'];
+  const contentFlags = lane.cmd === 'deploy-code' ? [flags.script ? 'script' : 'code-dir', 'image-renderer']
+    : lane.cmd === 'deploy-series' ? ['dir'] : ['image'];
+  for (const key of contentFlags) {
+    if (flags[key]) parts.push(deployFlagArg(key, flags[key]!));
+  }
+  if (editionSize !== undefined) parts.push(deployFlagArg('copies', editionSize === 0n ? 'open' : editionSize.toString()));
+  parts.push(deployFlagArg('factory', factory), deployFlagArg('salt', salt));
+  const deployer = flags.for || (guard === zeroAddress ? undefined : guard);
+  if (deployer) parts.push(deployFlagArg('for', deployer));
+  info(`deploy preview: ${bold(commandOnPreviewChain(parts.join(' ')))}`);
   if (lane.cmd === 'deploy' && !isEdition) info(dim('(this is the 1/1 lane; a Series/code drop uses a different factory → a different address — pass --dir / --script to predict those, or use that command\'s --dry-run)'));
   console.log('');
 }
@@ -825,14 +832,20 @@ export async function cmdVerifyBody(
       // generator still serves; it just isn't what a fresh deploy would get today.
       const generatorCurrent = isCurrentGenerator(state.chainId, report.generator);
       const rendererCurrent = state.tokenURIRenderer ? await isCurrentRenderer(client, state.tokenURIRenderer) : null;
+      // The previous canonical generation is the ONE non-current case where "same output, less gas"
+      // is a fact this tool knows; anything else not current is custom or older and gets no repoint advice.
+      const generatorPrior = generatorCurrent === false && isPriorCanonicalGenerator(state.chainId, report.generator);
+      const rendererPrior = rendererCurrent === false && !!state.tokenURIRenderer && isPriorCanonicalRenderer(state.tokenURIRenderer);
       verifyReport.onChainUri = jsonSafe({
         generator: report.generator,
         generatorCurrent, // true | false | null (no canonical generator recorded for this chain)
+        generatorPriorCanonical: generatorPrior, // the generator the current one replaced (same output)
         tokenURIRenderer: state.tokenURIRenderer ?? null,
         // null ⇒ no renderer set at all (nothing to compare) — distinct from `false` (set, but not
-        // spec v12). See `isCurrentRenderer`: a read failure ALSO reports `false`, same as a stale
+        // spec v13). See `isCurrentRenderer`: a read failure ALSO reports `false`, same as a stale
         // renderer — the underlying probe cannot tell those apart, so neither can this field.
         tokenURIRendererCurrent: rendererCurrent,
+        tokenURIRendererPriorCanonical: rendererPrior, // the spec v12 renderer (same output as v13)
         branch: status.branchName,
         chainComplete: verifyChainComplete(isCodeProject, !!status.chainComplete),
         unresolvedRefs: [...status.unresolvedRefs],
@@ -843,17 +856,17 @@ export async function cmdVerifyBody(
       });
       emit(verifyReport);
       info(`on-chain URI lane: generator ${report.generator}${state.tokenURIRenderer ? ` · tokenURI renderer ${state.tokenURIRenderer}` : ' · tokenURIRenderer NOT set (animation field only — tokenURI still resolves off-chain)'}`);
-      if (generatorCurrent === true) ok(`generator is the CURRENT canonical one for ${CHAIN}`);
-      else if (generatorCurrent === false) {
-        info(
-          `generator is NOT the current canonical one for ${CHAIN} ${dim('(a prior deployment this project is pinned to, or a fully custom field renderer — it still works; repoint with')} ${bold(`abx set-field ${address} --field animation_url --representation renderer --value <generator> --collection`)}${dim(')')}`,
-        );
-      } // null: no canonical generator recorded for this chain at all — nothing to compare against, so say nothing rather than a false "NOT current".
-      if (rendererCurrent === true) ok(`tokenURI renderer is CURRENT (spec v12)`);
-      else if (rendererCurrent === false) {
-        info(
-          `tokenURI renderer is NOT current (spec v12) ${dim(`— an older renderer still serves fine; it just doesn't have v12's capabilities (see the renderer's changelog in deployments.ts). Repoint with`)} ${bold(`abx set-renderer ${address} --collection`)}${dim(' (and without --collection for the per-token pointer)')}`,
-        );
+      for (const hint of onChainSingletonHints({
+        chain: CHAIN,
+        chainId: state.chainId,
+        address,
+        generatorCurrent,
+        generatorPrior,
+        rendererCurrent,
+        rendererPrior,
+      })) {
+        if (hint.level === 'ok') ok(hint.text);
+        else info(hint.text);
       }
       if (status.branchName === 'template') {
         ok(`generator branch: template — the document assembles from the on-chain script chunks`);
@@ -947,6 +960,9 @@ export async function cmdVerifyRemote(
   }
   const base = (await serviceInterfaceClient(remote, TOKEN_API_INTERFACE, descriptor)).baseUrl;
   const managedRender = descriptor?.render?.attached ? descriptor.render : undefined;
+  // How to name this remote in a suggested command: its name when it has one (so the right
+  // credential variable is read), otherwise the service URL.
+  const remoteLabel = remote.name?.toLowerCase() ?? base;
   const chainId = resolveChain(CHAIN).id;
   // Same shape, same field names as the local lane's `verifyReport` (cmdVerifyBody) wherever the
   // two lanes answer the same question, so a caller doesn't need a second parser for `--remote`.
@@ -1046,14 +1062,18 @@ export async function cmdVerifyRemote(
   if (statusRes?.ok) {
     const report = (await statusRes.json()) as {
       counts: {upToDate: number; stale: number; rendering: number; failed: number};
-      tokens: Array<{tokenId: string; effectKey: string; status: string; error?: string; attempts?: number}>;
+      tokens: Array<{tokenId: string; effectKey: string; status: string; error?: unknown; attempts?: number}>;
     };
     const relevant = report.tokens.filter((t) => renderableIds.has(t.tokenId));
     for (const t of relevant) {
       const label = `token #${t.tokenId} ${t.effectKey}`;
       if (t.status === 'up-to-date') ok(`${label}: current artifact present at the current state`);
       else if (t.status === 'rendering') info(`${label}: rendering — the effects runner is on it`);
-      else if (t.status === 'failed') console.log(`    ${c.red}✗${c.reset} ${label}: FAILED${t.attempts ? ` after ${t.attempts} attempt(s)` : ''} — ${t.error ?? 'see runner logs'} ${dim(`(fix, then \`abx render ${address} ${t.tokenId} --force --remote ${base}\`)`)}`);
+      else if (t.status === 'failed') {
+        const error = typeof t.error === 'string' ? t.error : undefined;
+        const hint = failedRenderHint({address, tokenId: t.tokenId, remoteLabel, hasToken: Boolean(remote.token), managedRender, error});
+        console.log(`    ${c.red}✗${c.reset} ${label}: FAILED${t.attempts ? ` after ${t.attempts} attempt(s)` : ''} — ${error ?? 'see runner logs'} ${dim(`(${hint})`)}`);
+      }
       else console.log(`    ${c.orange}⚠${c.reset} ${label}: stale — no render at the current state yet (the runner's next notify/sweep picks it up, or \`abx render ${address} --remote ${base}\`)`);
     }
     const upToDate = relevant.filter((t) => t.status === 'up-to-date').length;
@@ -2120,4 +2140,49 @@ export async function cmdForget(address: Address | undefined, flags: Flags) {
   }
   indexer.store.deregister(address);
   ok(`forgot ${address} — dropped its registration + projection. On-chain data is untouched.`);
+}
+
+/**
+ * What `abx verify` says about the collection's generator and tokenURI renderer pointers. Pure, so the
+ * advice is testable: a repoint is suggested — with "same documents, less gas" — ONLY for the previous
+ * canonical generation ({@link isPriorCanonicalGenerator} / {@link isPriorCanonicalRenderer}). A pointer
+ * that is neither current nor previous is a custom renderer or an older deployment; the tool has
+ * nothing to compare it with, so it says so and suggests nothing — no command, generator or renderer.
+ */
+export function onChainSingletonHints(args: {
+  chain: string;
+  chainId: number;
+  address: string;
+  generatorCurrent: boolean | null;
+  generatorPrior: boolean;
+  rendererCurrent: boolean | null;
+  rendererPrior: boolean;
+}): {level: 'ok' | 'info'; text: string}[] {
+  const out: {level: 'ok' | 'info'; text: string}[] = [];
+  const {chain, address} = args;
+  if (args.generatorCurrent === true) out.push({level: 'ok', text: `generator is the CURRENT canonical one for ${chain}`});
+  else if (args.generatorPrior) {
+    out.push({
+      level: 'info',
+      text: `generator is the PREVIOUS canonical one for ${chain} ${dim('(it still works, and the current generator renders the same documents for far less gas; repoint with')} ${bold(`abx set-field ${address} --field animation_url --representation renderer --value ${resolveGenerator(args.chainId) ?? '<generator>'} --collection`)}${dim(')')}`,
+    });
+  } else if (args.generatorCurrent === false) {
+    out.push({
+      level: 'info',
+      text: `generator is not a canonical ABX generator for ${chain} ${dim('(a custom field renderer or an older deployment; it serves whatever it computes, and this tool has nothing to compare it with)')}`,
+    });
+  } // null: no canonical generator recorded for this chain at all — nothing to compare against, so say nothing rather than a false "NOT current".
+  if (args.rendererCurrent === true) out.push({level: 'ok', text: `tokenURI renderer is CURRENT (spec v13)`});
+  else if (args.rendererPrior) {
+    out.push({
+      level: 'info',
+      text: `tokenURI renderer is the PREVIOUS canonical one (spec v12) ${dim('— it serves the same bytes as v13 for several times the gas. Repoint with')} ${bold(`abx set-renderer ${address}`)}${dim(' (and with --collection for contractURI)')}`,
+    });
+  } else if (args.rendererCurrent === false) {
+    out.push({
+      level: 'info',
+      text: `tokenURI renderer is not the current ABX renderer (spec v13) ${dim(`— an earlier ABX renderer (missing later capabilities; see the renderer's changelog in deployments.ts) or a custom one. It still serves, and this tool has nothing to compare it with.`)}`,
+    });
+  }
+  return out;
 }

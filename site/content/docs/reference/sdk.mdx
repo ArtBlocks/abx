@@ -76,6 +76,21 @@ await runPrepared([
 Browser wallets, Safes, ERC-4337 accounts, and transaction queues can implement the same `SendTx`
 function. Do not use `makeHotSender` in browser code.
 
+### Long-running services
+
+`makeHotSender` reads the account nonce once, then counts up locally. For a worker or service:
+
+- Use one sender per key, and send serially. Two senders on one key (or two processes sharing a key)
+  race on the nonce.
+- After an ambiguous error (a broadcast that throws, or "submitted, but the configured RPCs could not
+  read its receipt"), do not send again blindly. Check the hash with viem's `getTransactionReceipt` or
+  `getTransaction` first.
+- The sender re-reads its nonce (the higher of `pending` and `latest`) on the next send after any send or
+  receipt error, so a dropped or unknown transaction does not leave the counter wrong. A mined revert
+  keeps the local count, because it used its nonce.
+- The embedded/sponsored creator wallet needs a human-approved grant before it can sign for you.
+- Calls that carry value (purchases, paid mints) need funds in the sending wallet.
+
 `batchOps()` combines compatible operations into same-contract multicalls. Cross-contract calls stay
 separate unless the signing account provides its own batching.
 

@@ -43,6 +43,7 @@ providers are described once; chain notes add local context rather than copying 
 | Arbitrum Sepolia (`421614`) | [Arbitrum Sepolia context](ecosystem/chains/arbitrum-sepolia.md) |
 | Robinhood Chain (`4663`) | [Robinhood context](ecosystem/chains/robinhood.md) |
 | Robinhood Chain Testnet (`46630`) | [Robinhood testnet context](ecosystem/chains/robinhood-testnet.md) |
+| Tempo Moderato (`42431`) | [Moderato context](ecosystem/chains/tempo-moderato.md) |
 
 Topic routes: [multichain integrations](ecosystem/multichain.md) cover marketplaces, liquidity, and
 existing generative art; [ERC-20s and token creation](ecosystem/tokens.md) cover specific tokens and

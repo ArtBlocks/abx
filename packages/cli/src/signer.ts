@@ -6,6 +6,7 @@ import {writeFileSync, renameSync, rmSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {
   chainSupportByKey,
+  isTempoChainId,
   makeHotSender,
   makePublicClient,
   makeWalletClient,
@@ -47,6 +48,7 @@ export type TxProvider = PreparedTx | ((signer: Address) => PreparedTx | Promise
 
 export interface SignOptions {
   lane: Lane;
+  requireSponsorship?: boolean;
   chainKey: string;
   /** The address that must sign (onlyOwner / token holder). Shown to the human; guards the hot lane. */
   expectedSigner?: Address;
@@ -106,6 +108,15 @@ export function assertHotWriteApproved(chainKey: string, yes?: boolean): void {
  * never describe gas as free unless the shared chain registry explicitly marks the network testnet. */
 export function walletFundingGuidance(chainKey: string): string[] {
   const chain = resolveChain(chainKey);
+  if (isTempoChainId(chain.id)) {
+    const env = chainSupportByKey(chainKey)?.environment;
+    return [
+      env === 'testnet'
+        ? `Use a wallet holding TIP-20 pathUSD (or your FeeManager fee token) on ${chain.name} — native ETH is not used for gas.`
+        : `Use a wallet holding enough TIP-20 pathUSD (or your FeeManager fee token) on ${chain.name}. This spends real funds.`,
+      `${faucetHint(chainKey)}.`,
+    ];
+  }
   if (chainSupportByKey(chainKey)?.environment === 'testnet') {
     return [
       `Use a wallet holding a little ${chain.name} ETH for gas — this is free test ETH, not real money.`,
@@ -179,6 +190,9 @@ function printIntent(prepared: PreparedTx, opts: SignOptions): void {
  * caller hands the printed tx to an external signer).
  */
 export async function signTx(provider: TxProvider, opts: SignOptions): Promise<SignResult | null> {
+  if (opts.requireSponsorship && opts.lane !== 'sponsor') {
+    throw new Error('Required ABX sponsorship needs the creator wallet signing lane.');
+  }
   switch (opts.lane) {
     case 'send':
       return signHot(provider, opts);
@@ -192,7 +206,7 @@ export async function signTx(provider: TxProvider, opts: SignOptions): Promise<S
 }
 
 async function signSponsored(provider: TxProvider, opts: SignOptions): Promise<SignResult> {
-  const session = await openSponsoredSession(opts.chainKey);
+  const session = await openSponsoredSession(opts.chainKey, {requireSponsorship: opts.requireSponsorship});
   try {
     if (opts.expectedSigner && opts.expectedSigner.toLowerCase() !== session.address.toLowerCase()) {
       throw new Error(`The ABX creator wallet ${session.address} is not the required signer ${opts.expectedSigner}.`);
@@ -416,7 +430,13 @@ export async function openWalletSession(opts: WalletSessionOptions): Promise<Wal
   // Hex value (a txHash or a signature); only one item is ever in flight.
   // `tx` carries an optional resolved `gas` (hex) the CLI pinned for this item — the page forwards it
   // to `eth_sendTransaction` rather than letting the wallet estimate. See send() below.
-  let current: {index: number; kind: 'tx' | 'msg'; tx?: PreparedTx & {gas?: Hex}; msg?: {messageHex: Hex; summary: string}; consumed: boolean} | null = null;
+  let current: {
+    index: number;
+    kind: 'tx' | 'msg';
+    tx?: PreparedTx & {gas?: Hex};
+    msg?: {messageHex: Hex; summary: string};
+    consumed: boolean;
+  } | null = null;
   let pendingResolve: ((value: Hex) => void) | null = null;
   let pendingReject: ((e: Error) => void) | null = null;
   let index = 0;
@@ -568,7 +588,20 @@ export async function openWalletSession(opts: WalletSessionOptions): Promise<Wal
         const gas = opts.expectedSigner
           ? await pinGas(publicClient, {from: opts.expectedSigner, to: tx.to, data: tx.data, value: tx.value, gasFloor: tx.gasFloor}).catch(() => undefined)
           : undefined;
-        current = {index, kind: 'tx', tx: gas === undefined ? tx : {...tx, gas: `0x${gas.toString(16)}` as Hex}, consumed: false};
+        if (isTempoChainId(chain.id)) {
+          const value = tx.value && tx.value !== '0x0' ? BigInt(tx.value) : 0n;
+          if (value > 0n) {
+            throw new Error(
+              'Tempo rejects native-value payments (CALLVALUE is always 0). Use a free mint or an ERC-20 sale.',
+            );
+          }
+        }
+        current = {
+          index,
+          kind: 'tx',
+          tx: gas === undefined ? tx : {...tx, gas: `0x${gas.toString(16)}` as Hex},
+          consumed: false,
+        };
         console.log(`  ${dim(`tx ${opts.total ? `${index}/${opts.total}` : index}:`)} ${tx.summary} ${dim('— approve in your wallet …')}`);
         const txHash = await new Promise<Hex>((resolve, reject) => {
           pendingResolve = resolve;
@@ -842,6 +875,8 @@ $('sign').onclick = async () => {
       // a node lagging behind the deploy block send ~200k for a call needing ~941k, and the on-chain
       // content write reverts DeploymentFailed(). The user can still edit it in the wallet UI.
       if (curTx.gas) params.gas = curTx.gas;
+      // Keep the request standard EVM. MetaMask rejects Tempo's feeToken extension; on a standard
+      // transaction Tempo selects the TIP-20 fee token from its on-chain fee rules.
       const txHash = await window.ethereum.request({method:'eth_sendTransaction', params:[params]});
       await sessionFetch('/signed', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({index: curIndex, txHash})});
       statusSent(txHash);

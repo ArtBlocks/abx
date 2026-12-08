@@ -28,6 +28,11 @@ built-in help.
 | `status` | Show resolver indexing state |
 | `version` / `help` | Show the installed version or command help |
 
+If the RPC explicitly refuses an `abx tokenuri` read because of its gas allowance or cap,
+set the chain-specific override (for example, `ABX_RPC_URLS_BASE_SEPOLIA`) to an endpoint
+with a higher `eth_call` gas limit and retry. An unavailable bytecode check leaves contract
+presence unknown.
+
 ## Deploy
 
 | Command | Use |
@@ -37,14 +42,19 @@ built-in help.
 | `deploy-code` | Deploy a code Series or code edition |
 | `inspect` | Check a script for PostParams, trait hints, and animation delivery options |
 | `scaffold solidity` | Create a Foundry workspace for renderers and hooks |
-| `predict` | Predict a deterministic address from a pinned salt |
+| `predict` | Predict a deterministic address and print a dry run pinned to the same network, factory, and salt |
 | `add` / `index` | Register or index a deployed project |
 | `serve` | Run a local resolver |
 | `render` / `effects` | Render once or run the effects worker |
 
-Structured deploy output uses `plan.schemaVersion: 4`. Creator-wallet plans include
-`paymentPolicy: "prefer-self-payment"`; other signing lanes use `paymentPolicy: null`.
+Structured deploy output uses `plan.schemaVersion: 5`. Creator-wallet plans include
+`paymentPolicy: "prefer-self-payment"` by default and `paymentPolicy: "require-sponsorship"`
+with `--require-sponsorship`. Other signing lanes use `paymentPolicy: null`.
 Consumers should check the schema version before interpreting the plan.
+When the provider reports a balance, a creator-wallet dry run includes the same amount and check time
+in the preview and in `plan.sponsorshipBudget`. The object contains `remainingMicros` (one million per USD)
+and `checkedAt` (UTC). A zero amount means the allowance is exhausted. A null reading means no
+balance is available for this plan. See [creator-wallet payment](/docs/using-abx/creator-wallet).
 
 ## Sell and operate
 
@@ -101,8 +111,10 @@ Consumers should check the schema version before interpreting the plan.
 | `remote` | Inspect or test a conforming hosted service |
 | `auth login` / `auth logout` | Reuse, create, or revoke the current hosted-service key |
 | `auth wallet` | Provision or show the account's stable creator wallet |
+| `auth access` | Print the [Manage agent access](https://services.abx.io/authorize) URL for reviewing and revoking creator-wallet grants |
 | `auth keys` / `auth revoke-key` | List active key metadata or revoke an unused key |
 | `feedback` | Preview or file an ABX report; nothing sends without `--yes` |
+| `feedback --mine` | List your reports and their status. Add `--json` for any status note |
 | `migrate` | Check parity while moving between resolvers |
 | `forget` | Remove a local or remote projection without touching the chain |
 
@@ -154,7 +166,9 @@ Every write uses one lane:
 | `--sign` | Open a browser wallet |
 | `--send` | Sign with the configured hot key |
 | `--unsigned` | Print an unsigned transaction |
-| `--dry-run` | Simulate without sending |
+
+Add `--dry-run` to preview a supported write without sending it. Keep the same signing lane when you
+review the preview and execute the write.
 
 If the creator has not chosen a signer, use the live remote descriptor to prefer the creator wallet when the
 chain and transaction group are eligible. Otherwise choose the appropriate bring-your-own lane.
@@ -165,11 +179,22 @@ checks that the configured hot key matches the required signer, when known, befo
 On mainnet, the hot key requires `--yes` before staging begins. In an interactive terminal,
 `--confirm` asks for approval before the first write in the staged operation.
 
+If image staging completed and the 1/1 collection deploy failed, save the final staging
+transaction hash printed by the CLI. Repeat the deploy with the same image and compression options,
+plus `--recover-staging <txHash>`. This also works with editions from `abx deploy --copies`. The CLI
+checks the receipt on the selected chain and compares the stored bytes with your source file.
+Use `--dry-run` to preview the one remaining collection transaction. Recovery requires a completed
+manifest transaction.
 
 A deploy preview reports the wallet approvals it will need. A predicted address is stable only when you
 reuse the displayed salt with `--salt`. A salt's first 20 bytes are its deployer guard: they must be
 zero (permissionless) or the address that will sign. The CLI refuses a known signer/guard mismatch
 before authorization or broadcast.
+
+With `abx minter configure` and `abx minter buy`, add `--dry-run --json` for one transaction plan on
+stdout, including simulation and signing readiness. Human-readable progress goes to stderr.
+Configure reports whether the minter is assigned, the payee, and whether the token is paused
+under `saleReadiness` when those reads succeed. A submitted transaction reports its hash and block number.
 
 ### Unsigned transactions (`--unsigned --json`)
 
@@ -189,6 +214,10 @@ without uploading or broadcasting. If a deployment needs an on-chain dependency 
 set it up separately before requesting unsigned JSON. A command that needs an on-chain staging
 receipt to compute later calldata requires an interactive signing lane.
 
+When a deploy preview prints a command to reproduce it, the command pins the selected
+`ABX_CHAIN` and salt and includes `--dry-run`. This also applies to previews for
+editions created with `--copies`. Review the network, signer, and payment details before submitting a deployment.
+
 ### Structured deploy plan (`--dry-run --json`)
 
 `deploy`, `deploy-series`, and `deploy-code` include a versioned `plan` object in JSON output. It
@@ -196,8 +225,15 @@ contains the signing lane, transaction groups, roles, royalties, custody, mint p
 warnings, required public surfaces, dependencies, and resume state. Unknown values are `null`.
 
 `transactions.approvals` is the number of wallet approvals. `transactions.legs` names the logical
-groups they contain. Large code deployments may split setup across transactions. `deploy-code
---resume` continues the idempotent setup steps, and reserve mints run last.
+groups they contain. Large scripts and dependency lists may split setup across transactions. On
+Tempo and chains with Glamsterdam state pricing (such as Ethereum Sepolia), schemas with many or
+long `Select` options can also cause setup to split. Tempo batches account for the storage cost
+of schemas, dependency declarations, and reserve mints. Large renderer-only ERC-721 reserves
+move from the factory transaction into setup batches when they exceed Tempo's planning budget.
+If one schema exceeds the estimated
+per-transaction ceiling, the CLI refuses the deploy; shorten its options or use fewer of them.
+`deploy-code --resume` plans only the remaining setup calls, and reserve mints run last. On-chain
+content previews use the chain’s code-deposit rate for write-cost guidance.
 
 On Base and Base Sepolia, fresh deploy dry runs include `estimate.feeBreakdown` for standard wallet
 transactions. It reports the execution fee, L1 data fee, operator fee, and total as decimal strings
@@ -208,11 +244,26 @@ staging step, or failed RPC quote leaves the affected components and total `null
 means the quote returned zero. Off-chain storage costs and creator-wallet payment at signing are
 separate from the standard wallet estimate.
 
+On Tempo, when a deploy fee quote is available, `estimate.usdApprox` reports the rough execution
+fee in USD at the RPC gas price, and `estimate.ethApprox` remains `null`. This applies to both
+ERC-721 and ERC-1155 (`--copies`) code deploys, which estimate gas locally during a dry run and
+do not send deployment calldata or inline artwork to the RPC. A wallet may use a different
+gas price or priority fee. With `--sign`, browser wallets such as MetaMask submit a
+standard EVM transaction; Tempo uses the account's TIP-20 fee-token preference or defaults to pathUSD for deployments. See
+[network support](/docs/reference/deployments) for current availability.
+
 ## Optional utilities
 
 `abx utils [utility] [--json]` discovers optional official packages and their use cases.
 `abx utils abxfs` describes ABX FS. The same descriptors appear in capability output.
 Discovery does not install or execute utility packages; see the [utilities guide](/docs/using-abx/guides/utilities).
+
+## RPC selection in `abx doctor`
+
+In the RPC check, `abx doctor` shows which endpoint the CLI tries first. The source is shown as an
+environment variable (`ABX_RPC_URLS_<CHAIN>` or `ABX_RPC_URLS`), an advertised creator RPC, or the
+public defaults. When the archive probe prefers another endpoint, its redacted label appears on
+the same line. Requests try endpoints in configuration order.
 
 ## Agent skill and updates
 

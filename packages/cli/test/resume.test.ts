@@ -59,7 +59,7 @@ test('--resume --dry-run previews the REPAIR, never a fresh deploy', () => {
   assert.match(out, /Resume — read what is missing/);
   assert.match(out, /Finish setup/);
   assert.match(out, new RegExp(LIVE));
-  assert.doesNotMatch(out, /freshly-reserved salt/);
+  assert.doesNotMatch(out, /freshly-reserved salt|ERC-721C not enrolled|royalties can never be enabled/);
   assert.doesNotMatch(out, /nothing sent, no bytes stored\. Re-run without --dry-run to deploy/);
 });
 

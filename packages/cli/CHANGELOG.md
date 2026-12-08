@@ -1,5 +1,101 @@
 # @artblocks/abx-cli
 
+## 0.14.0
+
+### Minor Changes
+
+- d27ee56: Add `--recover-staging <txHash>` to the 1/1 and edition `--onchain-image` deploys, and `recoverStagedContent` to the SDK, to reuse a confirmed staging transaction after verifying chain, chunk store, receipt, and stored bytes.
+- af9c8f0: Creator-wallet integrators can opt into required sponsorship. Existing callers keep automatic payer selection.
+
+  Add `--require-sponsorship` to creator-wallet collection deploys, editions, and resumed code setup. Preview the policy in text and JSON and require sponsored gas for every staged write.
+
+### Patch Changes
+
+- 8253328: Explain the separate API-key and creator-wallet grant revocation steps in auth help and bundled guidance.
+- 754ae94: Explain how to preview and configure a sale when the ABX creator wallet owns the collection.
+- 58deb0b: `abx doctor` now shows the redacted first configured RPC endpoint and where the effective list came from (environment, advertised creator RPC, or public defaults), and labels the best archive probe when it differs.
+- 303fc67: Print a dry run from abx predict using the selected network, factory, salt, and known deployer.
+- Updated dependencies [d27ee56]
+- Updated dependencies [af9c8f0]
+  - @artblocks/abx-sdk@0.12.0
+  - @artblocks/abx-creator-wallet@0.3.0
+  - @artblocks/abx-indexer@0.2.9
+  - @artblocks/abx-storage@0.1.21
+  - @artblocks/abx-token-api@0.3.9
+
+## 0.13.1
+
+### Patch Changes
+
+- b7ca788: Show who can pay fees in creator-wallet collection deploy previews. The preview explains when the wallet may pay fees, when zero-value transactions can use sponsorship, and when the payer is chosen at submission.
+- 1ae460c: CLI users and SDK callers receive text for 20-byte hexadecimal addresses in inline traits. The parser preserves casing and leading zeros and continues to infer numbers for decimals and short hex values.
+- a8c1ea5: Show whether holders can burn their own tokens in every fresh collection deploy preview. The CLI labels the choice as permanent and names the opt-in flag.
+- fff9763: Show report status in `abx feedback --mine` when available. Use `--json` to read the full response and any status note.
+- 1a53e2b: Emit one parseable JSON document for `abx minter configure` and `abx minter buy` with `--json`. Send narration to stderr and document the actual dry-run plan and send result.
+- 875bc40: Keep printed deploy preview commands read-only and pin their selected chain. Preserve the confirmation option, signing lane, signer guard, and salt, including for edition previews.
+- bca7f55: Show the exact factory address in `abx predict` alongside the predicted address, lane, and salt.
+- Updated dependencies [b18a40c]
+- Updated dependencies [1ae460c]
+  - @artblocks/abx-token-api@0.3.8
+  - @artblocks/abx-sdk@0.11.1
+  - @artblocks/abx-creator-wallet@0.2.1
+  - @artblocks/abx-indexer@0.2.8
+  - @artblocks/abx-storage@0.1.20
+
+## 0.13.0
+
+### Minor Changes
+
+- 837e093: Additive for CLI and creator-wallet consumers.
+
+  Run `abx auth access` to find the browser page for reviewing or revoking creator-wallet agent grants. Consumers of the creator-wallet package can use its exported `CREATOR_GRANTS_URL`.
+
+- 8f9a920: Additive for SDK and creator-wallet consumers. Collection deploy plans now use schema version 5 and include a nullable sponsorship balance.
+
+  Show the target network's remaining USD sponsorship budget and UTC check time in creator-wallet deploy previews. The SDK parses optional budget snapshots from the authenticated account response, and the wallet preview lookup can expose that same account read to callers.
+
+- 6d13788: Add opt-in Tempo Moderato support for SDK and CLI users; existing networks and callers are unchanged.
+
+  Use `ABX_CHAIN=tempo-moderato` for experimental testnet access with verified canonical contracts and self-funded signing. The CLI quotes Tempo fees in USD and lets Tempo select the fee token for standard browser-wallet transactions. Tempo mainnet remains disabled.
+
+- 381dbeb: No code changes for consumers: new collections use the gas-efficient renderer generation, and existing collections keep their current contracts until their owner opts in.
+
+  The canonical `AbxMetadataRenderer` (spec v13) and `AbxGenerator` now build each document once instead of re-copying it field by field. Given the gas the generation they replace needs, every `tokenURI`, `contractURI` and generator document is byte-identical to it. Under gas pressure the two fail at different budgets, and for malformed return lengths near 2^64 revert data can differ. A code project whose dependency rides on chain uses roughly a sixth of the gas: about 25M instead of 169M for a dependency of 300 KB of base64, and 61M instead of 403M on an Ethereum fork serving p5, three, tone and cannon-es from Art Blocks' registry.
+
+  - SDK: the deployments manifest points at the spec v13 renderer and the new per-chain generators. Each generator keeps its predecessor's constructor arguments. `isCurrentRenderer` now requires v13. A v12 renderer still serves correct metadata; it reports as stale because it costs more gas, not because its output differs.
+  - CLI: `abx verify` names the current generator in its repoint hint, and says that a v12 renderer serves the same bytes for more gas.
+
+- 484bb16: Drop-in for existing chains; adds disabled Tempo Moderato/Tempo registry entries plus Tempo-gated pinGas, chunk packing, TIP-20 fee preflight, and native-sale refusal.
+
+### Patch Changes
+
+- fbbab11: Deploy previews and `--confirm` prompts now warn about two permanent choices: a royalty cap of 0 (royalties can never be enabled) and deploying without a transfer validator (one can't be added later). The warnings also appear in the plan's `warnings` with `--json`.
+- d283214: Plan on-chain content and code-setup transactions with a per-chain gas schedule (`gasPolicyForChain`). Known EIP-8037 (Glamsterdam) chains use state-gas pricing without a runtime probe. For other non-Tempo chains, a read-only probe (`detectGasSchedule`) can discover an upgrade. On Ethereum Sepolia, ABX chunk-store uploads of roughly 31–33KB no longer exceed the default RPC's 50M `eth_estimateGas` ceiling. Code setup also accounts for the storage used by PostParam schemas and their Select options, so configuration can split across transactions before hitting the RPC limit.
+
+  On-chain content previews report the chain's code-deposit rate. The schedule check reports unavailable RPC measurements as failures.
+  Large dependency lists can also be split into ordered transactions.
+
+- 9bf7d1e: Preserve the creator-wallet signing lane in commands printed by `abx deploy`, `abx deploy-series`, and `abx deploy-code` when reproducing a preview.
+- 6d13788: Budget code-deploy schema and dependency writes using Tempo's storage costs and reject oversized schemas before deploying. Both ERC-721 and ERC-1155 code previews quote USD fees without sending deployment calldata or inline artwork to the RPC.
+- 7ed5762: Owner writes no longer fail after the transaction confirms when the local re-index can't finish. If the post-write re-index hits an RPC error or the `eth_getLogs` scan cap, the CLI keeps a successful exit code and emits a warning. `abx mint --json` still reports the minted token IDs, with the warning on stderr: the on-chain change is done and the local index was not refreshed. The warning names the fix: run `abx index <address>` (add `--yes` to chunk past the request cap), or put a wide-range RPC first in `ABX_RPC_URLS_<CHAIN>` (`abx doctor` grades them). RPC URLs in the reason are redacted. Re-index progress goes to stderr under `--json` so stdout remains available for structured output.
+- 484bb16: Tempo dry-runs report TIP-20 fee cost and balance under `simulation.feeToken` (with the token address and decimals) instead of the native-wei `estimatedCostWei`/`balanceWei` fields, and creator-wallet self-payment on Tempo no longer labels the fee-token requirement as ETH.
+- 6d13788: Budget Tempo reserve mints in fresh code deploys and resumes so large reserves use multiple setup transactions. Keep renderer-only reserves in the factory transaction when they fit.
+- Updated dependencies [837e093]
+- Updated dependencies [8f9a920]
+- Updated dependencies [73f6ba0]
+- Updated dependencies [d283214]
+- Updated dependencies [be559ee]
+- Updated dependencies [4f42b0a]
+- Updated dependencies [6d13788]
+- Updated dependencies [381dbeb]
+- Updated dependencies [484bb16]
+- Updated dependencies [484bb16]
+  - @artblocks/abx-creator-wallet@0.2.0
+  - @artblocks/abx-sdk@0.11.0
+  - @artblocks/abx-token-api@0.3.7
+  - @artblocks/abx-indexer@0.2.7
+  - @artblocks/abx-storage@0.1.19
+
 ## 0.12.2
 
 ### Patch Changes

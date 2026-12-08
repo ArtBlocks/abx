@@ -5,6 +5,7 @@ import {predictChunkStore} from './create2.js';
 import {flzCompress} from './fastlz.js';
 import {ABX_SALT, CREATE2_PROXY, create2Calldata, predictCreate2Address} from './create2.js';
 import type {SendTx} from './execute.js';
+import {gasPolicyForChain, LEGACY_GAS_POLICY} from './gas-policy.js';
 
 /**
  * Multi-chunk on-chain content — the off-chain side of {@link AbxChunkStore}.
@@ -82,16 +83,12 @@ export const MAX_MANIFEST_CHUNKS = 382;
  * Refuse a chunk plan whose manifest cannot be written — before any chain call, so a dry run and a
  * real run fail identically and nothing is sent. Pure.
  */
-export function assertManifestFits(chunks: ReadonlyArray<PlannedChunk>): void {
-  if (chunks.length <= MAX_MANIFEST_CHUNKS) return;
-  const stagedBytes = chunks.reduce((n, c) => n + c.data.length, 0);
-  const mb = (n: number) => `${(n / 1_000_000).toFixed(1)} MB`;
+export function assertManifestFits(chunkCount: number): void {
+  if (chunkCount <= MAX_MANIFEST_CHUNKS) return;
   throw new Error(
-    `this content is ${mb(stagedBytes)} on-chain as ${chunks.length} chunks, past the ${MAX_MANIFEST_CHUNKS}-chunk limit ` +
-      `(~${mb(MAX_MANIFEST_CHUNKS * DEFAULT_CHUNK_SIZE)} at ${DEFAULT_CHUNK_SIZE.toLocaleString('en-US')}-byte chunks): the chunk manifest is a single ` +
-      `data contract and must fit the 24,576-byte contract size limit. Nothing was sent. Options: ` +
-      `--compress gzip (whole-file, decoded off-chain, so not on-chain renderable), an off-chain backend ` +
-      `(--backend ipfs|arweave|cloud), or a smaller file.`,
+    `This content needs ${chunkCount} chunks, past the ${MAX_MANIFEST_CHUNKS}-chunk limit ` +
+      `for a single 24,576-byte manifest contract (about 8.4 MB at the default chunk size). Use --compress gzip for off-chain decoding, ` +
+      `an off-chain backend (--backend ipfs|arweave|cloud), or a smaller file.`,
   );
 }
 
@@ -104,15 +101,16 @@ export function assertManifestFits(chunks: ReadonlyArray<PlannedChunk>): void {
  *
  * 8M leaves room for the base + calldata cost under that 16.7M ceiling. **Do not raise it toward a
  * block limit.** If you raise it at all, measure the estimate allowance first — and note that these
- * are third-party numbers that move.
+ * are third-party numbers that move. This is the legacy-schedule value; chains that price state
+ * differently use their own (see `gas-policy.ts`).
  */
-export const DEFAULT_TX_GAS_BUDGET = 8_000_000;
+export const DEFAULT_TX_GAS_BUDGET = LEGACY_GAS_POLICY.txGasBudget;
 
 /**
  * Reference `eth_estimateGas` allowance — 2^24 — used to justify
  * {@link DEFAULT_TX_GAS_BUDGET} against the limit that binds it rather than the block limit.
  */
-export const MEASURED_ESTIMATE_GAS_ALLOWANCE = 16_777_216;
+export const MEASURED_ESTIMATE_GAS_ALLOWANCE = LEGACY_GAS_POLICY.estimateGasAllowance;
 
 /**
  * Rough gas for writing `byteLength` bytes as an SSTORE2 data contract: a fixed CREATE + base
@@ -124,13 +122,29 @@ export const MEASURED_ESTIMATE_GAS_ALLOWANCE = 16_777_216;
  * the same SSTORE2 write as a content chunk, so it reuses this estimate rather than inventing a
  * second one — see `commands/deploy.ts`'s code-setup transaction splitting.
  */
-export function estimateChunkGasForBytes(byteLength: number): number {
-  return 40_000 + byteLength * 240;
+/** Per-byte packing cost for the active chain's gas schedule. */
+export function chunkGasPerByte(chainId?: number): number {
+  return gasPolicyForChain(chainId).chunkGasPerByte;
+}
+
+/** Tx packing budget for the active chain's gas schedule. */
+export function txGasBudgetForChain(chainId?: number): number {
+  return gasPolicyForChain(chainId).txGasBudget;
+}
+
+/** Binding `eth_estimateGas` allowance for the active chain's gas schedule. */
+export function estimateGasAllowanceForChain(chainId?: number): number {
+  return gasPolicyForChain(chainId).estimateGasAllowance;
+}
+
+export function estimateChunkGasForBytes(byteLength: number, chainId?: number): number {
+  const policy = gasPolicyForChain(chainId);
+  return policy.chunkBaseGas + byteLength * policy.chunkGasPerByte;
 }
 
 /** {@link estimateChunkGasForBytes}, from a {@link PlannedChunk} already in hand. */
-export function estimateChunkGas(chunk: PlannedChunk): number {
-  return estimateChunkGasForBytes(chunk.data.length);
+export function estimateChunkGas(chunk: PlannedChunk, chainId?: number): number {
+  return estimateChunkGasForBytes(chunk.data.length, chainId);
 }
 
 /**
@@ -148,6 +162,11 @@ export const SETUP_LEG_GAS = {
   mint: 65_000,
 } as const;
 
+/** {@link SETUP_LEG_GAS} scaled for the active chain's storage pricing — these legs are SSTORE-bound. */
+export function setupLegGas(kind: keyof typeof SETUP_LEG_GAS, chainId?: number): number {
+  return SETUP_LEG_GAS[kind] * gasPolicyForChain(chainId).storageScale;
+}
+
 /**
  * Pack arbitrary gas-costed items into gas-bounded batches, preserving order — the call-level
  * sibling of {@link planContentTxs}'s own greedy bin-packing loop, generalized so a caller whose
@@ -160,9 +179,9 @@ export const SETUP_LEG_GAS = {
  */
 export function packCallsByGas<T extends {gas: number}>(
   items: readonly T[],
-  opts: {gasBudget?: number} = {},
+  opts: {gasBudget?: number; chainId?: number} = {},
 ): T[][] {
-  const budget = opts.gasBudget ?? DEFAULT_TX_GAS_BUDGET;
+  const budget = opts.gasBudget ?? txGasBudgetForChain(opts.chainId);
   const batches: T[][] = [];
   let cur: T[] = [];
   let curGas = 0;
@@ -193,19 +212,18 @@ export type ContentTxPlan =
  */
 export function planContentTxs(
   chunks: PlannedChunk[],
-  opts: {gasBudget?: number} = {},
+  opts: {gasBudget?: number; chainId?: number} = {},
 ): ContentTxPlan {
-  assertManifestFits(chunks);
-  const budget = opts.gasBudget ?? DEFAULT_TX_GAS_BUDGET;
-  const total = chunks.reduce((g, c) => g + estimateChunkGas(c), 0);
-  // writeContent also pays for the manifest write; approximate it as one more chunk.
-  if (total + 60_000 <= budget) return {mode: 'single', chunks, txCount: 1};
+  assertManifestFits(chunks.length);
+  const budget = opts.gasBudget ?? txGasBudgetForChain(opts.chainId);
+  const total = chunks.reduce((g, c) => g + estimateChunkGas(c, opts.chainId), 0);
+  if (total + gasPolicyForChain(opts.chainId).manifestGas <= budget) return {mode: 'single', chunks, txCount: 1};
 
   const batches: PlannedChunk[][] = [];
   let cur: PlannedChunk[] = [];
   let curGas = 0;
   for (const c of chunks) {
-    const g = estimateChunkGas(c);
+    const g = estimateChunkGas(c, opts.chainId);
     if (cur.length > 0 && curGas + g > budget) {
       batches.push(cur);
       cur = [];
@@ -367,7 +385,7 @@ export async function stageContent(
   args: {store: Address; content: Uint8Array; chainId: number; fastlz?: boolean; chunkSize?: number; gasBudget?: number},
 ): Promise<{manifest: Address; txHashes: Hex[]; chunkCount: number}> {
   const chunks = planChunks(args.content, {fastlz: args.fastlz, chunkSize: args.chunkSize});
-  const plan = planContentTxs(chunks, {gasBudget: args.gasBudget});
+  const plan = planContentTxs(chunks, {gasBudget: args.gasBudget, chainId: args.chainId});
   const txHashes: Hex[] = [];
 
   if (plan.mode === 'single') {

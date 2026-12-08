@@ -59,7 +59,9 @@ Deploy it to a supported host:
 abx deploy-resolver --provider <fly|render|vps>
 ```
 
-The resolver replays events, stores project state, and watches for new blocks.
+The resolver replays events, stores project state, and watches for new blocks. Token and collection
+metadata reads use indexed SQLite lookups for the requested token or collection image. The full
+project API and dashboard still load the complete projection.
 
 | Route | Result |
 | --- | --- |

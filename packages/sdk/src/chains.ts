@@ -1,4 +1,15 @@
-import {arbitrum, arbitrumSepolia, base, baseSepolia, mainnet, robinhood, robinhoodTestnet, sepolia} from 'viem/chains';
+import {
+  arbitrum,
+  arbitrumSepolia,
+  base,
+  baseSepolia,
+  mainnet,
+  robinhood,
+  robinhoodTestnet,
+  sepolia,
+  tempo,
+  tempoModerato,
+} from 'viem/chains';
 import type {Chain} from 'viem';
 import {CHAIN_SUPPORT, CHAIN_SUPPORT_REGISTRY, isChainSelectable} from './chain-support.js';
 import {readEnv} from './util.js';
@@ -17,6 +28,15 @@ export const CHAINS: Record<string, Chain> = {
   robinhood,
   ethereum: mainnet,
   arbitrum,
+  'tempo-moderato': {
+    ...tempoModerato,
+    contracts: {
+      ...tempoModerato.contracts,
+      // Moderato has the standard Multicall3 at genesis; viem 2.57.16 omits it.
+      multicall3: {address: '0xcA11bde05977b3631167028862bE2a173976CA11', blockCreated: 0},
+    },
+  },
+  tempo,
 };
 
 for (const support of CHAIN_SUPPORT) {
@@ -56,6 +76,8 @@ const DEFAULT_RPC_URLS: Record<string, readonly string[]> = {
   base: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'],
   ethereum: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org'],
   arbitrum: ['https://arb1.arbitrum.io/rpc', 'https://arbitrum-one-rpc.publicnode.com'],
+  'tempo-moderato': ['https://rpc.moderato.tempo.xyz'],
+  tempo: ['https://rpc.tempo.xyz'],
 };
 
 export interface RuntimeRpcEndpoint {

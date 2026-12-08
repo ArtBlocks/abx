@@ -129,6 +129,26 @@ test('Robinhood Chain Testnet is selectable but every substantive invocation pri
   assert.equal(capabilities.chains.find((chain) => chain.key === 'robinhood-testnet')?.supportLevel, 'experimental');
 });
 
+test('Moderato is experimental and warns about TIP-20 fees; Tempo mainnet remains disabled', () => {
+  const run = (chain: string) => withDotEnv(`ABX_CHAIN=${chain}\n`, (dir) =>
+    spawnSync('node', ['--import', 'tsx', `${CLI_SRC}/main.ts`, 'capabilities', '--json'], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {...process.env, ABX_CHAIN: undefined, ABX_NO_UPDATE_CHECK: '1'} as NodeJS.ProcessEnv,
+      timeout: 60_000,
+    }),
+  );
+  const testnet = run('tempo-moderato');
+  assert.equal(testnet.status, 0, testnet.stderr);
+  assert.match(testnet.stderr, /Tempo Moderato experimental \(chain 42431\)/);
+  assert.match(testnet.stderr, /test TIP-20 fees/);
+  assert.doesNotMatch(testnet.stderr, /test ETH/);
+
+  const mainnet = run('tempo');
+  assert.equal(mainnet.status, 1);
+  assert.match(mainnet.stderr, /Tempo.*disabled|disabled.*Tempo/i);
+});
+
 test('Arbitrum Sepolia is supported without a qualification warning', () => {
   const result = withDotEnv('ABX_CHAIN=arbitrum-sepolia\n', (dir) =>
     spawnSync('node', ['--import', 'tsx', `${CLI_SRC}/main.ts`, 'capabilities', '--json'], {

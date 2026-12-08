@@ -230,6 +230,48 @@ const rendererField = (name: string) => ({field: name, representation: R.rendere
 const rendererClient = (contentType: string, body: string) =>
   ({readContract: async () => [contentType, stringToHex(body)]}) as never;
 
+test('collection-scope Solidity traits retain their JSON values and outrank operator traits', async () => {
+  const traits = [
+    {trait_type: 'Wallet', value: ADDR},
+    {trait_type: 'Frame', value: 5, display_type: 'number'},
+  ];
+  const fallback = {trait_type: 'Style', value: 'Paper'};
+  const json = await buildTokenMetadata(
+    rendererClient('application/json', JSON.stringify(traits)),
+    project([rendererField('attributes')], {tokenURIRenderer: ADDR, tokenURILocked: true}),
+    token('0'),
+    'http://node',
+    11155111,
+    {attributes: [{trait_type: 'wallet', value: 'operator value'}, fallback]},
+  );
+  assert.deepEqual(json.attributes, [...traits, fallback]);
+  assert.equal(provOf(json, 'attributes').source, 'renderer');
+  assert.match(provOf(json, 'attributes').note, /\[collection\]/);
+  assert.match(provOf(json, 'tokenURI').note, /authoritative.*locked/);
+});
+
+test('invalid or reverted Solidity traits preserve valid fallback metadata', async () => {
+  const attrs = [{trait_type: 'Style', value: 'Paper'}];
+  const failing = [
+    rendererClient('application/json', '{"Style":"wrong shape"}'),
+    rendererClient('application/json', '[{"trait_type":"Wallet","value":{}}]'),
+    {readContract: async () => { throw new Error('renderer reverted'); }} as never,
+  ];
+  for (const read of failing) {
+    const json = await buildTokenMetadata(
+      read, project(), token('0', [rendererField('attributes')]), 'http://node', 11155111, {attributes: attrs},
+    );
+    assert.deepEqual(json.attributes, attrs);
+    assert.match(provOf(json, 'attributes').note, /renderer unavailable or invalid/);
+  }
+  const empty = await buildTokenMetadata(
+    rendererClient('application/json', ''), project(), token('0', [rendererField('attributes')]),
+    'http://node', 11155111, {attributes: attrs},
+  );
+  assert.deepEqual(empty.attributes, attrs);
+  assert.equal(provOf(empty, 'attributes').source, 'off-chain');
+});
+
 test('a renderer-computed description carries the computed bytes as its value', async () => {
   const json = await buildTokenMetadata(
     rendererClient('text/plain', 'Computed from chain state at read.'),
@@ -362,4 +404,61 @@ test('the contract surface applies the same rule', async () => {
   const unnamed = await buildContractMetadata(client, project([], {name: null}), 'http://node', 11155111, {});
   assert.equal(unnamed.name, ADDR);
   assert.match(provOf(unnamed, 'name').note, /returned no value/);
+});
+
+// ── the collection `image` ─────────────────────────────────────────────────────
+// A collection-scope `image` is the collection's own art. `contractURI` used to ignore it whenever
+// any token carried an `image` field, and showed that token's image instead. It now wins, and
+// on-chain bytes are linked through this node's collection data route rather than any one token's.
+
+const collectionDataRoute = (f: string) => `http://node/c/11155111/${ADDR}/data/${f}`;
+const tokenImage = (tokenId: string) => `http://node/t/11155111/${ADDR}/${tokenId}/image`;
+
+test('a set inline collection image wins over token images, linked through the collection data route', async () => {
+  const state = project([field('image', R.inline, '<svg>collection</svg>')], {
+    tokens: [token('0', [field('image', R.inline, '<svg>token 0</svg>')]), token('1', [field('image', R.url, 'https://host/1.png')])],
+  });
+  const json = await buildContractMetadata(client, state, 'http://node', 11155111);
+  assert.equal(json.image, collectionDataRoute('image'));
+  assert.notEqual(json.image, tokenImage('0'));
+  assert.equal(provOf(json, 'image').source, 'inline');
+  assert.doesNotMatch(provOf(json, 'image').note, /\[collection\]/, 'the collection is the primary scope here');
+});
+
+test('a reader or renderer collection image takes the same data route', async () => {
+  const reader = {field: 'image', representation: R.reader, value: encodeAbiParameters([{type: 'address'}, {type: 'address'}], [ADDR, ADDR])} as never;
+  for (const entry of [reader, rendererField('image')]) {
+    const json = await buildContractMetadata(client, project([entry], {tokens: [token('0', [field('image', R.url, 'https://host/0.png')])]}), 'http://node', 11155111);
+    assert.equal(json.image, collectionDataRoute('image'));
+    assert.equal(provOf(json, 'image').status, 'on-chain');
+  }
+});
+
+test('a url collection image is emitted as its locator', async () => {
+  const state = project([field('image', R.url, 'https://host/collection.png')], {tokens: [token('0', [field('image', R.url, 'https://host/0.png')])]});
+  const json = await buildContractMetadata(client, state, 'http://node', 11155111);
+  assert.equal(json.image, 'https://host/collection.png');
+  assert.equal(provOf(json, 'image').source, 'url');
+});
+
+test('no collection image keeps the representative token (first with an image field)', async () => {
+  const state = project([], {tokens: [token('0'), token('1', [field('image', R.url, 'https://host/1.png')])]});
+  const json = await buildContractMetadata(client, state, 'http://node', 11155111);
+  assert.equal(json.image, 'https://host/1.png');
+});
+
+test('a url-template collection image keeps the representative token (it is a per-token directory)', async () => {
+  const state = project([field('image', R.urlTemplate, 'https://cdn/x/{id}.png')], {tokens: [token('0'), token('1')]});
+  const json = await buildContractMetadata(client, state, 'http://node', 11155111);
+  assert.equal(json.image, 'https://cdn/x/0.png');
+  assert.equal(provOf(json, 'image').source, 'url-template');
+});
+
+test('content-addressed collection image directories use a representative token', async () => {
+  for (const [representation, locator] of [[R.ipfs, 'ipfs://cid'], [R.arweave, 'ar://txid']] as const) {
+    const state = project([field('image', representation, `${locator}/{id}.png`)], {tokens: [token('17')]});
+    const json = await buildContractMetadata(client, state, 'http://node', 11155111);
+    assert.ok(json.image?.endsWith('/17.png'));
+    assert.equal(provOf(json, 'image').source, representation);
+  }
 });

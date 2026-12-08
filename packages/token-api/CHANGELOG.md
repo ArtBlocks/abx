@@ -1,5 +1,44 @@
 # @artblocks/abx-token-api
 
+## 0.3.9
+
+### Patch Changes
+
+- Updated dependencies [d27ee56]
+  - @artblocks/abx-sdk@0.12.0
+  - @artblocks/abx-indexer@0.2.9
+  - @artblocks/abx-storage@0.1.21
+
+## 0.3.8
+
+### Patch Changes
+
+- b18a40c: Resolvers now include valid Solidity-rendered traits in their metadata projection. Custom renderer authors can use the same trait array for the contract and resolver views. The projection labels the authoritative token URI renderer and can serve other traits when the computed value is unavailable.
+- Updated dependencies [1ae460c]
+  - @artblocks/abx-sdk@0.11.1
+  - @artblocks/abx-indexer@0.2.8
+  - @artblocks/abx-storage@0.1.20
+
+## 0.3.7
+
+### Patch Changes
+
+- 73f6ba0: Collection metadata now uses a collection-scope `image` field when one is set, instead of a token's image. Stored or computed collection images link to `/c/{chainId}/{contract}/data/image` over `https`. Collections without a collection `image`, or with a `url-template` one, keep the representative-token image.
+- 4f42b0a: Compatible with existing self-hosted resolvers and Store implementations.
+
+  Use indexed SQLite projections for single-token and collection metadata reads. These requests no longer hydrate every token or the full event history.
+
+- Updated dependencies [8f9a920]
+- Updated dependencies [d283214]
+- Updated dependencies [be559ee]
+- Updated dependencies [4f42b0a]
+- Updated dependencies [6d13788]
+- Updated dependencies [381dbeb]
+- Updated dependencies [484bb16]
+  - @artblocks/abx-sdk@0.11.0
+  - @artblocks/abx-indexer@0.2.7
+  - @artblocks/abx-storage@0.1.19
+
 ## 0.3.6
 
 ### Patch Changes

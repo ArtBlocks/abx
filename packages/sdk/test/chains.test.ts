@@ -23,6 +23,8 @@ test('chain registry separates recognized networks from selectable networks', ()
     'robinhood',
     'ethereum',
     'arbitrum',
+    'tempo-moderato',
+    'tempo',
   ]);
   assert.deepEqual(KNOWN_CHAIN_KEYS, [
     'base-sepolia',
@@ -33,8 +35,15 @@ test('chain registry separates recognized networks from selectable networks', ()
     'robinhood',
     'ethereum',
     'arbitrum',
+    'tempo-moderato',
   ]);
-  assert.equal(CHAIN_SUPPORT.filter(isChainSelectable).length, 8);
+  assert.equal(CHAIN_SUPPORT.filter(isChainSelectable).length, 9);
+  assert.equal(chainSupportByKey('tempo-moderato')?.supportLevel, 'experimental');
+  assert.equal(chainSupportByKey('tempo')?.supportLevel, 'disabled');
+  assert.equal(chainSupportByKey('tempo-moderato')?.contractStatus, 'deployed');
+  assert.equal(chainSupportByKey('tempo')?.contractStatus, 'not-deployed');
+  assert.equal(chainSupportByKey('tempo-moderato')?.pairedChain, 'tempo');
+  assert.equal(chainSupportByKey('tempo')?.pairedChain, 'tempo-moderato');
   assert.equal(chainSupportByKey('robinhood-testnet')?.contractStatus, 'deployed');
   assert.equal(chainSupportByKey('robinhood-testnet')?.supportLevel, 'experimental');
   assert.equal(chainSupportByKey('arbitrum-sepolia')?.contractStatus, 'deployed');
@@ -90,6 +99,20 @@ test('Robinhood Chain has a keyless default RPC for beta access', () => {
     'https://rpc.mainnet.chain.robinhood.com',
     'https://robinhood-rpc.publicnode.com',
   ]);
+});
+
+test('Tempo networks have keyless default RPCs but only the testnet is selectable', () => {
+  assert.deepEqual(resolveRpcUrls('tempo-moderato'), ['https://rpc.moderato.tempo.xyz']);
+  assert.deepEqual(resolveRpcUrls('tempo'), ['https://rpc.tempo.xyz']);
+  assert.equal(isChainSelectable(chainSupportByKey('tempo-moderato')!), true);
+  assert.equal(isChainSelectable(chainSupportByKey('tempo')!), false);
+});
+
+test('Moderato exposes the genesis Multicall3 to viem', () => {
+  assert.deepEqual(resolveChain('tempo-moderato').contracts?.multicall3, {
+    address: '0xcA11bde05977b3631167028862bE2a173976CA11',
+    blockCreated: 0,
+  });
 });
 
 test('redactRpcUrlsInText removes credential-bearing configured endpoints from upstream errors', () => {

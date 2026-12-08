@@ -64,9 +64,10 @@ abx auth logout <name>   # another OAuth-capable named remote
 ```
 
 Logout discovers the provider's RFC 7009 endpoint, revokes the current key, and only then removes the
-matching `.env` assignment. If the key came from a shell or another environment source, the CLI
-revokes it and tells the human where it still needs to be unset. A repeated logout with no active
-local credential is safe.
+matching saved key. If the key came from a shell or another environment source, the CLI revokes
+it and tells the human where it still needs to be unset. A repeated logout with no active
+local credential is safe. For a creator-wallet grant, run `abx auth access` and direct the human
+to revoke the grant in the browser.
 
 An account may have up to five active keys. The service stores hashes, so it can list key metadata
 but cannot recover a lost secret. Use `abx auth keys` to inspect active keys and
@@ -125,8 +126,9 @@ or from ERC-20 balances. Older providers retain sponsored-only behavior until th
 One Privy agent grant authorizes wallet use, including transfers and gas spending. The CLI stores
 its rotating grant in the OS credential store for up to 30 days unless revoked. Do not ask for a
 separate grant when payment changes, or another browser approval when a grant is reusable. Manage
-or revoke grants at `https://services.abx.io/authorize`. Review exact actions before sending; an agent
-grant is not a per-transaction human approval.
+or revoke grants in the browser at the URL printed by `abx auth access`. Access tokens already
+issued may last up to 15 minutes after revocation. Ask the human to review the exact transaction
+group before sending.
 
 Before the first embedded-wallet write in a session, explain that macOS may ask whether Node can
 access the saved ABX authorization in Keychain. The Mac password stays with macOS; this is distinct
@@ -138,6 +140,11 @@ Before sending, inspect live descriptor/account capabilities, run command help a
 and summarize the active chain, creator-wallet address, native value, transaction group, estimated
 fees and permanent choices. Honor an explicit bring-your-own signer choice. Repeat production risks
 and prove the same flow on the paired testnet before production.
+
+Human-readable creator-wallet deploy dry runs show the eligible target network's remaining
+sponsorship budget in USD and when it was checked. Treat `unknown` as unavailable information.
+A zero balance is a known snapshot. The service rechecks on submit if sponsorship is used, and
+self-payment uses the wallet's funds.
 
 The CLI independently checks the service-returned payload against its local intent, including the
 wallet, chain, recipient, calldata, value, gas limit, payer and native fee ceilings. A mismatch must

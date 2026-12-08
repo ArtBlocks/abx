@@ -79,6 +79,7 @@ import {
   CREATOR_RPC_INTERFACE,
   DEFAULT_CHAIN_KEY,
   KNOWN_CHAIN_KEYS,
+  isTempoChainId,
   redactRpcUrl,
   redactRpcUrlsInText,
   resolveChain,
@@ -233,9 +234,10 @@ function warnActiveChainRisk(cmd: string | undefined): void {
   const support = chainSupportByKey(CHAIN);
   if (!support || !['experimental', 'beta'].includes(support.supportLevel)) return;
   if (support.supportLevel === 'experimental') {
+    const funds = isTempoChainId(support.chainId) ? 'test TIP-20 fees and payments' : 'test ETH value';
     process.stderr.write(
       `\n${c.orange}⚠${c.reset} ${support.name} experimental (chain ${support.chainId}).\n` +
-        `  This testnet integration is under qualification. Verify the network, signer, actions, test ETH value, and irreversible choices before sending.\n\n`,
+        `  This testnet integration is under qualification. Verify the network, signer, actions, ${funds}, and irreversible choices before sending.\n\n`,
     );
     return;
   }
@@ -339,6 +341,11 @@ async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const flags = parseFlags(rest);
 
+  if (cmd !== 'deploy' && cmd !== 'help' && flags['recover-staging'] !== undefined &&
+      flags.help === undefined && !rest.includes('-h')) {
+    throw new Error('--recover-staging applies only to abx deploy.');
+  }
+
   // `--chain` is the flag people reach for, and it does not exist: chain selection is the ABX_CHAIN
   // env var. It used to be swallowed by the generic stray-flag WARNING and the command then acted on
   // the DEFAULT chain — `abx deploy-code … --chain sepolia` deployed to base-sepolia. On a dry run
@@ -365,9 +372,15 @@ async function main() {
     return;
   }
 
+  const showHelp = flags.help !== undefined || rest.includes('-h');
+  if (!showHelp && cmd !== 'help' && flags['require-sponsorship'] !== undefined &&
+      !['deploy', 'deploy-series', 'deploy-code'].includes(cmd ?? '')) {
+    throw new Error('--require-sponsorship is supported by deploy, deploy-series, and deploy-code.');
+  }
+
   // Utility discovery is local and works before any utility package, remote, or wallet is configured.
   if (cmd === 'utils') {
-    if (flags.help !== undefined || rest.includes('-h')) return printCommandHelp('utils');
+    if (showHelp) return printCommandHelp('utils');
     warnStrayFlags(flags, allowlistFor('utils')!, 'utils');
     return cmdUtils(positionalArgs(rest), flags);
   }
@@ -379,7 +392,7 @@ async function main() {
 
   // SAFETY: --help / -h on ANY command is read-only — print usage, never execute.
   // (A write command must never deploy/mint/spend just because someone asked for help.)
-  if (cmd && cmd !== 'help' && (flags.help !== undefined || rest.includes('-h'))) {
+  if (cmd && cmd !== 'help' && showHelp) {
     return printCommandHelp(cmd, positionalArgs(rest)[0]);
   }
 
@@ -585,7 +598,7 @@ const COMMAND_HELP: Record<string, string> = {
     --description-onchain   store the description ON-CHAIN (durable, reconstructable from chain alone)
     --creator "<s>" · --license "<s>"   authorship + rights, ON-CHAIN collection fields served in contractURI (also --display-notes, --creator-links)
     --banner-image <uri> · --featured-image <uri>   collection artwork URL fields; preserve token images
-    --traits "K=V; K2=V2"   real OpenSea traits (the marketplace trait array)   --attributes <file.json>   (array or {name: value} map)
+    --traits "K=V; K2=V2"   real OpenSea traits (numbers inferred; 20-byte 0x addresses stay exact strings)   --attributes <file.json>   (array or {name: value} map)
     --traits-onchain        store traits ON-CHAIN (inline JSON, lockable); else off-chain operator metadata (editable via ${g('abx add --traits')})
     ${g('--onchain-uri')}         resolve tokenURI/contractURI FULLY ON-CHAIN (renderer assembles JSON from fields;
                             a small SVG is inlined in the single deploy tx, description on-chain) — self-resolving, no server
@@ -593,11 +606,13 @@ const COMMAND_HELP: Record<string, string> = {
                             one or more staging txs BEFORE the deploy, so at least 2 tx total; no post-deploy write (implies --onchain-uri)
                             For a small SVG, bare ${g('--onchain-uri')} can inline the bytes in the single deploy tx. ${g('--onchain-image')}
                             keeps a separately staged, hash-committed reader instead. Dry-run both lanes before choosing.
-                            ${dim('WRITE is chunked (~200 gas/byte, no block-limit issue at any size). READ is one eth_call, and its')}
+                            ${dim('Writes are split using the chain’s gas schedule. Reading takes one eth_call, and its')}
                             ${dim('cost is what varies: tokenURI reassembles the whole document per call at ~360-405k gas/KB, climbing')}
                             ${dim('with size. NO SIZE IS REFUSED. Under ~50M gas (~117KB) every endpoint measured serves it; above that')}
                             ${dim('abx probes YOUR rpc and reports its real cap (sepolia.base.org allows 600M ~= 729KB; publicnode/drpc')}
                             ${dim('allow 50M), and warns that providers capped at 50M will show a revert instead of your token.')}
+    ${g('--recover-staging')} <txHash>   reuse the confirmed image from --onchain-image after checking the local file
+                            and receipt (also works with --copies and --dry-run)
     ${g('--compress')} none|fastlz|gzip   for --onchain-image (default none): ${g('fastlz')} = on-chain decode (stays renderable);
                             ${g('gzip')} = smaller but off-chain decode only
     --royalty-bps <0-10000>   default 500 (5%). Must be <= --royalty-cap
@@ -621,6 +636,7 @@ const COMMAND_HELP: Record<string, string> = {
     ${g('--storage-signer')} arweave|eth   who signs+pays Turbo (arweave) uploads: the CLI-managed key (default) or your ${g('.env')} EVM key
                             ${dim('(eth reuses credits you funded on that wallet; with --sign your browser wallet pays instead)')}
     signing: ${g('--send')} hot/env key ${dim('(default)')} · ${g('--sign')} wallet page · ${g('--embedded')} ABX creator wallet ${dim('(auto gas payment; --sponsor alias)')} · ${g('--unsigned')} print tx
+    ${g('--embedded --require-sponsorship')}   require sponsored gas for every collection write (also accepts --sponsor)
     ${dim('No key in .env? Deploy from your own wallet: ')}${g('--sign --for <your-addr>')}${dim(' (you approve in the browser; nothing is pasted).')}
     ${g('--dry-run')}             preview (commitment · URIs · mint plan · approvals) WITHOUT sending or storing
                             ${dim('(needs a deployer to compute anything address-dependent — pass --for 0x.. if no signing key is set)')}
@@ -642,7 +658,7 @@ const COMMAND_HELP: Record<string, string> = {
     --name <s> --symbol <s>   identity   --royalty-bps <0-10000> (default 500)   --royalty-cap <0-10000> (default 10%, reduce-only)   ${g('--burnable')} (opt-in)
     mint timing: ${g('--mint-all')} (mint every token at deploy) · ${g('--mint-count')} N (first N) · ${g('--no-mint')} (defer)
     ${bold('image custody')} — how the work is stored + resolved:
-      ${g('--onchain-image')} [--compress fastlz]   bytes ON-CHAIN (chunk store) — small content (~200 gas/byte to write, and
+      ${g('--onchain-image')} [--compress fastlz]   bytes ON-CHAIN (chunk store) — small content (write costs depend on the chain, and
                             ${dim('~360-405k gas/KB per tokenURI to READ, climbing with size. No size is refused: under ~117KB every endpoint')}
                             ${dim('serves the read, above it abx measures your RPC and says who else can. Per token — a big collection of small files reads fine.)')}
       ${g('--onchain-uri --backend arweave|ipfs|cloud')}   image OFF-CHAIN, JSON on-chain via the renderer — ${bold('NO server')};
@@ -664,6 +680,7 @@ const COMMAND_HELP: Record<string, string> = {
                             a collection preference, repointable later with ${g('abx set-gateway')} (one tx, no re-upload).
                             ${dim('Unset = the public floors')} ${bold('https://ipfs.io/ipfs/')} ${dim('and')} ${bold('https://arweave.net/')}${dim('. Plain')} ${g('--gateway')} ${dim('is the UPLOAD/probe')}
                             ${dim('gateway and seeds the serving one for the backend in use, so passing only it still does what you meant.')}
+    ${g('--embedded --require-sponsorship')}   require sponsored gas for every collection write (also accepts --sponsor)
     ${g('--dry-run')}             preview (per-token plan · custody · mint plan · approvals) WITHOUT sending or storing
                             ${dim('(needs a deployer to compute anything address-dependent — pass --for 0x.. if no signing key is set)')}
                             ${dim('address only prints WITH --salt — without it this shows the salt + how to pin it, or use `abx predict --dir <folder>`.')}
@@ -781,6 +798,7 @@ const COMMAND_HELP: Record<string, string> = {
                             ${dim('gateway and seeds the serving one for the backend in use, so passing only it still does what you meant.')}
     ${dim('a fixed-price PRIMARY SALE is set up AFTER deploy, not by these flags: ')}${g('abx minter configure <addr> --price <eth>')}${dim(' → ')}${g('set-minter')}${dim(' → ')}${g('set-primary-payee')}${dim(' → ')}${g('unpause')}${dim(' (see `abx minter --help`). --minter/--primary-payee here only pre-authorize an already-known minter.')}
     signing: ${g('--send')} (default) · ${g('--sign')} · ${g('--unsigned')} ${dim('(needs --for 0x..)')}   ${g('--bootstrap-factory')} ${dim('(private chains/sandboxes only)')}
+    ${g('--embedded --require-sponsorship')}   require sponsored gas for every collection write (also accepts --sponsor)
     ${g('--yes')}                 accept inferred --name/--symbol defaults (the real send otherwise REFUSES to bake placeholders)
     ${g('--dry-run')}             preview (resolver base · schema · mint plan · tx count · approvals · render/storage combo) — nothing sent
                             ${dim('address only prints WITH --salt — without it this shows the salt + how to pin it, or use `abx predict --script/--code-dir ..`.')}
@@ -938,7 +956,7 @@ const COMMAND_HELP: Record<string, string> = {
     ${g('--script')} <path>        the replacement program (same file shape as ${g('deploy-code --script')})
     ${g('--chunk-size')} <bytes>   override the default SSTORE2 split size (rarely needed)
     Refuses outright (never warns-and-proceeds) on a ${bold('locked')} script or a target that isn't SeriesCode/EditionCode.
-    Diffs by CONTENT against what's on-chain now — an index that already matches is never re-sent (200 gas/byte).
+    Diffs by CONTENT against what's on-chain now — an index that already matches is never re-sent.
     Fewer chunks than what's on-chain ⇒ the tail is popped with ${g('removeLastScriptChunk')} (no "remove N"; N queued calls).
     Every write + remove rides in ONE ${g('multicall')} — all-or-nothing, so a revert can never leave a HALF-APPLIED script.
     Reads the completed script back and verifies it reassembles EXACTLY to the file ${bold('before')} reporting success.
@@ -963,7 +981,7 @@ const COMMAND_HELP: Record<string, string> = {
     ${g('--json')}               the same facts as data (uncoloured, untruncated) — the machine path; narration moves to stderr.
     ${dim('state = what the CHAIN says. For who is SERVING it and how fresh that is, see `abx status`.')}`,
   predict: `
-  ${bold('abx predict')} ${dim('— pre-compute a deploy address (read-only).')}
+  ${bold('abx predict')} ${dim('— show a predicted deploy address and the factory used (read-only).')}
     --salt 0x..<64hex>    a fixed / vanity salt   --for 0x..   reserve to a deployer   --factory 0x..
     ${g('--copies <n|open>')}    ${dim('same flag as the deploy commands — predicts against the EDITION factory instead (OneOfOneEditionFactory /')}
                           ${dim('EditionImageFactory / EditionCodeFactory, chosen by --dir/--script exactly like the 721 lane picks Series/SeriesCode).')}`,
@@ -1064,7 +1082,7 @@ const COMMAND_HELP: Record<string, string> = {
     ${bold('Several pairs in one invocation become ONE transaction')} ${dim('— all-or-nothing, so a revert lands NONE of them. Attaching')}
     ${dim('artifacts one command at a time is what leaves a half-written token on a failure partway through, and a mint')}
     ${dim('cannot be undone. Every pair is validated before anything is sent, and a key repeated in one batch is refused.')}
-    ${g('--file')} <path>          instead of a URI: store TINY bytes on-chain (SSTORE2, ≈200 gas/byte) — locators are the norm otherwise.
+    ${g('--file')} <path>          instead of a URI: store TINY bytes on-chain (SSTORE2, chain-specific gas costs) — locators are the norm otherwise.
                           ${bold('Mutually exclusive with URI pairs')} — pass EITHER ${g('<key> <uri> […]')} OR ${g('--file')}, not both.
     --collection          attach to the collection scope · else --token <id> (default 0)
     ${g('--dry-run')}             preview the tx, send nothing   ·   signing: ${g('--send')} (default, needs a hot key) · ${g('--sign')} (browser wallet, no key) · ${g('--unsigned')}
@@ -1212,12 +1230,14 @@ const COMMAND_HELP: Record<string, string> = {
     ${g('configure')} <token> (--price <eth> | --price-raw <units>) --allocation <n> [--erc20 0x..]   ${dim('(token-owner only)')}
                           set the sale: price/token + how many THIS minter may sell. ETH by default; --erc20 prices in a token.
                           resolves (or deploys) the shared minter, then tells you what's still needed to go live.
+                          If your ABX creator wallet owns the collection, add ${g('--embedded')} to configure the sale with it.
     ${g('show')} <token>          the sale terms + readiness (assigned on token? primary payee set? paused? supply). Read-only.
     ${g('buy')} <token> [--to 0x..]   buy ONE token (public; any funded signer). ETH sales attach the price.
     ${dim('the full go-live: deploy-series → minter configure → set-minter <token> --minter <printed> → set-primary-payee → unpause')}
     --minter-contract 0x..   override the shared minter address (else ABX_FIXED_PRICE_MINTER → manifest)
     signing: ${g('--send')} (default) · ${g('--sign')} · ${g('--unsigned')} · ${g('--dry-run')} preview (safe — sends nothing)
-    ${g('--json')} the deployed ADDRESS as data on stdout (narration → stderr). With ${g('--dry-run')}: the PREDICTED address + saltPinned.
+    ${g('--json')} configure and buy emit one JSON document on stdout; narration goes to stderr. The send result includes the tx hash.
+                          With ${g('--dry-run')} the transaction plan {dryRun, transaction, simulation, readiness, …}.
     ${bold('editions')} ${dim('(OneOfOneEdition/EditionImage/EditionCode) route to the 1155 sibling minter, keyed (token, id):')}
     ${g('--token-id <n>')}       REQUIRED on every subcommand for an edition target — refused on a 721 target
     ${g('buy')} ${g('--quantity <n>')}   copies to buy in ONE purchase (default 1) — pays ${bold('price × quantity')} (shown in the dry-run/confirm readout)
@@ -1338,7 +1358,8 @@ const COMMAND_HELP: Record<string, string> = {
     ${g('--kind <bug|friction|gap|confusion|praise|other>')} ${g('--summary "…"')}   required for every report
     ${g('--severity <blocker|major|minor>')}  ${g('--via <agent|human>')}   optional closed fields; also --detail and --context
     ${g('--remote <name|url>')}     route feedback to that remote-service provider instead; use --component, not --area
-    ${g('--mine')}                  list reports visible to your key at this target [--kind] [--area|--component] [--limit]
+    ${g('--mine')}                  list your reports with their status when available [--kind] [--area|--component] [--limit]
+                            add ${g('--json')} for the full report, including any status note
     ${g('--yes')}                   send the exact preview. Without it, no report content is transmitted.
     ${dim('Files: --detail-file <path> · --context-file <json>. Never include keys, env contents, keyed RPC URLs, or private source.')}
     ${dim('An agent must obtain human approval before transmission. Core uses https://services.abx.io/abx/feedback + ABX_SERVICES_API_KEY;')}
@@ -1417,7 +1438,8 @@ function help() {
     ${g('abx remote')} [<name|url>]  inspect a remote service: its descriptor (chains · managed rendering · where to get a key) + your projects there
                             ${g('--conformance')} self-certifies it against remote-services.md instead (exits non-zero on a failed assertion — see ${g('abx help remote')})
     ${g('abx auth login')}           authorize ABX Services in a browser; saves the key to ignored .env without printing it
-    ${g('abx auth logout')}          revoke the current ABX Services key, then remove it from .env
+    ${g('abx auth logout')}          revoke the current ABX Services API key
+    ${g('abx auth access')}          show the browser URL for revoking creator-wallet grants
     ${g('abx auth wallet')}          provision or show this account's stable creator wallet
     ${g('abx feedback')}            preview/file core ABX feedback; ${g('--remote <provider>')} switches target (no report sends without --yes)
     ${g('abx index')} [<address>]   re-index from chain (incremental by default; ${g('--full')} forces a replay from deploy)

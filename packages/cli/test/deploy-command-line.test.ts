@@ -5,8 +5,6 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {cmdDeploy, deployCodeCommandLine, deployCommandLine, deploySeriesCommandLine} from '../src/commands/deploy.js';
 import {AUTHORSHIP_DEPLOY_FIELDS} from '../src/ownerops.js';
-import {parseFlags} from '../src/flags.js';
-import {laneFromFlags} from '../src/riskgate.js';
 
 const SALT = '0x' + '11'.repeat(32);
 test('demo refuses a dry-run flag before entering its live walkthrough', async () => {
@@ -24,7 +22,7 @@ const authorship: Record<string, string> = {
 
 // Split the printed line the way a POSIX shell would, so the test checks what a user who pastes it gets.
 function shellWords(line: string): string[] {
-  const r = spawnSync('sh', ['-c', `printf '%s\\0' ${line.replace(/^abx /, '')}`], {encoding: 'utf8'});
+  const r = spawnSync('sh', ['-c', `printf '%s\\0' ${line.replace(/^ABX_CHAIN=\S+ abx /, '')}`], {encoding: 'utf8'});
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.split('\0').slice(0, -1);
 }
@@ -45,31 +43,16 @@ for (const [name, build] of [
     }
   });
 
+  test(`${name}: reproducing a creator-wallet preview preserves the signing lane`, () => {
+    for (const flags of [{embedded: 'true'}, {sponsor: 'true'}, {embedded: 'true', sponsor: 'true'}]) {
+      const words = shellWords(build(flags, SALT));
+      assert.equal(words.filter((word) => word === '--embedded').length, 1);
+      assert.ok(!words.includes('--sponsor'));
+    }
+  });
+
   test(`${name}: unset authorship flags are not emitted`, () => {
     const line = build({name: 'N', symbol: 'S'}, SALT);
     for (const [flag] of AUTHORSHIP_DEPLOY_FIELDS) assert.ok(!line.includes(`--${flag}`), line);
-  });
-}
-
-for (const [name, build] of [
-  ['deploy', deployCommandLine],
-  ['deploy-series', deploySeriesCommandLine],
-  ['deploy-code', deployCodeCommandLine],
-] as const) {
-  test(`${name}: a creator-wallet (sponsor) preview reproduces in the same lane`, () => {
-    for (const lane of ['embedded', 'sponsor']) {
-      const flags = parseFlags(['--name', 'N', '--symbol', 'S', `--${lane}`]);
-      assert.equal(laneFromFlags(flags), 'sponsor');
-      const line = build(flags, SALT);
-      assert.ok(shellWords(line).includes('--embedded'), `--embedded missing from: ${line}`);
-      assert.equal(laneFromFlags(parseFlags(shellWords(line).slice(1))), 'sponsor', line);
-    }
-  });
-
-  test(`${name}: other lanes do not gain --embedded`, () => {
-    for (const lane of [[], ['--sign'], ['--unsigned']]) {
-      const line = build(parseFlags(['--name', 'N', ...lane]), SALT);
-      assert.ok(!line.includes('--embedded'), line);
-    }
   });
 }

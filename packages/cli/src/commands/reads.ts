@@ -6,7 +6,7 @@
  */
 import {existsSync, readFileSync} from 'node:fs';
 import {basename, resolve as resolvePath} from 'node:path';
-import {getAddress, isAddress} from 'viem';
+import {BaseError, ExecutionRevertedError, getAddress, isAddress, RpcRequestError} from 'viem';
 import {SqliteStore} from '@artblocks/abx-indexer';
 import {warnInlineScriptHtml} from '../script-chunks.js';
 import {
@@ -21,6 +21,7 @@ import {
   redactRpcUrl,
   resolveChain,
   resolveRpcUrl,
+  rpcEnvVar,
 } from '@artblocks/abx-sdk';
 import {resolveBackend} from '@artblocks/abx-storage';
 import {
@@ -600,32 +601,51 @@ export async function cmdTokenUri(address: Address | undefined, flags: Flags, ex
   // An edition serves its metadata via the native ERC-1155 `uri(id)`, not `tokenURI(id)` — the ONE
   // read that genuinely differs between the two families (the config/setter surface is identical;
   // see kind.ts's own note). Everything else below reads identically either way.
-  const isEdition = await isEditionContract(publicClient, address);
-  // A creator verifying their work often runs this on a wrong / not-yet-mined address — turn viem's
-  // raw revert (with its viem.sh docs link) into a black-box-clean, actionable message.
+  let functionName: 'uri' | 'tokenURI' | undefined;
   let uri: string;
   try {
+    const isEdition = await isEditionContract(publicClient, address);
+    functionName = isEdition ? 'uri' : 'tokenURI';
     uri = (await publicClient.readContract({
       address,
       abi: isEdition ? oneOfOneEditionAbi : oneOfOneImageAbi,
-      functionName: isEdition ? 'uri' : 'tokenURI',
+      functionName,
       args: [tokenId],
     })) as string;
-  } catch {
-    const code = await publicClient.getCode({address}).catch(() => undefined);
-    if (!code || code === '0x') {
-      // Name the endpoint we actually asked. "No contract here" is indistinguishable from "you're
-      // pointed at the wrong node", and a chain KEY doesn't disambiguate that — two endpoints can
-      // both claim `sepolia` (a fork, a stale duplicate .env line) and only one has your contract.
+  } catch (error) {
+    const operation = functionName ? `${functionName}(${tokenId})` : 'ERC-1155 interface check';
+    const read = `abx tokenuri: ${operation} at ${address} on ${CHAIN}`;
+    // viem can wrap both failures in the same class. An explicit revert code takes precedence over
+    // its message because a contract can use gas-cap wording in its revert reason.
+    const rpcError = error instanceof BaseError ? error.walk((cause) => cause instanceof RpcRequestError) : undefined;
+    const gasRefused = rpcError instanceof RpcRequestError && rpcError.code !== ExecutionRevertedError.code && [
+      /^gas required exceeds allowance\b/i,
+      /^(?:provided )?gas (?:limit )?exceeds (?:the )?(?:(?:configured|rpc|eth_call) )?gas (?:cap|allowance)\b/i,
+      /^(?:(?:rpc|eth_call) )?gas (?:cap|allowance) exceeded\b/i,
+    ].some((pattern) => pattern.test(rpcError.details ?? ''));
+    if (gasRefused) {
       console.error(
-        `abx tokenuri: no contract at ${address} on ${CHAIN} (asked ${redactRpcUrl(resolveRpcUrl(CHAIN))}) — ` +
-          `double-check the address, and that this endpoint is the network you deployed to. ` +
-          `If you JUST deployed, give the tx a block or two to mine.\n`,
+        `${read} was refused by the RPC because of its eth_call gas allowance or cap. ` +
+          `Set ${rpcEnvVar(CHAIN)} to an RPC endpoint with a higher eth_call gas limit and retry.\n`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    // viem returns undefined for a successful empty-code response.
+    const code = await publicClient.getCode({address}).catch(() => null);
+    if (code === null) {
+      console.error(`${read} failed, and the RPC bytecode check (eth_getCode) was unavailable. ` +
+        `Check ${rpcEnvVar(CHAIN)} and retry.\n`);
+    } else if (code === undefined || code === '0x') {
+      console.error(`abx tokenuri: no contract at ${address} on ${CHAIN} according to the RPC bytecode check. ` +
+        `Double-check the address and the network configured in ${rpcEnvVar(CHAIN)}.\n`);
+    } else if (functionName) {
+      console.error(
+        `${read} failed. The contract may lack the ERC-${functionName === 'uri' ? '1155' : '721'} metadata method, ` +
+          `the token ID may be unminted, or execution may have failed for another reason. Check --token <id>.\n`,
       );
     } else {
-      console.error(
-        `abx tokenuri: ${address} didn't return a ${isEdition ? 'uri' : 'tokenURI'} for ${isEdition ? 'id' : 'token'} ${tokenId} — it may not be an ABX/ERC-${isEdition ? '1155' : '721'} token, ${isEdition ? 'id' : 'token'} ${tokenId} may have no copies minted yet (try --token <id>), or — on a large on-chain tokenURI — an unauthenticated RPC read hit its gas cap (try a wallet-connected / high-gas RPC).\n`,
-      );
+      console.error(`${read} failed. Check ${rpcEnvVar(CHAIN)} and retry.\n`);
     }
     process.exitCode = 1;
     return;
@@ -665,7 +685,7 @@ export async function cmdTokenUri(address: Address | undefined, flags: Flags, ex
     if (served.status !== null && (served.status < 200 || served.status >= 300)) process.exitCode = 1;
     return;
   }
-  console.log(`\n  ${bold(`${isEdition ? 'uri' : 'tokenURI'}(${tokenId})`)} ${dim(`— read directly from ${address} on ${CHAIN}, no server`)}`);
+  console.log(`\n  ${bold(`${functionName}(${tokenId})`)} ${dim(`— read directly from ${address} on ${CHAIN}, no server`)}`);
   const json = decodeOnChainJson(uri);
   if (json) {
     info('decoded on-chain JSON:');

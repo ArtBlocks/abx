@@ -227,6 +227,13 @@ guarded by the salt's leading 20 bytes — all-zero is permissionless, a specifi
   authorization checks and keep library signatures byte-for-byte aligned with the public interfaces.
   Do not use forge's `--libraries` metadata mapping, and do not externalize the ERC-721 core,
   seed-source hook, or mint path merely to buy bytes.
+- **Renderer byte parity:** `test/RendererParity.t.sol` deploys the generation the manifest replaced
+  from its exact creation bytecode (`test/legacy/*.initcode.hex`, pinned to the deployed codehashes by
+  `test_LegacyFixturesAreTheDeployedGeneration`) and compares every read of the two generations byte
+  for byte, over every branch, hostile return shapes, and fuzzed inputs. A gas-only renderer change must
+  keep it green. A change that is meant to alter output must say so in `SPEC_VERSION` and in that
+  suite. `test/RendererGas.t.sol` prints the before/after table (`-vv`), and `test/RendererFork.t.sol`
+  replays the migration on an Ethereum fork when `ABX_FORK_RPC_1` is set.
 - **Edition/code parity:** `test/EditionOnChainRender.t.sol` proves that an open ERC-1155 code edition
   can serve Solidity-rendered image and traits with no server. Keep the CLI's
   `deploy-code --copies --image-renderer/--attributes-renderer --onchain-uri` lane aligned with that
@@ -275,6 +282,8 @@ forge script script/DeployMinter.s.sol      --rpc-url <RPC> --broadcast  # AbxFi
 forge script script/DeployMinter1155.s.sol  --rpc-url <RPC> --broadcast  # AbxFixedPriceMinter1155
 forge script script/DeployChunkStore.s.sol  --rpc-url <RPC> --broadcast  # AbxChunkStore
 forge script script/DeployAbxGenerator.s.sol --rpc-url <RPC> --broadcast # AbxGenerator (per-chain, not cross-chain-identical)
+forge script script/DeployAbxGenerator.s.sol --sig 'predictAll()'         # dry: this build's generator on every shipped chain
+forge script script/DeployRenderer.s.sol --sig 'predict()'                # dry: this build's renderer (cross-chain-identical)
 ```
 
 ## Deterministic addresses (CREATE2)

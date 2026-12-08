@@ -26,8 +26,9 @@ import type {Address} from '@artblocks/abx-sdk';
  *  which version it's reading.
  *
  *  v3: added `paymentPolicy` to describe automatic creator-wallet payment.
- *  v4: added the Base dry-run fee breakdown. */
-export const DEPLOY_PLAN_SCHEMA_VERSION = 4 as const;
+ *  v4: added the Base dry-run fee breakdown.
+ *  v5: added the target network’s sponsorship balance at preview time. */
+export const DEPLOY_PLAN_SCHEMA_VERSION = 5 as const;
 
 /** The six product lanes `deploy.ts` implements — a stable discriminator independent of the legacy
  *  `command`/`kind` fields already on the payload (which exist for backward compat and don't fully
@@ -160,6 +161,8 @@ export interface DeployPlanEstimate {
   /** Display values for execution gas and execution cost. Neither includes rollup fees. */
   ethApprox: string | null;
   gasApprox: string | null;
+  /** Tempo fee estimate, in USD rather than native ETH. Present only for Tempo quotes. */
+  usdApprox?: string | null;
   /** Base and Base Sepolia dry runs include a breakdown even when a component is unavailable. */
   feeBreakdown?: {
     executionGasSource: 'rpc' | 'heuristic' | null;
@@ -203,7 +206,9 @@ export interface DeployPlan {
   schemaVersion: typeof DEPLOY_PLAN_SCHEMA_VERSION;
   family: DeployPlanFamily;
   lane: DeployPlanLane;
-  paymentPolicy: 'prefer-self-payment' | null;
+  paymentPolicy: 'prefer-self-payment' | 'require-sponsorship' | null;
+  /** Read-only allowance for the selected network in USD millionths. Null when no reading applies. */
+  sponsorshipBudget: {checkedAt: string; remainingMicros: number} | null;
   transactions: DeployPlanTransactions;
   roles: DeployPlanRoles;
   /** `null` on a `--resume` emit: royalty is an InitParams field fixed at the ORIGINAL deploy, and a

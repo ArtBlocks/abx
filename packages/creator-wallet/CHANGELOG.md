@@ -1,5 +1,49 @@
 # @artblocks/abx-creator-wallet
 
+## 0.3.0
+
+### Minor Changes
+
+- af9c8f0: Creator-wallet integrators can opt into required sponsorship. Existing callers keep automatic payer selection.
+
+  Add `--require-sponsorship` to creator-wallet collection deploys, editions, and resumed code setup. Preview the policy in text and JSON and require sponsored gas for every staged write.
+
+### Patch Changes
+
+- Updated dependencies [d27ee56]
+  - @artblocks/abx-sdk@0.12.0
+
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [1ae460c]
+  - @artblocks/abx-sdk@0.11.1
+
+## 0.2.0
+
+### Minor Changes
+
+- 837e093: Additive for CLI and creator-wallet consumers.
+
+  Run `abx auth access` to find the browser page for reviewing or revoking creator-wallet agent grants. Consumers of the creator-wallet package can use its exported `CREATOR_GRANTS_URL`.
+
+- 8f9a920: Additive for SDK and creator-wallet consumers. Collection deploy plans now use schema version 5 and include a nullable sponsorship balance.
+
+  Show the target network's remaining USD sponsorship budget and UTC check time in creator-wallet deploy previews. The SDK parses optional budget snapshots from the authenticated account response, and the wallet preview lookup can expose that same account read to callers.
+
+### Patch Changes
+
+- 484bb16: Drop-in for existing chains; adds disabled Tempo Moderato/Tempo registry entries plus Tempo-gated pinGas, chunk packing, TIP-20 fee preflight, and native-sale refusal.
+- 484bb16: Tempo dry-runs report TIP-20 fee cost and balance under `simulation.feeToken` (with the token address and decimals) instead of the native-wei `estimatedCostWei`/`balanceWei` fields, and creator-wallet self-payment on Tempo no longer labels the fee-token requirement as ETH.
+- Updated dependencies [8f9a920]
+- Updated dependencies [d283214]
+- Updated dependencies [be559ee]
+- Updated dependencies [6d13788]
+- Updated dependencies [381dbeb]
+- Updated dependencies [484bb16]
+  - @artblocks/abx-sdk@0.11.0
+
 ## 0.1.0
 
 ### Minor Changes

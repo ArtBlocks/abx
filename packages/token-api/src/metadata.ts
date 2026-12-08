@@ -559,6 +559,68 @@ async function resolveImage(
   };
 }
 
+/**
+ * The collection document's `image` when the creator set one at collection scope, or `null` to keep
+ * the representative-token image. A set collection `image` is the collection's own art, so it wins
+ * over any token's; before, `contractURI` ignored it whenever some token carried an `image` field.
+ *  - stored/computed content (`inline`/`reader`, ±gzip, `renderer`) → this node's collection data
+ *    route, which serves the bytes with the declared `abx_image_type` — an `https` link, never a
+ *    `data:` wrap (the same projection a token's `image` and `animation_url` get).
+ *  - `ipfs`/`arweave` → the collection's preferred gateway; `url` → the on-chain locator verbatim.
+ *  - `keccak256`/`sha256` → a durable locator when one is known, else the data route (custody).
+ *  - `url-template` is a per-token directory, not one collection image → `null` (representative).
+ *    Content-addressed locators with a token placeholder also fall back to the representative.
+ */
+async function resolveCollectionImage(
+  state: ProjectState,
+  baseUrl: string,
+  chainId: number,
+  display: DisplayMeta,
+  storage?: StorageBackend,
+): Promise<{url: string; prov: FieldProvenance} | null> {
+  const entry = fieldOf(state.collectionFields, F.image);
+  if (!entry) return null;
+  const rep = entry.representation;
+  const dataRoute = `${baseUrl}/c/${chainId}/${state.address}/data/${F.image}`;
+  if (rep === R.inline || rep === R.inlineGzip || rep === R.reader || rep === R.readerGzip || rep === R.renderer) {
+    return {url: dataRoute, prov: onChainProv(F.image, rep)};
+  }
+  if (rep === R.ipfs || rep === R.arweave) {
+    if (inlineText(entry).includes('{id}')) return null;
+    const wrapped = gatewayFieldUrl(entry, projectGateways(state));
+    if (wrapped === null) return null;
+    return {
+      url: wrapped,
+      prov: {field: F.image, source: rep as FieldProvenance['source'], status: 'on-chain', note: GATEWAY_SOURCE_NOTE},
+    };
+  }
+  if (rep === R.url) {
+    const locator = inlineText(entry).trim();
+    if (!locator) return null;
+    return {
+      url: locator,
+      prov: {field: F.image, source: 'url', status: 'on-chain', note: `on-chain pointer (${rep}) — bytes off-chain, located on-chain`},
+    };
+  }
+  if (rep === R.keccak256 || rep === R.sha256) {
+    const anchor = rep as 'keccak256' | 'sha256';
+    const bridged = display.contentLocators?.[entry.value.toLowerCase()];
+    const locator = bridged ?? (storage?.locator ? await storage.locator(entry.value) : null);
+    if (locator) {
+      const source = sourceForLocator(locator);
+      return {
+        url: locator,
+        prov: {field: F.image, source, status: 'anchored', anchor, note: `off-chain bytes (${source}); on-chain ${anchor} integrity anchor`},
+      };
+    }
+    return {
+      url: dataRoute,
+      prov: {field: F.image, source: anchor, status: 'anchored', anchor, note: `off-chain bytes (served by this node); on-chain ${anchor} integrity anchor`},
+    };
+  }
+  return null;
+}
+
 // ── the `artifacts` manifest (site/content/docs/protocol/data-plane.mdx) ───────────────────────
 
 /** The registry's reserved field vocabulary — projection/display keys. Every other field tag a
@@ -894,18 +956,20 @@ export async function tokenArtifacts(
 
 const looksLikeSvg = (s: string): boolean => /^\s*<(\?xml|svg)/i.test(s);
 
-/** On-chain `attributes` inline-JSON (if any) + the operator's off-chain attributes, stitched
- *  (on-chain wins per trait_type). Returns the merged array + a provenance row, or null when
- *  neither source has traits (so `attributes` is simply omitted — no boilerplate, no ABX facts). */
-function resolveAttributes(
+/** Stored or computed on-chain traits win over derived and operator traits by trait type. */
+async function resolveAttributes(
+  client: PublicClient,
+  address: string,
+  tokenId: string,
   fields: MetadataField[],
   offChain: OpenSeaAttribute[] | undefined,
   collectionFields?: MetadataField[],
   fromRender = false,
-): {attributes: OpenSeaAttribute[]; prov: FieldProvenance} | null {
-  const {entry} = fieldWithFallback(fields, collectionFields, F.attributes);
+): Promise<{attributes?: OpenSeaAttribute[]; prov: FieldProvenance} | null> {
+  const {entry, fromCollection} = fieldWithFallback(fields, collectionFields, F.attributes);
   let onChain: OpenSeaAttribute[] | null = null;
   let onChainBad = false;
+  let rendererUnavailable = false;
   if (entry && entry.representation === R.inline) {
     try {
       const parsed = JSON.parse(inlineText(entry));
@@ -913,12 +977,39 @@ function resolveAttributes(
     } catch {
       onChainBad = true;
     }
+  } else if (entry?.representation === R.renderer) {
+    try {
+      const rendered = await resolveFieldRendered(client, address, tokenId, F.attributes, entry);
+      rendererUnavailable = rendered === null;
+      if (rendered?.bytes.length) {
+        const parsed: unknown = JSON.parse(new TextDecoder().decode(rendered.bytes));
+        if (Array.isArray(parsed) && parsed.every((trait) =>
+          typeof trait?.trait_type === 'string' &&
+          (typeof trait.value === 'string' || Number.isFinite(trait.value))
+        )) {
+          if (parsed.length) onChain = parsed;
+        } else {
+          rendererUnavailable = true;
+        }
+      }
+    } catch {
+      rendererUnavailable = true;
+    }
   }
   const merged = stitchAttributes(onChain, offChain);
+  if (rendererUnavailable) {
+    return {
+      attributes: merged.length ? merged : undefined,
+      prov: placeholderProv(F.attributes, 'on-chain attributes renderer unavailable or invalid'),
+    };
+  }
   if (merged.length === 0 && !onChainBad) return null;
 
   let prov: FieldProvenance;
-  if (onChain && offChain && offChain.length) {
+  if (onChain && entry?.representation === R.renderer) {
+    prov = onChainProv(F.attributes, R.renderer, fromCollection);
+    if (offChain?.length) prov.note += ' — on-chain traits take precedence over available off-chain traits';
+  } else if (onChain && offChain && offChain.length) {
     prov = {
       field: F.attributes,
       source: 'inline',
@@ -1043,7 +1134,7 @@ export async function buildTokenMetadata(
   if (animationValue !== null) provenance.push(animationProv);
 
   // attributes: real OpenSea traits only — three creator-controlled sources, stitched:
-  // on-chain inline JSON wins per trait_type over the render effect's script-reported
+  // on-chain inline or computed traits win per trait_type over the render effect's script-reported
   // traits (captured at the current inputsHash), which win over the operator's off-chain
   // traits. ABX facts (version, canonical, royalty) are NOT traits; they live in this
   // provenance block / ERC-2981, never in the marketplace trait array.
@@ -1078,11 +1169,20 @@ export async function buildTokenMetadata(
   // `display.attributes` (which a 1/1 uses); on-chain attributes still win over both (resolveAttributes).
   const offChainBase = display.tokenAttributes?.[String(tid)] ?? display.attributes;
   const offChainTraits = renderTraits ? stitchAttributes(renderTraits, offChainBase) : offChainBase;
-  const attr = resolveAttributes(f, offChainTraits, cf, renderTraits !== null);
+  const attr = await resolveAttributes(client, state.address, String(tid), f, offChainTraits, cf, renderTraits !== null);
   if (attr) provenance.push(attr.prov);
 
   if (backgroundColor.value) provenance.push(backgroundColor.prov);
   if (youtubeUrl.value) provenance.push(youtubeUrl.prov);
+
+  if (state.tokenURIRenderer) {
+    provenance.push({
+      field: 'tokenURI',
+      source: 'renderer',
+      status: 'on-chain',
+      note: `on-chain tokenURI renderer ${state.tokenURIRenderer} is authoritative — marketplaces read that document, not this one${state.tokenURILocked ? ' (locked)' : ''}`,
+    });
+  }
 
   // NO `abx_params` block. It was emitted here and by the on-chain renderer and read back by
   // nobody — the only consumers in the repo were its own tests. Params already enumerate directly
@@ -1107,7 +1207,7 @@ export async function buildTokenMetadata(
     image: image.url,
     abx_provenance: provenance,
   };
-  if (attr) json.attributes = attr.attributes;
+  if (attr?.attributes) json.attributes = attr.attributes;
   if (description.value !== null) json.description = description.value;
   if (externalUrl.value !== null) json.external_url = externalUrl.value;
   if (imageData) json.image_data = imageData;
@@ -1129,10 +1229,13 @@ export async function buildContractMetadata(
 ): Promise<Record<string, unknown>> {
   const f = state.collectionFields;
   const provenance: FieldProvenance[] = [];
-  // Representative image: the first token that actually carries an `image` field, else the
-  // first token — so "first with an image" surfaces a real work rather than a placeholder.
+  // A collection-scope `image` is the collection's own art and wins (see resolveCollectionImage).
+  // Otherwise the representative image: the first token that actually carries an `image` field,
+  // else the first token — so "first with an image" surfaces a real work rather than a placeholder.
+  const collectionImage = await resolveCollectionImage(state, baseUrl, chainId, display, storage);
   const rep = state.tokens.find((t) => fieldOf(t.fields, F.image)) ?? state.tokens[0];
-  const image = rep ? await resolveImage(state, rep, baseUrl, chainId, display, storage) : undefined;
+  const image =
+    collectionImage ?? (rep ? await resolveImage(state, rep, baseUrl, chainId, display, storage) : undefined);
 
   // The collection surface has no token, so a `renderer`-represented field is called with the
   // sentinel id — the same one {AbxMetadataRenderer} passes for its collection reads, so a field

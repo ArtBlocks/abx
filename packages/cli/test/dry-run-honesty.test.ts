@@ -8,20 +8,28 @@ import {fileURLToPath} from 'node:url';
 import {dirname, resolve} from 'node:path';
 import {mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {INLINE_FIELD_GAS_PER_BYTE, inlineSvgFitsEstimate, inlineSvgHint} from '../src/commands/deploy.js';
+import {INLINE_FIELD_GAS_PER_BYTE, inlineSvgFitsEstimate} from '../src/commands/deploy.js';
 import {MEASURED_ESTIMATE_GAS_ALLOWANCE} from '@artblocks/abx-sdk';
 import {computeContentPlan, guardOnChainSize, previewImageStaging, __setRpcGasCapForTest} from '../src/ownerops.js';
 
 const MAIN = resolve(dirname(fileURLToPath(import.meta.url)), '../src/main.ts');
+const RPC_FIXTURE = resolve(import.meta.dirname, 'fixtures/mock-rpc-fetch.mjs');
 const FOR = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
 // eslint-disable-next-line no-control-regex
 const stripAnsi = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, '');
 
-function run(args: string[]): Promise<{code: number; stdout: string; stderr: string}> {
-  const env: NodeJS.ProcessEnv = {...process.env, ABX_CHAIN: 'sepolia', ABX_DEPLOYER_PK: ''};
+function run(args: string[], overrides: NodeJS.ProcessEnv = {}): Promise<{code: number; stdout: string; stderr: string}> {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ABX_CHAIN: 'sepolia',
+    ABX_DEPLOYER_PK: '',
+    ABX_RPC_URLS_SEPOLIA: 'http://rpc.mock.invalid',
+    ABX_NO_UPDATE_CHECK: '1',
+    ...overrides,
+  };
   delete env.ABX_PUBLIC_BASE_URL;
   return new Promise((res) => {
-    execFile(process.execPath, ['--import', 'tsx', MAIN, ...args], {env, timeout: 90_000, maxBuffer: 64 * 1024 * 1024}, (err, stdout, stderr) => {
+    execFile(process.execPath, ['--import', 'tsx', '--import', RPC_FIXTURE, MAIN, ...args], {env, timeout: 90_000, maxBuffer: 64 * 1024 * 1024}, (err, stdout, stderr) => {
       const code = err && typeof (err as {code?: number}).code === 'number' ? (err as {code: number}).code : err ? 1 : 0;
       res({code, stdout: stdout.trim(), stderr: stripAnsi(stderr)});
     });
@@ -41,7 +49,7 @@ function tmpFile(name: string, data: string | Buffer): string {
   return p;
 }
 
-// ── offline unit coverage (the spawned dry runs below need an RPC, like deploy-plan-drift) ──────────
+// The spawned CLI tests use a local RPC fixture.
 test('computeContentPlan refuses a 10 MB image before any plan exists', () => {
   assert.throws(() => computeContentPlan(Buffer.alloc(10_000_000, 1), 'none'), /chunk limit[\s\S]*--compress gzip/);
   assert.throws(() => computeContentPlan(Buffer.alloc(10_000_000, 1), 'fastlz'), /chunk limit/, 'fastlz is no way out');
@@ -75,14 +83,9 @@ test('inlineSvgFitsEstimate: the per-byte model is the 715 gas/byte storage + ca
   assert.equal(INLINE_FIELD_GAS_PER_BYTE, 715);
 });
 
-test('the inline hint says one transaction at ~3x the gas per byte, and never that the bytes cost the same', () => {
-  const text = stripAnsi(inlineSvgHint(2, 10_000, 1_500_000n));
-  assert.match(text, /one-transaction alternative:[^\n]*--onchain-uri[^\n]*instead of[^\n]*--onchain-image[^\n]*2 transactions/);
-  assert.match(text, /one transaction/);
-  assert.match(text, /about 3x the gas per byte of staging/);
-  assert.match(text, /~8,650,000 gas/, 'cites the estimate for this SVG: 1,500,000 + 10,000 x 715');
-  assert.doesNotMatch(text, /cost the same|not a cheaper one/);
-  assert.doesNotMatch(text, /cannot be on-chain|can't be on-chain/);
+test('the inline bound uses the target chain’s storage pricing and estimate allowance', () => {
+  assert.equal(inlineSvgFitsEstimate(15_000, 1_500_000n, 8453), true);
+  assert.equal(inlineSvgFitsEstimate(15_000, 1_500_000n, 11_155_111), false);
 });
 
 test('guardOnChainSize and previewImageStaging route the read-cost warning to the sink, not stdout', async () => {
@@ -92,7 +95,7 @@ test('guardOnChainSize and previewImageStaging route the read-cost warning to th
   const printed: string[] = [];
   console.log = (...a: unknown[]) => void printed.push(a.join(' '));
   try {
-    assert.equal(await guardOnChainSize(500_000, 'big.svg', (l) => out.push(l)), true);
+    assert.equal(await guardOnChainSize(500_000, 'big.svg', undefined, (line) => out.push(line)), true);
     await previewImageStaging(tmpFile('big.svg', svgOf(500_000)), 'none', (l) => out.push(l));
   } finally {
     console.log = realLog;
@@ -104,10 +107,35 @@ test('guardOnChainSize and previewImageStaging route the read-cost warning to th
 });
 
 const deployArgs = (image: string, ...extra: string[]) =>
-  ['deploy', '--for', FOR, '--name', 'X', '--symbol', 'XX', '--onchain-image', '--image', image, '--no-mint', '--dry-run', ...extra];
+  ['deploy', '--for', FOR, '--name', 'X', '--symbol', 'XX', '--onchain-image', '--image', image, '--no-mint', ...extra];
+
+test('a staged SVG preview only suggests an inline transaction when the RPC estimated the deploy', async () => {
+  const svg = svgOf(1_000);
+  const image = tmpFile('image.svg', svg);
+  const args = deployArgs(image, '--dry-run', '--json');
+  for (const unavailable of [false, true]) {
+    const {code, stdout, stderr} = await run(args, {
+      ABX_TEST_ESTIMATE_GAS_UNAVAILABLE: unavailable ? '1' : '',
+      ABX_TEST_ESTIMATE_FORBIDDEN_HEX: Buffer.from(svg).toString('hex'),
+    });
+    assert.equal(code, 0, stderr);
+    const payload = JSON.parse(stdout);
+    assert.equal(payload.sent, false);
+    assert.deepEqual(payload.plan.transactions.legs, ['onchain-image-staging', 'deploy']);
+    const hints = payload.plan.warnings.filter((line: string) => line.includes('one-transaction alternative'));
+    assert.equal(hints.length, unavailable ? 0 : 1);
+    if (unavailable) {
+      assert.doesNotMatch(stderr, /one-transaction alternative/);
+    } else {
+      assert.match(stderr, /one-transaction alternative:[^\n]*--onchain-uri[^\n]*--onchain-image/);
+      assert.match(hints[0], /Estimated inline gas/);
+      assert.doesNotMatch(hints[0], /\x1b/);
+    }
+  }
+});
 
 test('a 10 MB image is refused before anything is planned, in a dry run', async () => {
-  const {code, stdout, stderr} = await run(deployArgs(tmpFile('big.svg', svgOf(10_000_000)), '--json'));
+  const {code, stdout, stderr} = await run(deployArgs(tmpFile('big.svg', svgOf(10_000_000)), '--dry-run', '--json'));
   assert.notEqual(code, 0, stderr);
   assert.match(stderr + stdout, /chunk limit/);
   assert.match(stderr + stdout, /--compress gzip/);
@@ -116,11 +144,18 @@ test('a 10 MB image is refused before anything is planned, in a dry run', async 
 });
 
 test('--json: a 500 KB on-chain image carries the tokenURI read-cost warning in plan.warnings', async () => {
-  const {code, stdout, stderr} = await run(deployArgs(tmpFile('half-mb.svg', svgOf(500_000)), '--json'));
+  const {code, stdout, stderr} = await run(deployArgs(tmpFile('half-mb.svg', svgOf(500_000)), '--dry-run', '--json'));
   assert.equal(code, 0, stderr);
   const plan = JSON.parse(stdout).plan;
   assert.ok(
     plan.warnings.some((w: string) => /reading tokenURI in ONE call costs/.test(w)),
     `warnings: ${JSON.stringify(plan.warnings)}`,
   );
+});
+
+test('a real deploy rejects an impossible manifest before opening signing or bootstrapping the factory', async () => {
+  const {code, stdout, stderr} = await run(deployArgs(tmpFile('big.svg', svgOf(10_000_000)), '--sign', '--confirm', '--json'));
+  assert.notEqual(code, 0, stderr);
+  assert.match(stderr, /382-chunk limit/);
+  assert.doesNotMatch(stdout + stderr, /Trust anchor|About to stage|open (?:your )?wallet/i);
 });

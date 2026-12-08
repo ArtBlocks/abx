@@ -13,18 +13,22 @@ import {
   type Address,
   isCurrentFactory,
   isCurrentOneOfOneEditionFactory,
+  isTempoChainId,
   makePublicClient,
   type PublicClient,
   makeWalletClient,
   oneOfOneImageAbi,
   probeRpcEndpoints,
+  type RpcProbe,
+  readTempoFeeTokenBalance,
   resolveChain,
   rpcEnvVar,
   resolveRpcUrls,
   redactRpcUrl,
+  runtimeRpcHeaders,
 } from '@artblocks/abx-sdk';
 import {arweaveAddress, probeStorageBackend, resolveBackend} from '@artblocks/abx-storage';
-import {formatEther} from 'viem';
+import {formatEther, formatUnits} from 'viem';
 import {
   CHAIN,
   activeBackendId,
@@ -113,6 +117,19 @@ export async function offerSkillInstall(flags: Flags, stale: boolean, indent: st
 const DUST_FLOOR = 1_000_000_000_000_000n; // 0.001 ETH
 
 export async function describeBalance(publicClient: PublicClient, address: Address): Promise<string> {
+  if (isTempoChainId(publicClient.chain?.id ?? resolveChain(CHAIN).id)) {
+    try {
+      const {token, balance, decimals} = await readTempoFeeTokenBalance(publicClient, address);
+      if (balance === 0n) return `empty fee token (${token}) — fund it (${faucetHint(CHAIN)})`;
+      const units = formatUnits(balance, decimals);
+      const short = units.includes('.')
+        ? `${units.split('.')[0]}.${units.split('.')[1].slice(0, 6).replace(/0+$/, '') || '0'}`
+        : units;
+      return `funded ${short} TIP-20 (${token})`;
+    } catch {
+      return `fee-token balance unknown — ${faucetHint(CHAIN)}`;
+    }
+  }
   const bal = await publicClient.getBalance({address});
   if (bal === 0n) return `empty — fund it (${faucetHint(CHAIN)})`;
   // Trimmed to 6 decimals: a wei-precise figure is unreadable at a glance and this line exists to
@@ -121,6 +138,26 @@ export async function describeBalance(publicClient: PublicClient, address: Addre
   const short = eth.includes('.') ? `${eth.split('.')[0]}.${eth.split('.')[1].slice(0, 6).replace(/0+$/, '') || '0'}` : eth;
   if (bal < DUST_FLOOR) return `${short} ETH — too little to deploy; top it up (${faucetHint(CHAIN)})`;
   return `funded ${short} ETH`;
+}
+
+/** Display the effective order and source without printing endpoint credentials. */
+export function describeRpcSelection(
+  chainKey: string,
+  first: string | undefined,
+  best?: Pick<RpcProbe, 'url' | 'label' | 'verdict'>,
+): string {
+  const chainVar = rpcEnvVar(chainKey);
+  const envVar = process.env[chainVar] === undefined ? 'ABX_RPC_URLS' : chainVar;
+  const configuredFirst = process.env[envVar]?.split(/[\s,]+/).find(Boolean);
+  const source = first && configuredFirst === first
+    ? envVar
+    : first && Object.keys(runtimeRpcHeaders(first)).length > 0
+      ? 'advertised creator RPC'
+      : 'public defaults';
+  const primary = `first in order: ${first ? redactRpcUrl(first) : 'none'} (${source})`;
+  if (!best || best.url === first) return primary;
+  const probe = best.verdict === 'best' ? 'best archive probe' : 'range-capped archive fallback';
+  return `${primary} · ${probe}: ${best.label}`;
 }
 
 /** Actionable doctor detail for a configured remote whose credential is absent. */
@@ -236,17 +273,19 @@ export async function cmdDoctor(flags: Flags) {
   let rpcFailureReported = false;
   try {
     const publicClient = makePublicClient({chainKey: CHAIN});
-    // Collapse the RPC report to one line (best endpoint + head), and only add a ⚠ when there is a
+    // Show endpoint order and archive capability together, and only add a ⚠ when there is a
     // genuine problem — a range-capped-only set that will grind a resolver under load.
     const probes = await probeRpcEndpoints({chainKey: CHAIN});
     const usable = probes.filter((pr) => pr.verdict !== 'unusable');
     const best = probes.find((pr) => pr.verdict === 'best') ?? usable[0];
-    if (usable.length > 0) {
+    const selection = describeRpcSelection(CHAIN, probes[0]?.url, best);
+    if (best) {
       const bn = usable.reduce((latest, pr) => {
         const head = BigInt(pr.headBlock ?? '0');
         return head > latest ? head : latest;
       }, 0n);
-      check('RPC', true, `${best.label} · head ${bn} · ${best.verdict === 'best' ? 'wide range + archive' : 'range-capped'}`);
+      const capability = best.verdict === 'best' ? 'wide range + archive' : 'range-capped';
+      check('RPC', true, `${selection} · head ${bn} · ${capability}`);
       for (const pr of probes) {
         if (!pr.reachable) console.log(`${CONT}${c.orange}⚠${c.reset}${dim(` ${pr.label} is unavailable — continuing through another configured endpoint`)}`);
       }
@@ -270,7 +309,7 @@ export async function cmdDoctor(flags: Flags) {
         console.log(`${CONT}${c.orange}⚠${c.reset}${dim(` ${pr.label} is listed ahead of a full-archive endpoint and can't reconstruct an older project: ${pr.reason ?? 'no archive-depth logs'}. Put a full-archive endpoint FIRST in ${rpcEnvVar(CHAIN)} — the fallback transport rotates on error only, so this one answers a deep scan with an empty, successful []`)}`);
       }
     } else {
-      check('RPC', false, `${CHAIN} — no endpoint usable for reconstruction; add a wide-range archive RPC to ABX_RPC_URLS`);
+      check('RPC', false, `${selection} · no endpoint usable for reconstruction; add a wide-range archive RPC to ABX_RPC_URLS`);
       for (const pr of probes) {
         if (!pr.reachable) console.log(`${CONT}${dim(` ${pr.label} is unavailable`)}`);
       }

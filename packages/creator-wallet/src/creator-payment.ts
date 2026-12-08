@@ -1,14 +1,38 @@
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
-import {formatEther, type Address, type Hex, type PublicClient, type Chain, type Transport} from 'viem';
+import {formatEther, formatGwei, formatUnits, type Address, type Hex, type PublicClient, type Chain, type Transport} from 'viem';
 import {estimateL1Fee, estimateOperatorFee} from 'viem/op-stack';
-import type {CreatorAccount, CreatorPreparedOperation, PreparedTx} from '@artblocks/abx-sdk';
+import {
+  formatTempoFeeCost,
+  isTempoChainId,
+  readTempoFeeTokenBalance,
+  tempoFeeCostInToken,
+  type CreatorAccount,
+  type CreatorPreparedOperation,
+  type PreparedTx,
+} from '@artblocks/abx-sdk';
+
+/** Tempo's TIP-20 fee token. When present, `requiredBalance` is in this token's base units, not wei. */
+export type CreatorFeeToken = {address: Address; decimals: number};
 
 export type CreatorPayment =
-  | {mode: 'sponsored'; requiredBalance: bigint}
-  | {mode: 'self-paid'; requiredBalance: bigint; maxFeePerGas: Hex; maxPriorityFeePerGas: Hex};
+  | {mode: 'sponsored'; requiredBalance: bigint; feeToken?: CreatorFeeToken}
+  | {mode: 'self-paid'; requiredBalance: bigint; feeToken?: CreatorFeeToken; maxFeePerGas: Hex; maxPriorityFeePerGas: Hex};
 
 const quantity = (value: bigint): Hex => `0x${value.toString(16)}`;
+
+export function assertCreatorSponsorship(account: CreatorAccount, chainId: number): void {
+  if (!account.capabilities.sponsorship || !account.capabilities.sponsoredChains.includes(chainId)) {
+    throw new Error('Required ABX sponsorship is not available for this account and network. Nothing was signed.');
+  }
+}
+
+function assertRequiredSponsorship(account: CreatorAccount, tx: PreparedTx): void {
+  if (BigInt(tx.value) !== 0n) {
+    throw new Error('Required ABX sponsorship only supports zero-value transactions. Nothing was signed.');
+  }
+  assertCreatorSponsorship(account, tx.chainId);
+}
 
 function creatorPaymentOptions(account: CreatorAccount, tx: PreparedTx) {
   const eligible =
@@ -25,9 +49,19 @@ export async function preflightCreatorPayment(
   client: PublicClient,
   account: CreatorAccount,
   tx: PreparedTx,
+  requireSponsorship = false,
 ): Promise<void> {
+  if (requireSponsorship) return assertRequiredSponsorship(account, tx);
   creatorPaymentOptions(account, tx);
   const value = BigInt(tx.value);
+  if (isTempoChainId(tx.chainId)) {
+    if (value > 0n) {
+      throw new Error(
+        'Tempo rejects native-value payments (CALLVALUE is always 0). Use a free mint or an ERC-20 sale. Nothing was signed.',
+      );
+    }
+    return;
+  }
   if (value > 0n && (await client.getBalance({address: account.wallet!.address, blockTag: 'pending'})) <= value) {
     throw new Error(
       'Fund the creator wallet on this network with the transaction value plus network fees. Nothing was signed.',
@@ -42,7 +76,12 @@ export async function quoteCreatorPayment(
   tx: PreparedTx & {to: Address},
   gas: bigint,
   additionalFee?: () => Promise<bigint>,
+  requireSponsorship = false,
 ): Promise<CreatorPayment> {
+  if (requireSponsorship) {
+    assertRequiredSponsorship(account, tx);
+    return {mode: 'sponsored', requiredBalance: 0n};
+  }
   const value = BigInt(tx.value);
   const {eligible, canSelfPay} = creatorPaymentOptions(account, tx);
   if (!canSelfPay) {
@@ -51,6 +90,33 @@ export async function quoteCreatorPayment(
   if (client.chain?.id !== tx.chainId) throw new Error('Creator-wallet fee quote has the wrong chain.');
   const nativeClient = client as PublicClient<Transport, Chain>;
   const wallet = account.wallet!.address;
+  if (isTempoChainId(tx.chainId)) {
+    if (value > 0n) {
+      throw new Error(
+        'Tempo rejects native-value payments (CALLVALUE is always 0). Use a free mint or an ERC-20 sale. Nothing was signed.',
+      );
+    }
+    const fees = await nativeClient.estimateFeesPerGas({type: 'eip1559'});
+    if (fees.maxFeePerGas <= 0n || fees.maxPriorityFeePerGas < 0n || fees.maxPriorityFeePerGas > fees.maxFeePerGas) {
+      throw new Error('Could not obtain valid creator-wallet fee ceilings. Nothing was signed.');
+    }
+    const {balance, decimals, token} = await readTempoFeeTokenBalance(client, wallet);
+    const requiredBalance = tempoFeeCostInToken(gas, fees.maxFeePerGas, decimals);
+    const feeToken = {address: token, decimals};
+    if (balance >= requiredBalance) {
+      return {
+        mode: 'self-paid',
+        requiredBalance,
+        feeToken,
+        maxFeePerGas: quantity(fees.maxFeePerGas),
+        maxPriorityFeePerGas: quantity(fees.maxPriorityFeePerGas),
+      };
+    }
+    if (eligible) return {mode: 'sponsored', requiredBalance, feeToken};
+    throw new Error(
+      `Creator wallet needs at least ${formatTempoFeeCost(gas, fees.maxFeePerGas)} in fee token ${token}; it holds ${balance.toString()} token units. Fund this same wallet on the selected network. Nothing was signed.`,
+    );
+  }
   const balance = await client.getBalance({address: wallet, blockTag: 'pending'});
   if (balance === 0n && eligible) return {mode: 'sponsored', requiredBalance: 0n};
   const fees = await nativeClient.estimateFeesPerGas({type: 'eip1559'});
@@ -82,6 +148,15 @@ export async function quoteCreatorPayment(
   throw new Error(
     `Creator wallet needs at least ${formatEther(requiredBalance)} ETH on this network for value plus fees; it holds ${formatEther(balance)} ETH. Fund this same wallet on the selected network. Nothing was signed.`,
   );
+}
+
+export function describeCreatorPayment(payment: CreatorPayment): string {
+  if (payment.mode === 'sponsored') return '  ABX pays eligible gas.';
+  if (payment.feeToken) {
+    const {address, decimals} = payment.feeToken;
+    return `  Creator wallet pays fees in fee token ${address} (funds required ≈${formatUnits(payment.requiredBalance, decimals)} tokens).`;
+  }
+  return `  Creator wallet pays value and gas (funds required ≈${formatEther(payment.requiredBalance)} ETH; execution fee capped at ${formatGwei(BigInt(payment.maxFeePerGas))} gwei/gas, rollup fees estimated).`;
 }
 
 /** The backend may relay a locally approved intent, but cannot choose what the CLI signs. */

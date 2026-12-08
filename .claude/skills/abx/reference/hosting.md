@@ -76,8 +76,9 @@ creator still owns the effects and storage path.
 
 Read the descriptor's renderer constraints as capabilities, not as host-name conventions. The
 managed ABX renderer currently advertises no hardware acceleration. For a missing, stale, or failed
-thumbnail, check whether the page calls `abx.done()`, whether a larger supported
-`render.captureDelay` is appropriate, and whether the project requires GPU/WebGL acceleration. A
+thumbnail, check the failed effect status. If the descriptor declares `maxLoadMs`, DOMContentLoaded
+must occur within that budget. `render.captureDelay` applies after navigation. Check `abx.done()`
+for capture issues and use the reported retry status when present. A
 GPU requirement needs a tested GPU-capable effects worker; the default self-hosted Playwright/Fly
 scaffold does not guarantee one. An artifact can be current without being visually correct.
 

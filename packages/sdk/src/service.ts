@@ -206,6 +206,11 @@ export interface RenderServiceConstraints {
   hardwareAcceleration?: boolean;
   /** Largest supported `render.captureDelay` value. Omitted means the service did not declare one. */
   maxCaptureDelayMs?: number;
+  /** Longest the service waits for the document to load (DOMContentLoaded), including synchronous
+   *  script work done at load. A separate clock that runs before `maxCaptureDelayMs`:
+   *  `render.captureDelay` starts only after load succeeds and never extends this limit. Omitted
+   *  means the service did not declare one. */
+  maxLoadMs?: number;
 }
 
 /** `GET /.well-known/abx-service` — what a service supports, agent-readably. */

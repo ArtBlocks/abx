@@ -45,6 +45,8 @@ export * from './migrate.js';
 export * from './mime.js';
 export * from './onchain-uri.js';
 export * from './policy.js';
+export * from './tempo-policy.js';
+export * from './gas-policy.js';
 export * from './uri-lock.js';
 export * from './service.js';
 export * from './creators-service.js';

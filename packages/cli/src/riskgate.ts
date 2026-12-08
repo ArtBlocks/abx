@@ -1,3 +1,4 @@
+import type {DeployPlan} from './deploy-plan.js';
 import {readCreatorAccountToken} from '@artblocks/abx-creator-wallet';
 /**
  * The CLI's one risk gate for a write — the choke point every signing path (owner-op or deploy)
@@ -22,10 +23,14 @@ import {createInterface} from 'node:readline';
 import {
   assertChainId,
   envSigningKey,
+  formatTempoFeeCost,
+  isTempoChainId,
   makePublicClient,
   pinGas,
+  readTempoFeeTokenBalance,
   seriesCodeAbi,
   editionCodeAbi,
+  tempoFeeCostInToken,
   GasEstimateBelowFloorError,
   type Address,
   type PreparedTx,
@@ -55,6 +60,10 @@ export function laneFromFlags(flags: Flags): Lane {
   // is falsy — so a truthiness test sent that caller down the hot-key lane after they explicitly named
   // the wallet one. That is the one direction that matters: asking for a browser approval and getting
   // an unattended key signature instead. Naming a lane selects it, full stop.
+  if (flags['require-sponsorship'] !== undefined) {
+    if (flags['require-sponsorship'] !== 'true') throw new Error('--require-sponsorship takes no value.');
+    if (!named.includes('sponsor')) throw new Error('--require-sponsorship requires --embedded or --sponsor.');
+  }
   if (named.includes('unsigned')) return 'unsigned';
   if (named.includes('sign')) return 'sign';
   if (named.includes('sponsor')) return 'sponsor';
@@ -135,6 +144,9 @@ export interface DryRunSimulation {
    *  attempted, so the numbers behind an insufficient-funds verdict are visible even to a caller
    *  that only reads the JSON. */
   balanceWei?: string;
+  /** Tempo only, replacing `estimatedCostWei`/`balanceWei`: Tempo has no native gas token, so the
+   *  cost and balance are in the TIP-20 fee token's own base units (`decimals`), decimal strings. */
+  feeToken?: {address: Address; decimals: number; estimatedCost: string; balance: string};
 }
 
 /**
@@ -285,9 +297,12 @@ async function simulateDryRun(
     try {
       const gasPrice = await client.getGasPrice();
       const value = prepared.value && prepared.value !== '0x0' ? BigInt(prepared.value) : 0n;
-      const cost = gas * gasPrice + value;
       const reason = 'the transaction executes in simulation; creator-wallet gas payment is selected and checked when it is sent';
       if (narrate) console.log(`    ${dim(label)} ${dim(`provider check pending — ${reason}`)}`);
+      if (isTempoChainId(client.chain?.id)) {
+        return {status: 'unknown', reason: `${reason} (≈${formatTempoFeeCost(gas, gasPrice)} in fees)`, estimatedGas: gas.toString()};
+      }
+      const cost = gas * gasPrice + value;
       return {status: 'unknown', reason, estimatedGas: gas.toString(), estimatedCostWei: cost.toString()};
     } catch (err) {
       return unknown(`the transaction executes in simulation, but its sponsored cost could not be priced (${revertReason(err)})`);
@@ -297,6 +312,50 @@ async function simulateDryRun(
   // On every user-paid lane, what's left is whether the signer can actually PAY for it. This is the
   // check that was missing entirely: a preview that never compares cost against balance is asserting
   // an outcome it has not earned.
+  const value = prepared.value && prepared.value !== '0x0' ? BigInt(prepared.value) : 0n;
+  if (isTempoChainId(client.chain?.id)) {
+    if (value > 0n) {
+      const reason =
+        'Tempo rejects native-value payments (CALLVALUE is always 0). Use a free mint or an ERC-20 sale.';
+      if (narrate) {
+        console.log(`    ${dim(label)} ${C.orange}✗ would FAIL${C.reset} — ${reason}`);
+      }
+      return {status: 'would-revert', reason};
+    }
+    let gasPrice: bigint;
+    let feeToken: Address;
+    let balance: bigint;
+    let decimals: number;
+    try {
+      gasPrice = await client.getGasPrice();
+      ({token: feeToken, balance, decimals} = await readTempoFeeTokenBalance(client, expectedSigner));
+    } catch (err) {
+      return unknown(`the call would succeed, but the Tempo fee-token cost could not be priced (${revertReason(err)})`);
+    }
+    const costUsd = formatTempoFeeCost(gas, gasPrice);
+    const costInToken = tempoFeeCostInToken(gas, gasPrice, decimals);
+    const priced = {
+      estimatedGas: gas.toString(),
+      feeToken: {address: feeToken, decimals, estimatedCost: costInToken.toString(), balance: balance.toString()},
+    };
+    if (balance < costInToken) {
+      const reason =
+        `insufficient fee-token funds — this send needs ≈${costUsd} (fee token ${feeToken}) but ${expectedSigner} holds only ` +
+        `${balance.toString()} token units — short by ${(costInToken - balance).toString()} units.`;
+      if (narrate) {
+        console.log(`    ${dim(label)} ${C.orange}✗ would FAIL${C.reset} — ${reason}`);
+        console.log(`    ${dim(''.padEnd(12))} ${dim('sending this now would run out of fee-token funds before it lands.')}`);
+      }
+      return {status: 'would-revert', reason, ...priced};
+    }
+    if (narrate) {
+      console.log(
+        `    ${dim(label)} ${C.green}✓${C.reset} would succeed ${dim(`(≈${gas} gas, ≈${costUsd} — signer holds ${balance.toString()} units of ${feeToken})`)}`,
+      );
+    }
+    return {status: 'would-succeed', ...priced};
+  }
+
   let gasPrice: bigint;
   let balance: bigint;
   try {
@@ -306,7 +365,6 @@ async function simulateDryRun(
     // a bare "would succeed" that quietly drops the affordability question it was just asked.
     return unknown(`the call would succeed, but the cost to send it could not be priced (${revertReason(err)})`);
   }
-  const value = prepared.value && prepared.value !== '0x0' ? BigInt(prepared.value) : 0n;
   const cost = gas * gasPrice + value;
   const priced = {estimatedGas: gas.toString(), estimatedCostWei: cost.toString(), balanceWei: balance.toString()};
 
@@ -329,8 +387,16 @@ async function simulateDryRun(
   return {status: 'would-succeed', ...priced};
 }
 
+export function deployPaymentPolicy(lane: Lane, requireSponsorship?: boolean): DeployPlan['paymentPolicy'] {
+  if (lane !== 'sponsor') return null;
+  return requireSponsorship ? 'require-sponsorship' : 'prefer-self-payment';
+}
+
 export interface GatedSendOptions {
   chainKey: string;
+  requireSponsorship?: boolean;
+  /** An authenticated budget reading already obtained by the caller for this deploy preview. */
+  sponsorshipBudget?: DeployPlan['sponsorshipBudget'];
   /** The address that must sign (onlyOwner / token holder) — shown to the human, guards the hot
    *  lane, and (when set) printed on the dry-run preview. */
   expectedSigner?: Address;
@@ -339,6 +405,8 @@ export interface GatedSendOptions {
   client?: PublicClient;
   /** Reuse the same dry-run result in a command's outer JSON envelope. Never runs on a send. */
   onSimulation?: (simulation: DryRunSimulation) => void;
+  /** Receive the --json dry-run plan instead of printing it, so the caller can emit one document. */
+  onPlan?: (plan: Record<string, unknown>) => void;
 }
 
 /** Resolve the signer a preview should simulate from the same source the hot send will use.
@@ -374,11 +442,12 @@ export async function gatedSend(provider: TxProvider, flags: Flags, opts: GatedS
     if (flags.json !== undefined) {
       const simulation = await simulateDryRun(prepared, opts.chainKey, expectedSigner, false, opts.client, lane === 'sponsor');
       opts.onSimulation?.(simulation);
-      console.log(JSON.stringify({
+      const plan = {
         dryRun: true,
         sent: false,
         lane,
-        paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+        paymentPolicy: deployPaymentPolicy(lane, opts.requireSponsorship),
+        ...(opts.sponsorshipBudget !== undefined ? {sponsorshipBudget: opts.sponsorshipBudget} : {}),
         expectedSigner: expectedSigner ?? null,
         transaction: prepared,
         // `transaction.gasFloor` (when present) is a PROVEN MINIMUM used to detect an implausible
@@ -387,9 +456,13 @@ export async function gatedSend(provider: TxProvider, flags: Flags, opts: GatedS
         simulation,
         readiness: currentSigningReadiness(lane, expectedSigner, simulation, BigInt(prepared.value)),
         transactions: {count: 1, approvals: 1},
-      }, null, 2));
+      };
+      // A caller that owns stdout (one-document --json commands) takes the plan instead of printing it.
+      if (opts.onPlan) opts.onPlan(plan);
+      else console.log(JSON.stringify(plan, null, 2));
     } else {
       printDryRunPreview(prepared, expectedSigner);
+      if (opts.requireSponsorship) console.log('    Who pays: sponsorship required for every transaction.');
       const simulation = await simulateDryRun(prepared, opts.chainKey, expectedSigner, true, opts.client, lane === 'sponsor');
       opts.onSimulation?.(simulation);
       const readiness = currentSigningReadiness(lane, expectedSigner, simulation, BigInt(prepared.value));
@@ -405,6 +478,7 @@ export async function gatedSend(provider: TxProvider, flags: Flags, opts: GatedS
   return signTx(provider, {
     lane,
     chainKey: opts.chainKey,
+    requireSponsorship: opts.requireSponsorship,
     expectedSigner,
     yes: !!flags.yes,
     port: flags.port ? Number(flags.port) : undefined,

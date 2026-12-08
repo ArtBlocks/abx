@@ -37,11 +37,20 @@ a tiny test script rather than needing a large real one. `abx replace-script`
 
 There is no fixed supported script-size ceiling. Post-deploy setup (chunks, PostParam schemas,
 dependency declarations, on-chain-URI legs, reserve mints) rides one combined transaction when it
-fits; a large script splits it into several gas-bounded transactions instead — chunks first, then the
-remaining config, mints strictly last. The dry run's `transactions`/`approvals` reports the real
-count for the whole plan; if any single one is interrupted mid-sequence, `--resume` finishes it (see
+fits; large scripts, dependency lists, storage-heavy `Select` schemas, or many reserve mints can
+split it into several gas-bounded transactions — chunks first, then config, mints strictly last.
+On Tempo, renderer-only ERC-721 projects move large reserves out of the factory transaction and into setup batches.
+If one schema exceeds the transaction ceiling, deploy refuses; use fewer or shorter options. The dry run's
+`transactions`/`approvals` reports the real count for the whole plan; if any single one is
+interrupted mid-sequence, `--resume` finishes it (see
 [diagnose.md](diagnose.md#incomplete-deployments)) — every non-mint leg is idempotent, so re-running
 resume is always safe.
+
+For both SeriesCode and EditionCode on Tempo, `estimate.usdApprox` uses local gas estimates and
+the RPC gas price, without sending deployment calldata or inline artwork during a dry run.
+The fee is paid in a TIP-20 token, not ETH. With `--sign`, Tempo uses the wallet's on-chain
+fee-token preference or pathUSD by default for deployments. Check `abx capabilities --json` for
+chain availability.
 
 Without `--copies`, the contract is SeriesCode (ERC-721). With `--copies <n|open>`, it is EditionCode
 (ERC-1155): N generated ids, each with multiple copies. EditionCode currently supports scripts,
@@ -139,9 +148,10 @@ read a laptop-local `fs` store. Managed providers may advertise managed renderin
 `abx remote <name>` rather than assuming it.
 
 Also inspect the renderer constraints printed by `abx remote`. The managed ABX renderer is
-CPU/headless and has no GPU/WebGL hardware acceleration. A larger supported `render.captureDelay`
-and a correctly timed `abx.done()` can help a slow software-compatible project; they cannot replace
-GPU features. If the project requires hardware acceleration, use an effects worker on tested,
+CPU/headless and has no GPU/WebGL hardware acceleration. If the service declares `maxLoadMs`,
+reduce synchronous startup work to fit its DOMContentLoaded deadline. A larger supported
+`render.captureDelay` and a correctly timed `abx.done()` help later capture. If the project
+requires hardware acceleration, use an effects worker on tested,
 GPU-capable infrastructure. Do not claim that the default `abx deploy-effects` Playwright/Fly
 scaffold provides a GPU, and do not treat artifact presence as proof of visual correctness.
 
@@ -152,7 +162,10 @@ on-chain program/dependency bytes. This can remove an always-on resolver for the
 
 Check the deploy dependency report and `abx verify` before calling it chain-complete: a registry
 dependency may resolve through a CDN instead of on-chain bytes. Large assembled documents may exceed
-some endpoints' `eth_call` allowance; report the measured reach, not “any RPC forever.”
+some endpoints' `eth_call` allowance; report the measured reach, not “any RPC forever.” The current
+renderer generation (spec v13 and its generator) needs about 25M gas for a `tokenURI` that carries
+300 KB of dependency base64. The previous generation needed about 169M for the same document. A
+collection on the previous generation can opt in; see `operate.md` on `abx verify`.
 
 For a JavaScript lane, the marketplace image remains a separate decision. With no resolver watcher,
 a still published to a deterministic public `--image-base` is a manual/backfill surface: rerun render

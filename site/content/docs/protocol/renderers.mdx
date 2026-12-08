@@ -23,6 +23,12 @@ interface IAbxFieldRenderer {
 The metadata renderer embeds content bytes in the JSON document. If the content type is
 `text/uri-list`, it uses the returned bytes as a locator.
 
+For the `attributes` field, return `application/json` with an array of traits. Each trait has a
+`trait_type` and a string or number `value`. Resolvers read the same field renderer and give its
+traits precedence over matching script-reported or operator traits. The resolver can still show
+available off-chain traits when it cannot read a valid array. When a collection uses an onchain
+token URI renderer, that contract's URI provides the authoritative metadata.
+
 ## Rules
 
 A field renderer should:

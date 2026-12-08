@@ -25,7 +25,7 @@ test('real CLI entry points prepare 1/1 deployment and field writes as one unsig
     [toFunctionSelector('implementation()'), addressWord(clone)],
     [toFunctionSelector('abxVersion()'), word(ABX_CORE_VERSION)],
     [toFunctionSelector('totalSupply()'), word(0n)],
-    [toFunctionSelector('specVersion()'), word(12n)],
+    [toFunctionSelector('specVersion()'), word(13n)],
     [toFunctionSelector('predictDeterministicAddress(bytes32)'), addressWord(clone)],
   ]);
   const unexpected: string[] = [];

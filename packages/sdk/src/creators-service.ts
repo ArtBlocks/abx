@@ -9,11 +9,42 @@ export interface CreatorWallet {
   providerAppId: string;
 }
 
+export interface CreatorSponsorshipBudget {
+  checkedAt: string;
+  /** Each balance is shared by the listed chains. One million micros equals one USD. */
+  balances: Array<{chainIds: number[]; remainingMicros: number}>;
+}
+
 export interface CreatorAccount {
   accountId: string;
   emailVerified: boolean;
   wallet: CreatorWallet | null;
+  sponsorshipBudget?: CreatorSponsorshipBudget;
   capabilities: {wallet: boolean; sponsorship: boolean; sponsoredChains: number[]; sponsorshipBudget?: boolean; selfPayment?: boolean; walletChains?: number[]};
+}
+
+function sponsorshipBudget(value: unknown): CreatorSponsorshipBudget | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const {checkedAt, balances} = value as Record<string, unknown>;
+  if (typeof checkedAt !== 'string' || !Array.isArray(balances)) return;
+  const utc = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|\+00:00)$/.exec(checkedAt);
+  if (!utc || !Number.isFinite(Date.parse(checkedAt))) return;
+  // Date.parse normalizes invalid dates such as February 30.
+  if (!new Date(checkedAt).toISOString().startsWith(`${utc[1]}.`)) return;
+  const parsed: CreatorSponsorshipBudget['balances'] = [];
+  const seenChains = new Set<number>();
+  for (const balance of balances) {
+    if (!balance || typeof balance !== 'object' || Array.isArray(balance)) return;
+    const {chainIds, remainingMicros} = balance as Record<string, unknown>;
+    if (!Array.isArray(chainIds) || chainIds.length === 0 ||
+        typeof remainingMicros !== 'number' || !Number.isSafeInteger(remainingMicros) || remainingMicros < 0) return;
+    for (const id of chainIds) {
+      if (!Number.isSafeInteger(id) || id <= 0 || seenChains.has(id)) return;
+      seenChains.add(id);
+    }
+    parsed.push({chainIds, remainingMicros});
+  }
+  return {checkedAt, balances: parsed};
 }
 
 export interface CreatorOperation {
@@ -146,9 +177,11 @@ export class CreatorApiClient {
     if (!Array.isArray(chains) || chains.some((chainId) => !Number.isSafeInteger(chainId))) {
       throw new Error('ABX Creators returned invalid sponsored chains');
     }
+    const budget = sponsorshipBudget(data.sponsorshipBudget);
     return {
       accountId: string(data.accountId),
       emailVerified: data.emailVerified === true,
+      ...(budget ? {sponsorshipBudget: budget} : {}),
       wallet: wallet
         ? {
             address: address(wallet.address),

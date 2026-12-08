@@ -37,6 +37,7 @@ writeFileSync(joinPath(mediaDir, '0.svg'), '<svg xmlns="http://www.w3.org/2000/s
 
 // The canonical edition anchors (identical across shipped chains — see reference/deployments.mdx; the
 // manifest in packages/sdk/src/deployments.ts is the source of truth these must agree with).
+const ONE_OF_ONE_FACTORY = '0x2ff8828a9150401225bB217CAA8b9b5e666a1c97';
 const ONE_OF_ONE_EDITION_FACTORY = '0x4e9dFcC70dCC02FA5bad113Bc2CF0A2218358B1E';
 const EDITION_FACTORY = '0xCC29eD68f26693dc9Aa5f090B21F37985206cc19';
 const EDITION_CODE_FACTORY = '0x86f9CFe597ab145452f4A66ac102291d54e8EB46';
@@ -70,8 +71,9 @@ test('deploy-code --copies 25: resolves the canonical EditionCodeFactory, clean 
 // exposes some feature. These live dry runs prove the current manifest anchors pass that gate.
 test('predict --copies (1/1 lane): prints a deterministic clone address from the live factory', () => {
   const {code, out} = run(['predict', '--copies', 'open', '--for', FOR]);
-  assert.equal(code, 0);
-  assert.match(out, /0x[0-9a-fA-F]{40}/);
+  assert.equal(code, 0, out);
+  assert.match(out, /predicted address\s+0x[0-9a-fA-F]{40}/);
+  assert.match(out, new RegExp(`factory ${ONE_OF_ONE_EDITION_FACTORY}`, 'i'));
 });
 
 test('predict --copies --dir (Series lane): prints a deterministic clone address', () => {
@@ -86,8 +88,10 @@ test('predict --copies --script (code lane): prints a deterministic clone addres
   assert.match(out, /0x[0-9a-fA-F]{40}/);
 });
 
-test('predict without --copies is UNCHANGED: it targets the 721 factory, not an edition one', () => {
-  const {out} = run(['predict', '--for', FOR]);
+test('predict without --copies reports the 721 factory', () => {
+  const {code, out} = run(['predict', '--for', FOR]);
+  assert.equal(code, 0, out);
+  assert.match(out, new RegExp(`factory ${ONE_OF_ONE_FACTORY}`, 'i'));
   assert.doesNotMatch(out, /edition/i);
 });
 

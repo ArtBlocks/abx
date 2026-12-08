@@ -15,6 +15,8 @@ import {
   predictFixedPriceMinter1155,
   makeHotSender,
   makePublicClient,
+  detectGasSchedule,
+  gasPolicyForChain,
   makeWalletClient,
   oneOfOneImageAbi,
   oneOfOneEditionAbi,
@@ -76,6 +78,10 @@ import {
   resolveChain,
   resolveRpcUrl,
   redactRpcUrl,
+  redactRpcUrlsInText,
+  resolveRpcUrls,
+  rpcEnvVar,
+  GetLogsScanTooLargeError,
   type SendTx,
   encodeTag,
   decodeTag,
@@ -88,6 +94,9 @@ import {
   type OnChainFieldInput,
   type PreparedTx,
   stageFieldContent,
+  recoverStagedContent,
+  resolveChunkStore,
+  predictChunkStore,
   planStagedContent,
   exceedsOnchainSoftLimit,
   classifyOnchainReadSize,
@@ -102,6 +111,8 @@ import {
   type ContentPlan,
   type StagingEvent,
   assertUriBaseLockable,
+  isTempoChainId,
+  isTempoNativeSale,
 } from '@artblocks/abx-sdk';
 import {
   encodeScalarParam,
@@ -140,7 +151,7 @@ import {contentTypeFromPath} from '@artblocks/abx-storage';
 import {toHex as toHexSdk} from 'viem';
 import {existsSync, readFileSync} from 'node:fs';
 import {basename, resolve as resolvePath} from 'node:path';
-import {gzipSync} from 'node:zlib';
+import {gzipSync, gunzipSync} from 'node:zlib';
 import {formatEther, getAddress, hexToBytes, isAddress, parseEther, toHex, zeroAddress} from 'viem';
 import {backendResolution, CHAIN, chainId, chunkStoreAddress, fixedPriceMinterAddress, fixedPriceMinter1155Address, localIndexer} from './config.js';
 import {CliError} from './errors.js';
@@ -300,13 +311,36 @@ function writeNarration(flags: Flags, message: string): void {
   else console.log(message);
 }
 
+/** The warning for a post-write re-index that could not finish. The signed tx has already
+ *  confirmed, so this is a heads-up about the LOCAL index only — never an error. The reason is
+ *  passed through `redactRpcUrlsInText` because transport errors echo their request URL (and RPC
+ *  keys live in URLs). Exported for tests. */
+export function reindexFailureWarning(address: Address, err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const reason = redactRpcUrlsInText(raw, resolveRpcUrls(CHAIN));
+  const detail = err instanceof GetLogsScanTooLargeError
+    ? `the scan covers ${err.spanBlocks} blocks at about ${err.window} blocks per eth_getLogs call, which needs ~${err.estimatedRequests} requests (cap ${err.cap})`
+    : reason;
+  return yellow(
+    `  Warning: the transaction confirmed and the on-chain change is done, but the local index for ${address} was not refreshed: ${detail}\n` +
+      `  To refresh it: abx index ${address} (add --yes to chunk past the request cap),\n` +
+      `  or put a wide-range RPC first in ${rpcEnvVar(CHAIN)} (abx doctor grades them).`,
+  );
+}
+
 async function reindexIfKnown(address: Address, flags: Flags): Promise<void> {
   const indexer = localIndexer();
   if (indexer.store.getRegistration(address)) {
-    const {state, elapsedMs} = await indexer.reindex(address);
-    console.log(`  ${green('✓')} re-indexed ${state.name ?? address}: ${state.eventCount} events in ${elapsedMs}ms`);
+    // The signed tx has already confirmed, so a re-index failure (an RPC error, the getLogs scan cap)
+    // must not turn an on-chain success into a failing command: warn, keep the exit code, and carry on.
+    try {
+      const {state, elapsedMs} = await indexer.reindex(address);
+      writeNarration(flags, `  ${green('✓')} re-indexed ${state.name ?? address}: ${state.eventCount} events in ${elapsedMs}ms`);
+    } catch (err) {
+      writeNarration(flags, reindexFailureWarning(address, err));
+    }
   } else {
-    console.log(dim(`  (not indexed by this node — run \`abx add ${address}\` then \`abx index\` to serve it)`));
+    writeNarration(flags, dim(`  (not indexed by this node — run \`abx add ${address}\` then \`abx index\` to serve it)`));
   }
   // Remote-resolver nudge. A remote resolver serves from ITS OWN store, so the LOCAL reindex above
   // never reaches it: after an owner-op — especially a PostParam change — it stays stale, and its
@@ -2090,24 +2124,25 @@ export function __setRpcGasCapForTest(v: {gasCap: number | null; label: string |
  * allowance instead of refusing content at a fixed byte threshold.
  *
  * Two axes, and they fail differently:
- *   • WRITE is chunked (22,000-byte SSTORE2 chunks across separate transactions), so no block gas
- *     limit ever binds it. It is purely a money question at ~200 gas/byte.
+ *   • WRITE is packed into transactions using the chain's gas schedule. The cost shown here is
+ *     the approximate code deposit before compression and transaction overhead.
  *   • READ is one `eth_call`, and whether it succeeds is a property of WHOSE endpoint is asking.
  *     Ours is measurable; a marketplace's is not, and that distinction survives into the output.
  *
- * Returns true if it reported anything. Lines go to `emit` (default: stdout). A caller whose output
- * must stay machine-readable (a `--json` deploy dry run) passes its warning sink instead, so the
- * report lands in the plan's `warnings` rather than being lost or corrupting the payload.
+ * Returns true if it reported anything. A deploy preview may pass its warning sink to capture the
+ * same lines in its structured plan.
  */
 export async function guardOnChainSize(
   bytesLen: number,
   label: string,
+  targetChainId = chainId(),
   emit: (line: string) => void = (line) => console.log(line),
 ): Promise<boolean> {
   const {gasCap, label: rpcLabel} = await ensureRpcGasCap();
   const verdict = classifyOnchainReadSize(bytesLen, gasCap);
   const readGas = tokenUriGasEstimate(bytesLen);
-  const writeGas = bytesLen * 200;
+  const {codeDepositGasPerByte} = gasPolicyForChain(targetChainId);
+  const writeGas = bytesLen * codeDepositGasPerByte;
   const floorKb = kb(readableBytesAtGas(ETH_CALL_GAS_FLOOR));
   const uncapped = gasCap === Number.POSITIVE_INFINITY;
   const capText = uncapped ? 'no eth_call cap at all' : `${mgas(gasCap ?? 0)}`;
@@ -2122,26 +2157,32 @@ export async function guardOnChainSize(
 
   if (verdict === 'beyond-local-rpc') {
     emit(yellow(`  ⚠ ${label} is ${kb(bytesLen)} on-chain — reading tokenURI in ONE call costs ${mgas(readGas)}, past what your own RPC serves (${capText}${rpcLabel ? `, ${rpcLabel}` : ''}).`));
-    emit(dim(`    Writing is unaffected — ${mgas(writeGas)}, chunked, and the bytes are permanent the moment they land.${resolverRoute}`));
+    emit(dim(`    Writing is unaffected — ${mgas(writeGas)} in code deposit before compression, and the bytes are permanent the moment they land.${resolverRoute}`));
     return true;
   }
 
   if (verdict === 'endpoint-dependent') {
     emit(yellow(`  ⚠ ${label} is ${kb(bytesLen)} on-chain — reading tokenURI in ONE call costs ${mgas(readGas)}, past the ${mgas(ETH_CALL_GAS_FLOOR)} floor every endpoint serves.`));
-    emit(dim(`    ${gasCap != null ? `Measured just now, your RPC allows ${capText}${rpcLabel ? ` (${rpcLabel})` : ''} — it serves ${servesText}.` : `Your RPC's cap could not be measured, so the floor below is the reference.`} We can measure yours; we CANNOT know a marketplace's or an indexer's, and those are the ones that decide whether your token displays. On a 50M-capped provider the ceiling is ~${floorKb}, and past it they see a revert. Writing is unaffected: ${mgas(writeGas)}, chunked.${resolverRoute}`));
+    emit(dim(`    ${gasCap != null ? `Measured just now, your RPC allows ${capText}${rpcLabel ? ` (${rpcLabel})` : ''} — it serves ${servesText}.` : `Your RPC's cap could not be measured, so the floor below is the reference.`} We can measure yours; we CANNOT know a marketplace's or an indexer's, and those are the ones that decide whether your token displays. On a 50M-capped provider the ceiling is ~${floorKb}, and past it they see a revert. Writing is unaffected: ${mgas(writeGas)} in code deposit before compression.${resolverRoute}`));
     return true;
   }
 
   if (bytesLen >= ONCHAIN_READ_WARN_BYTES) {
-    emit(dim(`  ${label} is ${kb(bytesLen)} on-chain — ${mgas(writeGas)} to write (chunked), ${mgas(readGas)} to read. Under the ${mgas(ETH_CALL_GAS_FLOOR)} every endpoint serves, so it renders anywhere.`));
+    emit(dim(`  ${label} is ${kb(bytesLen)} on-chain — ${mgas(writeGas)} in code deposit before compression, ${mgas(readGas)} to read. Under the ${mgas(ETH_CALL_GAS_FLOOR)} every endpoint serves, so it renders anywhere.`));
     return true;
   }
 
   if (exceedsOnchainSoftLimit(bytesLen)) {
-    emit(dim(`  ${label} is ${kb(bytesLen)} — past ~${kb(ONCHAIN_IMAGE_SOFT_LIMIT)}/file on-chain costs more to write than off-chain (~200 gas/byte), so pick it for self-resolution, not for price. Reading tokenURI: ${mgas(readGas)}.`));
+    emit(dim(`  ${label} is ${kb(bytesLen)} — past ~${kb(ONCHAIN_IMAGE_SOFT_LIMIT)}/file on-chain costs more to write than off-chain (~${codeDepositGasPerByte.toLocaleString()} gas per stored byte before transaction overhead), so pick it for self-resolution, not for price. Reading tokenURI: ${mgas(readGas)}.`));
     return true;
   }
   return false;
+}
+
+/** Measure the active chain's gas schedule before planning, so the plan uses its real state pricing
+ *  (see `detectGasSchedule`). Probes once per process; an unreachable RPC keeps the static schedule. */
+export async function primeGasSchedule(): Promise<void> {
+  await detectGasSchedule(makePublicClient({chainKey: CHAIN}));
 }
 
 /**
@@ -2152,9 +2193,9 @@ export async function guardOnChainSize(
  * Shared by {@link putContentOnChain} (which then actually stages) and the deploy dry-run preview,
  * so the count the human is told up front is the same one the real staging will produce.
  */
-export function computeContentPlan(bytes: Buffer, compress: Compress): ContentPlan {
+export function computeContentPlan(bytes: Buffer, compress: Compress, targetChainId: number = chainId()): ContentPlan {
   const content = compress === 'gzip' ? new Uint8Array(gzipSync(bytes)) : new Uint8Array(bytes);
-  return planStagedContent(content, compress);
+  return planStagedContent(content, compress, targetChainId);
 }
 
 /** Human-readable size line for a content plan, e.g. `2812B → 1 chunk [fastlz 2812→904B]`. */
@@ -2180,6 +2221,13 @@ function planTxLine(p: ContentPlan, finalLabel: string): string {
     : `plan: ${p.plan.batches.length} chunk-batch tx(s) + 1 manifest tx + ${finalLabel} = ${p.plan.txCount + 1} transactions`;
 }
 
+/** Parse `--recover-staging`: a 32-byte transaction hash, or refuse. */
+export function parseRecoverStaging(raw: unknown): Hex | undefined {
+  if (raw === undefined || raw === false) return undefined;
+  if (typeof raw !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(raw)) throw new Error('--recover-staging needs a 0x-prefixed 32-byte transaction hash');
+  return raw as Hex;
+}
+
 /**
  * Put `bytes` on-chain as SSTORE2 chunks behind the shared reader, and return the field's
  * `(representation, value)`. `fastlz` compresses per chunk (reader decodes on read → stays
@@ -2201,6 +2249,7 @@ async function putContentOnChain(
   finalLabel = '1 owner field-set',
   store?: Address, // pre-resolved store (batch staging reuses one); else resolve/deploy here
 ): Promise<{value: Hex; representation: string}> {
+  await primeGasSchedule();
   await guardOnChainSize(bytes.length, `'${field}'`);
   const content = compress === 'gzip' ? new Uint8Array(gzipSync(bytes)) : new Uint8Array(bytes);
   const publicClient = makePublicClient({chainKey: CHAIN});
@@ -2219,6 +2268,9 @@ async function putContentOnChain(
         console.log(dim(`    ${planTxLine(e.contentPlan, finalLabel)}`));
       } else {
         console.log(dim(`    staged in ${e.txHashes.length} tx(s); manifest → ${e.manifest}`));
+        if (field === 'image' && finalLabel === '1 deploy (bakes the reader field)') {
+          console.log(dim(`    Save this to reuse the image on a deploy retry: --recover-staging ${e.txHashes.at(-1)}`));
+        }
       }
     },
   });
@@ -2331,15 +2383,16 @@ export function refusePrewrappedImage(bytes: Uint8Array | string, label: string)
 export async function previewImageStaging(
   imagePath: string,
   compress: Compress,
-  emit?: (line: string) => void, // where the size warning goes (see guardOnChainSize)
+  emit?: (line: string) => void,
 ): Promise<string> {
   const bytes = readFileSync(resolvePath(imagePath));
   refusePrewrappedImage(bytes, basename(resolvePath(imagePath)));
   const type = storedImageTypeFor(bytes, resolvePath(imagePath));
+  await primeGasSchedule();
   const p = computeContentPlan(bytes, compress);
   // The gate runs on the dry-run too: a refusal a creator only meets after the first staging tx has
   // landed is a refusal that already cost them gas.
-  await guardOnChainSize(bytes.length, basename(resolvePath(imagePath)), emit);
+  await guardOnChainSize(bytes.length, basename(resolvePath(imagePath)), undefined, emit);
   return (
     `would stage ${basename(resolvePath(imagePath))} on-chain (chunk store): ` +
     `${planSizeLine(bytes.length, p, compress)} as ${p.representation}; ` +
@@ -2366,8 +2419,35 @@ export async function stageImageField(
   const {value, representation} = await putContentOnChain(bytes, compress, 'image', send, '1 deploy (bakes the reader field)');
   return {
     // A raster also bakes its declared type — without it every plane serves the bytes as SVG.
-    fields: [{field: encodeTag(F.image), representation: encodeTag(representation), value}, ...(type ? [imageTypeField(type)] : [])],
+    fields: readerImageFields(value, representation, type),
     note: `image: ${bytes.length}B staged ON-CHAIN via reader (${representation})${type ? `, declared ${type}` : ''} — baked into the deploy`,
+  };
+}
+
+function readerImageFields(value: Hex, representation: string, type: string | null): OnChainFieldInput[] {
+  return [{field: encodeTag(F.image), representation: encodeTag(representation), value}, ...(type ? [imageTypeField(type)] : [])];
+}
+
+/** Verify the existing on-chain bytes before a recovered image can enter any deploy plan. */
+export async function recoverImageField(
+  imagePath: string,
+  compress: Compress,
+  txHash: Hex,
+  publicClient: PublicClient,
+): Promise<{fields: OnChainFieldInput[]; note: string}> {
+  const path = resolvePath(imagePath);
+  const bytes = readFileSync(path);
+  refusePrewrappedImage(bytes, basename(path));
+  const type = storedImageTypeFor(bytes, path);
+  const canonical = predictChunkStore();
+  const configured = resolveChunkStore(chainId()) ?? canonical;
+  const {manifest, value, representation} = await recoverStagedContent({
+    publicClient, txHash, content: bytes, compress, chainId: chainId(), stores: [configured, canonical],
+    gunzip: (content, limit) => gunzipSync(content, {maxOutputLength: Math.max(1, limit)}),
+  });
+  return {
+    fields: readerImageFields(value, representation, type),
+    note: `verified ${bytes.length}B from staging tx ${txHash} (manifest ${manifest}). The deploy can reuse this image.`,
   };
 }
 
@@ -2634,6 +2714,7 @@ export async function cmdSetField(address: string | undefined, flags: Flags): Pr
   // path flows through runWrite, which previews there; staging must short-circuit before any upload.)
   if (staging && isDryRun(flags)) {
     const bytes = readFileSync(resolvePath(flags.file as string));
+    await primeGasSchedule();
     const p = computeContentPlan(bytes, parseCompress(flags.compress));
     // Same render-gas gate the real path applies, so a refusal costs a dry run rather than gas.
     await guardOnChainSize(bytes.length, `'${field}'`);
@@ -2692,6 +2773,7 @@ export async function cmdSetField(address: string | undefined, flags: Flags): Pr
   if (staging && lane === 'sign') {
     const compress = parseCompress(flags.compress);
     const bytes = readFileSync(resolvePath(flags.file as string));
+    await primeGasSchedule();
     const p = computeContentPlan(bytes, compress);
     const stagingTxs = p.plan.mode === 'single' ? 1 : p.plan.txCount;
     const session = await openWalletSession({
@@ -3405,8 +3487,17 @@ async function preferredFixedPriceMinter1155(token: Address, override?: string):
  * needs its OWN" — which is exactly the duplication {@link gatedSend} exists to end: this now shares
  * the identical choke point `runWrite` does, so `minter configure`/`minter buy` also pick up
  * `--confirm` (previously only the deploy family had it) with no extra code here. */
-async function runMinterWrite(provider: TxProvider, flags: Flags, expectedSigner?: Address): Promise<void> {
-  await gatedSend(provider, flags, {chainKey: CHAIN, expectedSigner});
+async function runMinterWrite(provider: TxProvider, flags: Flags, expectedSigner?: Address): Promise<Record<string, unknown>> {
+  let plan: Record<string, unknown> | undefined;
+  const result = await gatedSend(provider, flags, {chainKey: CHAIN, expectedSigner, onPlan: (p) => {plan = p;}});
+  // --dry-run --json: the existing plan keys, verbatim. Otherwise the send outcome (null on the
+  // cold lane, where the unsigned envelope carries the transaction).
+  if (plan) return plan;
+  return {
+    sent: !!result,
+    txHash: result?.txHash ?? null,
+    blockNumber: result ? String(result.blockNumber) : null,
+  };
 }
 
 /** Parse the sale price: `--price-raw <units>` (exact base units) or the friendly `--price <ether>`
@@ -3429,6 +3520,15 @@ function parseSalePrice(flags: Flags, usage: string): bigint {
  * shared `AbxFixedPriceMinter1155` instead. Refused on a 721 target.
  */
 export async function cmdMinterConfigure(address: string | undefined, flags: Flags): Promise<void> {
+  // --json: stdout carries exactly one document; narration goes to stderr (see jsonout.ts).
+  return withJson(flags, (emit) => minterConfigureBody(address, flags, emit));
+}
+
+async function minterConfigureBody(
+  address: string | undefined,
+  flags: Flags,
+  emit: (payload: Record<string, unknown>) => void,
+): Promise<Record<string, unknown>> {
   const usage =
     'abx minter configure <token> (--price <eth> | --price-raw <units>) --allocation <n> [--erc20 0x…] [--token-id <n> (editions)] [--minter-contract 0x…] [--sign|--unsigned]';
   const token = requireAddress(address, usage);
@@ -3440,9 +3540,21 @@ export async function cmdMinterConfigure(address: string | undefined, flags: Fla
   const allocation = BigInt(requireFlag(flags, 'allocation', usage));
   const price = parseSalePrice(flags, usage);
   const isEth = erc20 === zeroAddress;
+  if (isTempoChainId(chainId()) && isTempoNativeSale(erc20, price)) {
+    throw new Error(
+      'Tempo has no native gas/sale currency (CALLVALUE is always 0). Configure a free mint (--price 0) or pass --erc20 <TIP-20/ERC-20>.',
+    );
+  }
   // On --dry-run resolve the minter WITHOUT deploying — ensure* would deploy the shared singleton
   // if absent, and a preview must never send. Fall back to a label if none exists.
   const dryRun = isDryRun(flags);
+  const preparingUnsignedJson = !dryRun && flags.unsigned !== undefined && flags.json !== undefined;
+  const readSaleReadiness = (reads: [Promise<Address>, Promise<Address>, Promise<boolean>]) =>
+    Promise.all(reads).catch((error: unknown) => {
+      if (!preparingUnsignedJson) throw error;
+      console.error('Sale readiness is unavailable. Run abx minter show to check assignment, payee, and pause state.');
+      return null;
+    });
 
   if (kind.isEdition) {
     const tokenId = parseEditionCountFlag(requireFlag(flags, 'token-id', usage), 'token-id');
@@ -3473,20 +3585,23 @@ export async function cmdMinterConfigure(address: string | undefined, flags: Fla
     console.log(dim(`    token      ${token}  ·  id #${tokenId}`));
     console.log(dim(`    price      ${isEth ? `${formatEther(price)} ETH` : `${price} units of ${erc20}`} / copy`));
     console.log(dim(`    allocation ${allocation}`));
-    await runMinterWrite(
+    const write = await runMinterWrite(
       prepareConfigureSale1155({minter, token, tokenId, paymentToken: erc20, price, allocation, chainId: chainId()}),
       flags,
       owner,
     );
 
-    // Through the EDITION ABI, for the same reason `minter show` spells out: the generic `read()`
-    // is the 721 1/1 ABI, which has no minter()/primaryPayee() at all. These are required readiness
-    // facts, so any failed read aborts instead of being presented as a zero address or open state.
-    const [assignedMinter, payee, paused] = await Promise.all([
+    const result = {token, chainId: chainId(), tokenId: tokenId.toString(), minter, ...write};
+    emit(result);
+
+    // Read assignment, payee, and pause state through the edition ABI.
+    const sale = await readSaleReadiness([
       readEdition<Address>(token, 'minter'),
       readEdition<Address>(token, 'primaryPayee'),
       readEdition<boolean>(token, 'paused'),
     ]);
+    if (!sale) return result;
+    const [assignedMinter, payee, paused] = sale;
     const assigned = assignedMinter.toLowerCase() === minter.toLowerCase();
     console.log('');
     console.log(assigned ? dim('  ✓ minter is assigned on the token') : yellow(`  ⚠ assign this minter on the token:  abx set-minter ${token} --minter ${minter}`));
@@ -3494,7 +3609,7 @@ export async function cmdMinterConfigure(address: string | undefined, flags: Fla
     else console.log(dim(`  ✓ proceeds → ${payee}`));
     if (paused) console.log(yellow(`  • token is paused — open the sale when ready:  abx unpause ${token}`));
     console.log(dim(`  buyers then run:  abx minter buy ${token} --token-id ${tokenId} --quantity <n>`));
-    return;
+    return {...result, saleReadiness: {assigned, primaryPayee: payee, paused}};
   }
 
   // 721 path (unchanged): --token-id has no meaning — a 721 sale is one project-wide price.
@@ -3528,18 +3643,23 @@ export async function cmdMinterConfigure(address: string | undefined, flags: Fla
   console.log(dim(`    token      ${token}`));
   console.log(dim(`    price      ${isEth ? `${formatEther(price)} ETH` : `${price} units of ${erc20}`} / token`));
   console.log(dim(`    allocation ${allocation}`));
-  await runMinterWrite(
+  const write = await runMinterWrite(
     prepareConfigureSale({minter, token, paymentToken: erc20, price, allocation, chainId: chainId()}),
     flags,
     owner,
   );
 
+  const result = {token, chainId: chainId(), minter, ...write};
+  emit(result);
+
   // The two grants + the pause switch — surface what's still needed to actually sell.
-  const [assignedMinter, payee, paused] = await Promise.all([
+  const sale = await readSaleReadiness([
     readSeries<Address>(token, 'minter'),
     readSeries<Address>(token, 'primaryPayee'),
     readSeries<boolean>(token, 'paused'),
   ]);
+  if (!sale) return result;
+  const [assignedMinter, payee, paused] = sale;
   const assigned = assignedMinter.toLowerCase() === minter.toLowerCase();
   console.log('');
   console.log(assigned ? dim('  ✓ minter is assigned on the token') : yellow(`  ⚠ assign this minter on the token:  abx set-minter ${token} --minter ${minter}`));
@@ -3547,6 +3667,7 @@ export async function cmdMinterConfigure(address: string | undefined, flags: Fla
   else console.log(dim(`  ✓ proceeds → ${payee}`));
   if (paused) console.log(yellow(`  • token is paused — open the sale when ready:  abx unpause ${token}`));
   console.log(dim(`  buyers then run:  abx minter buy ${token}`));
+  return {...result, saleReadiness: {assigned, primaryPayee: payee, paused}};
 }
 
 /** `abx minter show <token>` — the sale terms + the token's readiness (assigned? payee? paused?).
@@ -3652,6 +3773,11 @@ export async function cmdMinterShow(address: string | undefined, flags: Flags): 
  *  On an edition, `--token-id` is required and `--quantity` (default 1) buys several copies in the
  *  same purchase — the total ETH attached is `price × quantity`. */
 export async function cmdMinterBuy(address: string | undefined, flags: Flags): Promise<void> {
+  // --json: stdout carries exactly one document; narration goes to stderr (see jsonout.ts).
+  return withJson(flags, async () => minterBuyBody(address, flags));
+}
+
+async function minterBuyBody(address: string | undefined, flags: Flags): Promise<Record<string, unknown> | void> {
   const usage = 'abx minter buy <token> [--to 0x…] [--token-id <n> --quantity <n> (editions)] [--minter-contract 0x…] [--sign|--unsigned]';
   const token = requireAddress(address, usage);
   warnStrayFlags(flags, new Set(MINTER_BUY_FLAGS), 'minter buy');
@@ -3667,6 +3793,11 @@ export async function cmdMinterBuy(address: string | undefined, flags: Flags): P
     const sale = await readSaleConfig1155(publicClient, minter, token, tokenId);
     if (!sale.configured) throw new Error(`no sale configured for ${token} #${tokenId} — run: abx minter configure ${token} --token-id ${tokenId} …`);
     const isEth = sale.paymentToken === zeroAddress;
+    if (isTempoChainId(chainId()) && isTempoNativeSale(sale.paymentToken, sale.price * quantity)) {
+      throw new Error(
+        'Tempo rejects native-currency purchases (CALLVALUE is always 0). Reconfigure the sale as free or --erc20.',
+      );
+    }
     const to = flags.to && flags.to !== 'true' ? (flags.to as Address) : undefined;
     // Payment math AND the buyer's terms bound both come off `sale` inside the SDK op (one
     // computation of price × quantity, for the attached ETH and for `maxTotalPrice`) — the terms
@@ -3682,9 +3813,9 @@ export async function cmdMinterBuy(address: string | undefined, flags: Flags): P
           `${isEth ? `${formatEther(total)} ETH (${formatEther(sale.price)} × ${quantity})` : `${total} units (${sale.price} × ${quantity})`}`,
       ),
     );
-    await runMinterWrite(preparePurchase1155({minter, token, tokenId, quantity, sale, to, chainId: chainId()}), flags);
+    const write = await runMinterWrite(preparePurchase1155({minter, token, tokenId, quantity, sale, to, chainId: chainId()}), flags);
     console.log(dim(`  next: \`abx refresh ${token}\` so marketplaces pick up the change.`));
-    return;
+    return {token, chainId: chainId(), tokenId: tokenId.toString(), quantity: quantity.toString(), minter, ...write};
   }
 
   if (flags['token-id'] !== undefined || flags.quantity !== undefined) {
@@ -3695,6 +3826,11 @@ export async function cmdMinterBuy(address: string | undefined, flags: Flags): P
   const sale = await readSaleConfig(publicClient, minter, token);
   if (!sale.configured) throw new Error(`no sale configured for ${token} — run: abx minter configure ${token} …`);
   const isEth = sale.paymentToken === zeroAddress;
+  if (isTempoChainId(chainId()) && isTempoNativeSale(sale.paymentToken, sale.price)) {
+    throw new Error(
+      'Tempo rejects native-currency purchases (CALLVALUE is always 0). Reconfigure the sale as free or --erc20.',
+    );
+  }
   const to = flags.to && flags.to !== 'true' ? (flags.to as Address) : undefined;
   if (!isEth) {
     console.log(yellow(`  ERC-20 sale: the buyer must have approved ${minter} to spend ${sale.price} units of ${sale.paymentToken} first (else the tx reverts).`));
@@ -3702,8 +3838,9 @@ export async function cmdMinterBuy(address: string | undefined, flags: Flags): P
   console.log(dim(`  buying 1 token${to ? ` → ${to}` : ' → signer'} for ${isEth ? `${formatEther(sale.price)} ETH` : `${sale.price} units`}`));
   // The terms just read go into the tx as the buyer's bound (SDK op derives value + maxPrice from
   // `sale`), so an owner who re-`configure`s mid-flight gets a revert, not the buyer's allowance.
-  await runMinterWrite(preparePurchase({minter, token, sale, to, chainId: chainId()}), flags);
+  const write = await runMinterWrite(preparePurchase({minter, token, sale, to, chainId: chainId()}), flags);
   console.log(dim(`  next: \`abx refresh ${token}\` so marketplaces pick up the new token.`));
+  return {token, chainId: chainId(), minter, ...write};
 }
 
 // ── PostParam schemas, after deploy ──────────────────────────────────────────

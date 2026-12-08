@@ -19,6 +19,8 @@ import {
   resolveServiceInterfaceUrl,
   type RegisterProjectAccepted,
   type RegisterProjectSummary,
+  type RenderServiceConstraints,
+  type ServiceDescriptor,
 } from '../src/service.js';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, hit: number) => void;
@@ -342,6 +344,17 @@ test('the bearer token rides every authed call; descriptor works without one', a
       await assert.rejects(() => client(base, 'wrong').listProjects(), (e: AbxServiceError) => e.status === 401 && e.code === 'unauthorized');
     },
   );
+});
+
+test('render constraints carry an optional load limit next to the capture-delay limit', () => {
+  const constraints: RenderServiceConstraints = {hardwareAcceleration: false, maxCaptureDelayMs: 45_000, maxLoadMs: 30_000};
+  const wire = JSON.stringify({interfaces: ['abx-token-api/v1'], chains: [84532], render: {attached: true, effects: null, constraints}});
+  const d = JSON.parse(wire) as ServiceDescriptor;
+  assert.equal(d.render?.constraints?.maxLoadMs, 30_000);
+  assert.equal(d.render?.constraints?.maxCaptureDelayMs, 45_000);
+  // An older service that never declared the load limit leaves it undefined ("not declared").
+  const older = JSON.parse(JSON.stringify({interfaces: [], chains: [], render: {attached: true, effects: null, constraints: {maxCaptureDelayMs: 45_000}}})) as ServiceDescriptor;
+  assert.equal(older.render?.constraints?.maxLoadMs, undefined);
 });
 
 test('feedback methods use the standard provider paths, preserve reports, and encode /mine filters', async () => {

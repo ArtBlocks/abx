@@ -6,13 +6,13 @@ import {guardOnChainSize, __setRpcGasCapForTest} from '../src/ownerops.ts';
 // the MEASURED cap rather than a hardcoded guess about somebody else's infrastructure.
 
 /** Run the guard with a pinned cap and capture what it printed. */
-async function report(bytes: number, gasCap: number | null, label = 'art.png'): Promise<string> {
+async function report(bytes: number, gasCap: number | null, label = 'art.png', chainId = 84532): Promise<string> {
   __setRpcGasCapForTest({gasCap, label: gasCap != null ? 'rpc.example' : null});
   const lines: string[] = [];
   const real = console.log;
   console.log = (...a: unknown[]) => void lines.push(a.map(String).join(' '));
   try {
-    await guardOnChainSize(bytes, label);
+    await guardOnChainSize(bytes, label, chainId);
   } finally {
     console.log = real;
   }
@@ -37,9 +37,15 @@ test('the size that used to be refused reads on every endpoint, and is reported 
 
 test('a 77 KB payload renders everywhere, with both gas figures named', async () => {
   const out = await report(77 * 1024, 600_000_000);
-  assert.match(out, /~16M gas to write/, 'the write is chunked — quote it');
+  assert.match(out, /~16M gas in code deposit/, 'the write is chunked — quote it');
   assert.match(out, /~31M gas to read/);
   assert.match(out, /renders anywhere/);
+});
+
+test('Sepolia write guidance uses state-gas pricing', async () => {
+  const out = await report(77 * 1024, 600_000_000, 'art.png', 11_155_111);
+  assert.match(out, /~126M gas in code deposit before compression/);
+  assert.match(out, /~31M gas to read/);
 });
 
 test('past the floor it names YOUR measured cap, not a guess', async () => {

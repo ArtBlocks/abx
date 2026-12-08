@@ -93,7 +93,13 @@ returns the code locator with token data attached.
 `onChainStatus(token)` reports the chosen path, whether all bytes are reachable from chain, and any
 unresolved dependencies.
 
-A large generated document may exceed an RPC provider's `eth_call` limit. Clients can read it in parts:
+A large generated document may exceed an RPC provider's `eth_call` limit. The cost grows with the
+onchain dependency bytes the document carries. With the current renderer generation, a `tokenURI`
+that carries about 300 KB of dependency base64 costs about 25M gas, and about 1.2 MB costs about
+175M. The previous generation needed about 169M and 1.2B for the same documents. See
+[Renderer generations](/docs/reference/deployments#renderer-generations).
+
+Clients can read a document in parts:
 
 | Read | Result |
 | --- | --- |
@@ -116,6 +122,12 @@ The managed ABX renderer is CPU/headless and has no GPU/WebGL hardware accelerat
 requires hardware acceleration needs a GPU-capable effects worker; the default self-hosted
 Playwright/Fly scaffold does not itself guarantee GPU access. For slow software-compatible projects,
 signal readiness with `abx.done()` and use a supported `render.captureDelay` when necessary.
+
+A service may also declare `render.constraints.maxLoadMs`, the longest it waits for the document to
+load. Synchronous work at load counts against it. `render.captureDelay` is a separate clock that
+starts only after load succeeds, so it does not extend the load limit. If initial load cannot be made
+faster, render elsewhere and
+[publish the outputs](/docs/protocol/effects#publishing-externally-rendered-outputs).
 
 Set the collection parameters `render.imageWidth` and `render.aspectRatio` (width divided by height)
 to frame hosted and self-hosted captures consistently. They are part of token data, so a change
