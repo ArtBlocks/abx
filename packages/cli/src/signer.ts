@@ -48,6 +48,7 @@ export type TxProvider = PreparedTx | ((signer: Address) => PreparedTx | Promise
 
 export interface SignOptions {
   lane: Lane;
+  requireSponsorship?: boolean;
   chainKey: string;
   /** The address that must sign (onlyOwner / token holder). Shown to the human; guards the hot lane. */
   expectedSigner?: Address;
@@ -189,6 +190,9 @@ function printIntent(prepared: PreparedTx, opts: SignOptions): void {
  * caller hands the printed tx to an external signer).
  */
 export async function signTx(provider: TxProvider, opts: SignOptions): Promise<SignResult | null> {
+  if (opts.requireSponsorship && opts.lane !== 'sponsor') {
+    throw new Error('Required ABX sponsorship needs the creator wallet signing lane.');
+  }
   switch (opts.lane) {
     case 'send':
       return signHot(provider, opts);
@@ -202,7 +206,7 @@ export async function signTx(provider: TxProvider, opts: SignOptions): Promise<S
 }
 
 async function signSponsored(provider: TxProvider, opts: SignOptions): Promise<SignResult> {
-  const session = await openSponsoredSession(opts.chainKey);
+  const session = await openSponsoredSession(opts.chainKey, {requireSponsorship: opts.requireSponsorship});
   try {
     if (opts.expectedSigner && opts.expectedSigner.toLowerCase() !== session.address.toLowerCase()) {
       throw new Error(`The ABX creator wallet ${session.address} is not the required signer ${opts.expectedSigner}.`);

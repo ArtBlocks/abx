@@ -20,8 +20,8 @@ export function deploySponsorship(chainId: number, account: CreatorAccount): Dep
   return balance ? {checkedAt: snapshot.checkedAt, remainingMicros: balance.remainingMicros} : null;
 }
 
-/** Human wording for the existing `prefer-self-payment` policy; never changes how a transaction is paid. */
-export function deployPaymentSummary(chainId: number, account: CreatorAccount): string {
+export function deployPaymentSummary(chainId: number, account: CreatorAccount, requireSponsorship?: boolean): string {
+  if (requireSponsorship) return 'Who pays: sponsorship required for every transaction.';
   const {capabilities} = account;
   const canSelfPay = capabilities.selfPayment && !!capabilities.walletChains?.includes(chainId);
   const canSponsor = capabilities.sponsorship && capabilities.sponsoredChains.includes(chainId);
