@@ -1214,6 +1214,7 @@ const COMMAND_HELP: Record<string, string> = {
     ${g('configure')} <token> (--price <eth> | --price-raw <units>) --allocation <n> [--erc20 0x..]   ${dim('(token-owner only)')}
                           set the sale: price/token + how many THIS minter may sell. ETH by default; --erc20 prices in a token.
                           resolves (or deploys) the shared minter, then tells you what's still needed to go live.
+                          If your ABX creator wallet owns the collection, add ${g('--embedded')} to configure the sale with it.
     ${g('show')} <token>          the sale terms + readiness (assigned on token? primary payee set? paused? supply). Read-only.
     ${g('buy')} <token> [--to 0x..]   buy ONE token (public; any funded signer). ETH sales attach the price.
     ${dim('the full go-live: deploy-series → minter configure → set-minter <token> --minter <printed> → set-primary-payee → unpause')}
