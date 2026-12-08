@@ -1,5 +1,28 @@
 # @artblocks/abx-cli
 
+## 0.14.0
+
+### Minor Changes
+
+- d27ee56: Add `--recover-staging <txHash>` to the 1/1 and edition `--onchain-image` deploys, and `recoverStagedContent` to the SDK, to reuse a confirmed staging transaction after verifying chain, chunk store, receipt, and stored bytes.
+- af9c8f0: Creator-wallet integrators can opt into required sponsorship. Existing callers keep automatic payer selection.
+
+  Add `--require-sponsorship` to creator-wallet collection deploys, editions, and resumed code setup. Preview the policy in text and JSON and require sponsored gas for every staged write.
+
+### Patch Changes
+
+- 8253328: Explain the separate API-key and creator-wallet grant revocation steps in auth help and bundled guidance.
+- 754ae94: Explain how to preview and configure a sale when the ABX creator wallet owns the collection.
+- 58deb0b: `abx doctor` now shows the redacted first configured RPC endpoint and where the effective list came from (environment, advertised creator RPC, or public defaults), and labels the best archive probe when it differs.
+- 303fc67: Print a dry run from abx predict using the selected network, factory, salt, and known deployer.
+- Updated dependencies [d27ee56]
+- Updated dependencies [af9c8f0]
+  - @artblocks/abx-sdk@0.12.0
+  - @artblocks/abx-creator-wallet@0.3.0
+  - @artblocks/abx-indexer@0.2.9
+  - @artblocks/abx-storage@0.1.21
+  - @artblocks/abx-token-api@0.3.9
+
 ## 0.13.1
 
 ### Patch Changes

@@ -1,5 +1,18 @@
 # @artblocks/abx-creator-wallet
 
+## 0.3.0
+
+### Minor Changes
+
+- af9c8f0: Creator-wallet integrators can opt into required sponsorship. Existing callers keep automatic payer selection.
+
+  Add `--require-sponsorship` to creator-wallet collection deploys, editions, and resumed code setup. Preview the policy in text and JSON and require sponsored gas for every staged write.
+
+### Patch Changes
+
+- Updated dependencies [d27ee56]
+  - @artblocks/abx-sdk@0.12.0
+
 ## 0.2.1
 
 ### Patch Changes
