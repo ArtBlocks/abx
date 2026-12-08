@@ -30,6 +30,12 @@ static contracts cannot gain code extensions later.
 Run `abx capabilities --json` and the chosen command's help before constructing the plan. The
 capability contract, help, flag validation, and dry-run output are current product truth.
 
+Use `--embedded --require-sponsorship` when the creator requires sponsored gas throughout a
+collection deploy, including editions, on-chain staging, and `deploy-code --resume`. Confirm
+`plan.paymentPolicy` is `require-sponsorship` in the JSON preview. Sponsorship needs zero-value
+writes, provider eligibility, and existing shared contracts. `--sponsor` remains an alias for
+`--embedded`. Either spelling alone selects the payer automatically.
+
 ## Choose custody and resolution
 
 Treat custody, resolution, and mutability as separate decisions.

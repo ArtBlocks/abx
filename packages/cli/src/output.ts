@@ -110,9 +110,12 @@ export function refuseMissingFactory(kind: string, envVar: string, reason: strin
  *  happy path must never require a signing key. Memoized so a multi-tx bootstrap (the SeriesCode
  *  factory: 2 libraries + the linked factory itself) reuses ONE sender — and its nonce tracking —
  *  rather than a fresh one per send. */
-export function lazyBootstrapSender(publicClient: PublicClient): SendTx {
+export function lazyBootstrapSender(publicClient: PublicClient, requireSponsorship = false): SendTx {
   let cached: SendTx | undefined;
   return (tx) => {
+    if (requireSponsorship) {
+      throw new Error('Required sponsorship needs existing shared contracts. Bootstrap the missing contract separately.');
+    }
     assertUnsignedJsonCanBootstrap();
     if (!cached) {
       const {wallet, account} = makeWalletClient({chainKey: CHAIN});
@@ -127,9 +130,9 @@ export function lazyBootstrapSender(publicClient: PublicClient): SendTx {
  *  output plus the exit-messaging refusal (`refuseMissingFactory`), which stays CLI-side since the
  *  SDK doesn't know a UX's flag names. `quiet` suppresses only the happy-path reuse line (the demo
  *  resolves the factory without making a teaching moment of it) — everything else always prints. */
-export async function ensureFactory(override?: string, allowBootstrap = false, quiet = false): Promise<Address> {
+export async function ensureFactory(override?: string, allowBootstrap = false, quiet = false, requireSponsorship = false): Promise<Address> {
   const publicClient = makePublicClient({chainKey: CHAIN});
-  const send = lazyBootstrapSender(publicClient);
+  const send = lazyBootstrapSender(publicClient, requireSponsorship);
   try {
     return await sdkEnsureFactory(publicClient, send, {
       chainId: resolveChain(CHAIN).id,
@@ -173,9 +176,9 @@ export async function ensureFactory(override?: string, allowBootstrap = false, q
 /** Get (or deploy) the chain's `SeriesImageFactory` — the sibling of {@link ensureFactory}.
  *  Narrates the SDK's `ensureSeriesFactory` (anchors.ts), which owns the resolve/verify/bootstrap
  *  logic. */
-export async function ensureSeriesFactory(override?: string, allowBootstrap = false): Promise<Address> {
+export async function ensureSeriesFactory(override?: string, allowBootstrap = false, requireSponsorship = false): Promise<Address> {
   const publicClient = makePublicClient({chainKey: CHAIN});
-  const send = lazyBootstrapSender(publicClient);
+  const send = lazyBootstrapSender(publicClient, requireSponsorship);
   try {
     return await sdkEnsureSeriesFactory(publicClient, send, {
       chainId: resolveChain(CHAIN).id,
@@ -211,9 +214,9 @@ export async function ensureSeriesFactory(override?: string, allowBootstrap = fa
  *  (anchors.ts), which also self-heals to the CREATE2-deterministic address before deploying. No
  *  `allowBootstrap` gate here (unlike the three clone factories) — the renderer isn't a platform
  *  allowlist entry, so there's nothing to refuse; a stale/missing one always just gets redeployed. */
-export async function ensureRenderer(override?: string): Promise<Address> {
+export async function ensureRenderer(override?: string, requireSponsorship = false): Promise<Address> {
   const publicClient = makePublicClient({chainKey: CHAIN});
-  const send = lazyBootstrapSender(publicClient);
+  const send = lazyBootstrapSender(publicClient, requireSponsorship);
   return sdkEnsureRenderer(publicClient, send, {
     chainId: resolveChain(CHAIN).id,
     override,
@@ -234,8 +237,8 @@ export async function ensureRenderer(override?: string): Promise<Address> {
 /** The code-project trust anchor — narrates the SDK's `ensureSeriesCodeFactory` (anchors.ts),
  *  which owns the resolve/bootstrap logic (a sandbox / fresh chain links + deploys the two
  *  write-path libraries then the factory in-flight; see {@link deploySeriesCodeFactory}). */
-export async function ensureSeriesCodeFactory(publicClient: PublicClient, override?: string, allowBootstrap = false): Promise<Address> {
-  const send = lazyBootstrapSender(publicClient);
+export async function ensureSeriesCodeFactory(publicClient: PublicClient, override?: string, allowBootstrap = false, requireSponsorship = false): Promise<Address> {
+  const send = lazyBootstrapSender(publicClient, requireSponsorship);
   try {
     return await sdkEnsureSeriesCodeFactory(publicClient, send, {
       chainId: resolveChain(CHAIN).id,
@@ -273,9 +276,9 @@ export async function ensureSeriesCodeFactory(publicClient: PublicClient, overri
 
 /** Get (or deploy) the chain's canonical 1/1-edition clone factory — narrates the SDK's
  *  `ensureOneOfOneEditionFactory` (anchors.ts), the edition twin of {@link ensureFactory}. */
-export async function ensureOneOfOneEditionFactory(override?: string, allowBootstrap = false): Promise<Address> {
+export async function ensureOneOfOneEditionFactory(override?: string, allowBootstrap = false, requireSponsorship = false): Promise<Address> {
   const publicClient = makePublicClient({chainKey: CHAIN});
-  const send = lazyBootstrapSender(publicClient);
+  const send = lazyBootstrapSender(publicClient, requireSponsorship);
   try {
     return await sdkEnsureOneOfOneEditionFactory(publicClient, send, {
       chainId: resolveChain(CHAIN).id,
@@ -319,9 +322,9 @@ export async function ensureOneOfOneEditionFactory(override?: string, allowBoots
 
 /** Get (or deploy) the chain's `EditionImageFactory` — narrates the SDK's `ensureEditionFactory`
  *  (anchors.ts), the edition twin of {@link ensureSeriesFactory}. */
-export async function ensureEditionFactory(override?: string, allowBootstrap = false): Promise<Address> {
+export async function ensureEditionFactory(override?: string, allowBootstrap = false, requireSponsorship = false): Promise<Address> {
   const publicClient = makePublicClient({chainKey: CHAIN});
-  const send = lazyBootstrapSender(publicClient);
+  const send = lazyBootstrapSender(publicClient, requireSponsorship);
   try {
     return await sdkEnsureEditionFactory(publicClient, send, {
       chainId: resolveChain(CHAIN).id,
@@ -366,8 +369,8 @@ export async function ensureEditionFactory(override?: string, allowBootstrap = f
 /** The code-project EDITION trust anchor — narrates the SDK's `ensureEditionCodeFactory`
  *  (anchors.ts), the edition twin of {@link ensureSeriesCodeFactory} (three linked libraries
  *  instead of two — see `deployEditionCodeFactory`'s doc note). */
-export async function ensureEditionCodeFactory(publicClient: PublicClient, override?: string, allowBootstrap = false): Promise<Address> {
-  const send = lazyBootstrapSender(publicClient);
+export async function ensureEditionCodeFactory(publicClient: PublicClient, override?: string, allowBootstrap = false, requireSponsorship = false): Promise<Address> {
+  const send = lazyBootstrapSender(publicClient, requireSponsorship);
   try {
     return await sdkEnsureEditionCodeFactory(publicClient, send, {
       chainId: resolveChain(CHAIN).id,
@@ -401,8 +404,8 @@ export async function ensureEditionCodeFactory(publicClient: PublicClient, overr
  *  singleton (like the renderer / chunk store / minter), so CREATE2 lands at THE canonical address
  *  on any chain. Resolves from the manifest, self-heals to the predicted address (deployed but not
  *  yet repointed), else auto-deploys via CREATE2. */
-export async function ensureSeedSource(publicClient: PublicClient): Promise<Address> {
-  const send = lazyBootstrapSender(publicClient);
+export async function ensureSeedSource(publicClient: PublicClient, requireSponsorship = false): Promise<Address> {
+  const send = lazyBootstrapSender(publicClient, requireSponsorship);
   return sdkEnsureSeedSource(publicClient, send, {
     chainId: resolveChain(CHAIN).id,
     onEvent: (e: AnchorEvent) => {
