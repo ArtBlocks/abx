@@ -132,11 +132,16 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
     const image = join(dir, 'image.svg');
     await writeFile(image, '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
     const quotesBeforeStaging = l1Requests.length;
+    const estimatesBeforeStaging = methods.filter((method) => method === 'eth_estimateGas').length;
+    assert.equal(estimatesBeforeStaging, 2);
     const staged = await preview(['deploy', '--image', image, '--onchain-image'], '--sign');
     assert.match(staged.estimate.feeBreakdown.unavailableReason, /staging transaction/);
     assert.equal(staged.estimate.feeBreakdown.totalWei, null);
     assert.equal(l1Requests.length, quotesBeforeStaging);
-    assert.equal(methods.filter((method) => method === 'eth_estimateGas').length, 2);
+    // The artwork hint takes one SVG-free execution estimate without attempting an L1
+    // data quote for a staged transaction whose final calldata is still unknown.
+    assert.equal(methods.filter((method) => method === 'eth_estimateGas').length, estimatesBeforeStaging + 1);
+    assert.ok(staged.plan.warnings.some((warning: string) => warning.includes('one-transaction alternative')));
     assert.equal(accountReads, 0, 'external signing lanes never look up a creator account');
     const embedded = await preview(['deploy'], '--embedded');
     const remainingMicros = chain === 'base' ? 1_250_001 : 0;
