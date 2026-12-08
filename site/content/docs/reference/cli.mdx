@@ -43,7 +43,8 @@ built-in help.
 | `render` / `effects` | Render once or run the effects worker |
 
 Structured deploy output uses `plan.schemaVersion: 5`. Creator-wallet plans include
-`paymentPolicy: "prefer-self-payment"`; other signing lanes use `paymentPolicy: null`.
+`paymentPolicy: "prefer-self-payment"` by default and `paymentPolicy: "require-sponsorship"`
+with `--require-sponsorship`. Other signing lanes use `paymentPolicy: null`.
 Consumers should check the schema version before interpreting the plan.
 When the provider reports a balance, a creator-wallet dry run includes the same amount and check time
 in the preview and in `plan.sponsorshipBudget`. The object contains `remainingMicros` (one million per USD)

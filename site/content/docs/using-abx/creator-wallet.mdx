@@ -13,6 +13,18 @@ cover the transaction value plus the quoted fees. Otherwise, an eligible zero-va
 ABX gas sponsorship. A non-zero-value transaction always needs enough native funds for value plus fees.
 There is no automatic switch to a different wallet.
 
+Add `--require-sponsorship` to `--embedded` (or `--sponsor`) on `deploy`, `deploy-series`,
+and `deploy-code`, including their edition variants and `deploy-code --resume`. Every collection
+transaction in the run requires sponsorship, including image staging, collection creation, and code
+setup. A funded wallet still uses sponsorship. The CLI stops when the account is ineligible on the
+selected network, the current budget is zero, or a call needs native value. The provider checks
+sponsorship again at submission. A denial stops the run, and confirmed transactions remain on-chain.
+
+Required sponsorship needs existing shared contracts, such as the factory, renderer, and seed
+source. Set up any missing prerequisites separately. Storage and hosting charges are separate
+from on-chain gas. The dry run shows the required mode in text and as
+`plan.paymentPolicy: "require-sponsorship"` in JSON.
+
 The [network table](/docs/reference/deployments) lists sponsorship availability. Wallet self-payment
 and sponsorship are separate provider capabilities: check `abx remote abx` and account capabilities.
 Self-payment can cover qualified networks without sponsorship, including Ethereum. Sponsorship is

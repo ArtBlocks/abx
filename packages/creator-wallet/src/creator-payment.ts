@@ -21,6 +21,19 @@ export type CreatorPayment =
 
 const quantity = (value: bigint): Hex => `0x${value.toString(16)}`;
 
+export function assertCreatorSponsorship(account: CreatorAccount, chainId: number): void {
+  if (!account.capabilities.sponsorship || !account.capabilities.sponsoredChains.includes(chainId)) {
+    throw new Error('Required ABX sponsorship is not available for this account and network. Nothing was signed.');
+  }
+}
+
+function assertRequiredSponsorship(account: CreatorAccount, tx: PreparedTx): void {
+  if (BigInt(tx.value) !== 0n) {
+    throw new Error('Required ABX sponsorship only supports zero-value transactions. Nothing was signed.');
+  }
+  assertCreatorSponsorship(account, tx.chainId);
+}
+
 function creatorPaymentOptions(account: CreatorAccount, tx: PreparedTx) {
   const eligible =
     BigInt(tx.value) === 0n && account.capabilities.sponsorship && account.capabilities.sponsoredChains.includes(tx.chainId);
@@ -36,7 +49,9 @@ export async function preflightCreatorPayment(
   client: PublicClient,
   account: CreatorAccount,
   tx: PreparedTx,
+  requireSponsorship = false,
 ): Promise<void> {
+  if (requireSponsorship) return assertRequiredSponsorship(account, tx);
   creatorPaymentOptions(account, tx);
   const value = BigInt(tx.value);
   if (isTempoChainId(tx.chainId)) {
@@ -61,7 +76,12 @@ export async function quoteCreatorPayment(
   tx: PreparedTx & {to: Address},
   gas: bigint,
   additionalFee?: () => Promise<bigint>,
+  requireSponsorship = false,
 ): Promise<CreatorPayment> {
+  if (requireSponsorship) {
+    assertRequiredSponsorship(account, tx);
+    return {mode: 'sponsored', requiredBalance: 0n};
+  }
   const value = BigInt(tx.value);
   const {eligible, canSelfPay} = creatorPaymentOptions(account, tx);
   if (!canSelfPay) {
