@@ -15,17 +15,20 @@ import {
 } from '@artblocks/abx-sdk'
 import {
   CREATOR_GRANTS_URL,
+  CreatorOperationRecoveryError,
   assertSponsorConfigured,
   creatorAccountPath,
   creatorApiUrl,
   describeCreatorPayment,
   deviceLogin,
+  hasPendingCreatorOperation,
   oauthLogout,
   preflightCreatorPayment,
   provisionCreatorWallet,
   quoteCreatorPayment,
   readCreatorAccountToken,
-  sponsoredOperationStatus
+  sponsoredOperationStatus,
+  type CreatorFeeCeiling
 } from '@artblocks/abx-creator-wallet'
 import { type Flags, isDryRun, positionalArgs, refuseStrayFlags } from '../flags.js'
 import { AUTH_WALLET_WITHDRAW_FLAGS } from '../flag-allowlists.js'
@@ -269,6 +272,7 @@ export interface WithdrawDeps {
   readAccount(chainKey: string): Promise<CreatorAccount>
   publicClient(chainKey: string): PublicClient
   sign(tx: PreparedTx, opts: SignOptions): Promise<SignResult | null>
+  hasPendingOperation?(wallet: Address, tx: PreparedTx): boolean
 }
 
 const defaultWithdrawDeps: WithdrawDeps = {
@@ -278,7 +282,8 @@ const defaultWithdrawDeps: WithdrawDeps = {
     return new CreatorApiClient({ baseUrl: await creatorApiUrl(chain.id), token: readCreatorAccountToken()! }).account()
   },
   publicClient: (chainKey) => makePublicClient({ chainKey }),
-  sign: signTx
+  sign: signTx,
+  hasPendingOperation: hasPendingCreatorOperation
 }
 
 /**
@@ -297,7 +302,7 @@ export async function walletWithdraw(flags: Flags, chainKey: string, deps: Withd
       `Refusing to withdraw on '${chainKey}' without --yes: this moves real funds. Preview it with --dry-run, then rerun with --yes. Nothing was signed.`
     )
   }
-  return withJson(flags, async () => {
+  return withJson(flags, async (emit) => {
     const account = await deps.readAccount(chainKey)
     if (!account.wallet || !account.capabilities.wallet) {
       throw new Error('This account has no creator wallet yet, so there is nothing to withdraw. Funds are unchanged; nothing was signed.')
@@ -313,10 +318,6 @@ export async function walletWithdraw(flags: Flags, chainKey: string, deps: Withd
       )
     }
     const tx = buildWithdrawTx(request, chain.name)
-    const client = deps.publicClient(chainKey)
-    await preflightCreatorPayment(client, account, tx)
-    const gas = await pinGas(client, { from, to: tx.to, data: tx.data, value: tx.value })
-    const payment = await quoteCreatorPayment(client, account, tx, gas)
     const base = {
       schemaVersion: 1,
       command: 'auth wallet withdraw',
@@ -328,31 +329,50 @@ export async function walletWithdraw(flags: Flags, chainKey: string, deps: Withd
       amount: formatEther(request.value)
     }
 
-    if (dryRun) {
-      console.log(`\n  ${bold(tx.summary)} ${dim('(dry run)')}`)
-      info(`from       ${from}`)
-      info(`to         ${request.to}`)
-      info(`network    ${chain.name}`)
-      info(`payer      ${payment.mode === 'self-paid' ? 'creator wallet (self-paid)' : 'ABX sponsorship'}`)
-      // Funds required (amount plus fees) and the fee cap, worded as every creator-wallet send words them.
-      console.log(describeCreatorPayment(payment))
-      info('dry run: nothing was signed or sent.')
-      return {
-        ...base,
-        dryRun: true,
-        sent: false,
-        gas: gas.toString(),
-        payment: {
-          mode: payment.mode,
-          requiredBalance: payment.requiredBalance.toString(),
-          ...(payment.mode === 'self-paid'
-            ? { maxFeePerGas: payment.maxFeePerGas, maxPriorityFeePerGas: payment.maxPriorityFeePerGas }
-            : {})
+    let feeCeiling: CreatorFeeCeiling | undefined
+    // Recovery must work after the original transfer has already debited the wallet.
+    if (dryRun || !deps.hasPendingOperation?.(from, tx)) {
+      const client = deps.publicClient(chainKey)
+      await preflightCreatorPayment(client, account, tx)
+      const gas = await pinGas(client, { from, to: tx.to, data: tx.data, value: tx.value })
+      const payment = await quoteCreatorPayment(client, account, tx, gas)
+      if (payment.mode !== 'self-paid') throw new Error('The withdrawal must pay its own fees. Nothing was signed.')
+      feeCeiling = { gasLimit: gas, maxFeePerGas: payment.maxFeePerGas, maxPriorityFeePerGas: payment.maxPriorityFeePerGas }
+      if (dryRun) {
+        console.log(`\n  ${bold(tx.summary)} ${dim('(dry run)')}`)
+        info(`from       ${from}`)
+        info(`to         ${request.to}`)
+        info(`network    ${chain.name}`)
+        info('payer      creator wallet (self-paid)')
+        console.log(describeCreatorPayment(payment))
+        info('dry run: nothing was signed or sent.')
+        return {
+          ...base,
+          dryRun: true,
+          sent: false,
+          gas: gas.toString(),
+          payment: {
+            mode: payment.mode,
+            requiredBalance: payment.requiredBalance.toString(),
+            maxFeePerGas: payment.maxFeePerGas,
+            maxPriorityFeePerGas: payment.maxPriorityFeePerGas
+          }
         }
       }
     }
 
-    const result = await deps.sign(tx, { lane: 'sponsor', chainKey, expectedSigner: from, yes: flags.yes !== undefined })
+    let result: SignResult | null
+    try {
+      result = await deps.sign(tx, {
+        lane: 'sponsor', chainKey, expectedSigner: from, yes: flags.yes !== undefined,
+        creatorSend: {recover: true, ...(feeCeiling ? {feeCeiling} : {})}
+      })
+    } catch (cause) {
+      if (cause instanceof CreatorOperationRecoveryError) {
+        emit({...base, dryRun: false, sent: null, recovery: cause.recovery})
+      }
+      throw cause
+    }
     if (!result) throw new Error('The creator-wallet lane returned no transaction.')
     ok(`withdrew ${formatEther(request.value)} ETH to ${request.to}`)
     return { ...base, dryRun: false, sent: true, txHash: result.txHash, blockNumber: result.blockNumber.toString() }

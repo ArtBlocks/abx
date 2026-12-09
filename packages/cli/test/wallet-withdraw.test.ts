@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type {CreatorAccount, PreparedTx, PublicClient} from '@artblocks/abx-sdk';
-import {quoteCreatorPayment} from '@artblocks/abx-creator-wallet';
+import {CreatorOperationRecoveryError, quoteCreatorPayment} from '@artblocks/abx-creator-wallet';
 import {cmdAuth, parseWithdrawRequest, walletWithdraw, type WithdrawDeps} from '../src/commands/auth.js';
 import type {SignOptions} from '../src/signer.js';
 
@@ -72,7 +72,10 @@ test('withdraw sends exactly {to, value, data 0x} through the creator-wallet lan
     data: '0x',
   });
   assert.equal(tx.gasFloor, undefined);
-  assert.deepEqual(opts, {lane: 'sponsor', chainKey: 'sepolia', expectedSigner: wallet, yes: false});
+  assert.deepEqual(opts, {
+    lane: 'sponsor', chainKey: 'sepolia', expectedSigner: wallet, yes: false,
+    creatorSend: {recover: true, feeCeiling: {gasLimit: 26_250n, maxFeePerGas: '0xa', maxPriorityFeePerGas: '0x2'}},
+  });
   // The lane quotes this exact tx; a transfer carrying ETH can only be self-paid, never sponsored.
   const payment = await quoteCreatorPayment(client(2n * ETH), account(), tx as PreparedTx & {to: `0x${string}`}, 26_250n);
   assert.equal(payment.mode, 'self-paid');
@@ -80,6 +83,19 @@ test('withdraw sends exactly {to, value, data 0x} through the creator-wallet lan
   assert.equal(payload.sent, true);
   assert.equal(payload.value, (ETH / 2n).toString());
   assert.equal(payload.txHash, `0x${'ab'.repeat(32)}`);
+});
+
+test('withdraw exposes the operation ID when recovering an uncertain send with an empty balance', async () => {
+  const {deps, calls} = fakeDeps({balance: 0n});
+  deps.hasPendingOperation = () => true;
+  const recovery = {operationId: 'op_pending', recoveryCommand: 'abx auth operation'};
+  deps.sign = async () => { throw new CreatorOperationRecoveryError('submission uncertain', recovery); };
+  const {out} = await quiet(async () => {
+    await assert.rejects(walletWithdraw({to: dest, amount: '0.5', json: 'true'}, 'sepolia', deps), /submission uncertain/);
+  });
+  assert.equal(calls.clients, 0);
+  assert.equal(JSON.parse(out.join('\n')).sent, null);
+  assert.deepEqual(JSON.parse(out.join('\n')).recovery, recovery);
 });
 
 test('withdraw refuses without self-payment before any balance read, grant, or signature', async () => {

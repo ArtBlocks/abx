@@ -169,7 +169,7 @@ export function assertCreatorSigningRequest(
     wallet: Address;
     tx: PreparedTx & {to: Address};
     gasLimit: number;
-    payment: CreatorPayment;
+    payment: {mode: 'sponsored'} | {mode: 'self-paid'; maxFeePerGas: Hex; maxPriorityFeePerGas: Hex};
   },
 ): void {
   const {tx, payment} = input;

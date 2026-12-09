@@ -107,5 +107,10 @@ capability before prompting for a wallet grant. A withdrawal uses the same grant
 transactions. After an uncertain submission, check `abx auth operation <operation-id>` before
 trying again. Tempo uses ERC-20 payments and has no native ETH to withdraw.
 
+A withdrawal keeps its operation ID on this machine until the CLI resolves the outcome. Retrying
+the same network, recipient, and amount reconciles that operation. With `--json`, an uncertain
+result includes `recovery.operationId`. If the execution fee ceiling rises after the live command's
+initial quote, the CLI stops before signing so you can review the new fee.
+
 Bring-your-own signing remains available through `--send`, `--sign`, and `--unsigned`. Run the same
 flow on the paired testnet before using a production network.
