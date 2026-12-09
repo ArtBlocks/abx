@@ -1,5 +1,13 @@
 # @artblocks/abx-storage
 
+## 0.1.22
+
+### Patch Changes
+
+- Updated dependencies [11cc0c4]
+- Updated dependencies [5acf643]
+  - @artblocks/abx-sdk@0.13.0
+
 ## 0.1.21
 
 ### Patch Changes
