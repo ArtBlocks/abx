@@ -1,5 +1,34 @@
 # @artblocks/abx-token-api
 
+## 0.3.10
+
+### Patch Changes
+
+- Updated dependencies [11cc0c4]
+- Updated dependencies [5acf643]
+  - @artblocks/abx-sdk@0.13.0
+  - @artblocks/abx-indexer@0.2.10
+  - @artblocks/abx-storage@0.1.22
+
+## 0.3.9
+
+### Patch Changes
+
+- Updated dependencies [d27ee56]
+  - @artblocks/abx-sdk@0.12.0
+  - @artblocks/abx-indexer@0.2.9
+  - @artblocks/abx-storage@0.1.21
+
+## 0.3.8
+
+### Patch Changes
+
+- b18a40c: Resolvers now include valid Solidity-rendered traits in their metadata projection. Custom renderer authors can use the same trait array for the contract and resolver views. The projection labels the authoritative token URI renderer and can serve other traits when the computed value is unavailable.
+- Updated dependencies [1ae460c]
+  - @artblocks/abx-sdk@0.11.1
+  - @artblocks/abx-indexer@0.2.8
+  - @artblocks/abx-storage@0.1.20
+
 ## 0.3.7
 
 ### Patch Changes

@@ -121,13 +121,43 @@ The result separates two questions:
 | `contentIntegrity` | Do served bytes match onchain hash commitments? |
 | `availability` | Is the expected content available now? |
 
-Only an integrity mismatch makes the command exit nonzero. Missing renders and unconfirmed external
-locators affect `availability` instead. The result also reports whether the metadata renderer and
+Missing renders and unconfirmed external locators affect `availability`.
+
+The result also reports whether the metadata renderer and
 generator match the current canonical addresses. `not current` may mean an older or custom contract;
 it does not mean the project is broken.
 
-For code projects, `onChainUri.chainComplete` reports whether the template and dependencies resolve
+In a local check of a code project, `onChainUri.chainComplete` reports whether the template and dependencies resolve
 entirely to onchain bytes. It is `null` for static image projects.
+
+### Verify bytes on a hosted resolver
+
+The hosted hash comparison requires a resolver credential. You can check availability without
+one. A hosted report can show `ok: true` and exit successfully with
+`contentIntegrity: "not-checked"`.
+
+| `contentIntegrity` | Meaning |
+| --- | --- |
+| `not-checked` | The comparison did not run. The credential may be missing or rejected, or the verify route may be missing or unreachable. |
+| `no-commitments` | The route responded with no hash comparisons to make. |
+| `ok` | All compared hashes matched their onchain commitments. |
+| `mismatch` | A hash differed from its commitment. The command reports `ok: false` and exits nonzero. |
+
+For a named provider, configure `ABX_REMOTE_<NAME>_TOKEN`. Use your saved account credential
+or `ABX_SERVICES_API_KEY` for the built-in `abx` remote, and `ABX_REMOTE_SELF_TOKEN` for a resolver
+selected by URL. See [Remote services](/docs/using-abx/remote-services) for credential setup.
+
+For automation that requires a verified byte match, check `contentIntegrity` explicitly. Set
+`collection` to the contract address and `resolver` to the configured name or URL before running
+this read-only check:
+
+```bash
+set -o pipefail
+abx verify "$collection" --remote "$resolver" --json | jq -e '.contentIntegrity == "ok"'
+```
+
+A request or addressing failure can also exit nonzero. ABX FS has its own CID comparison,
+`abxfs verify`.
 
 ## Local state
 

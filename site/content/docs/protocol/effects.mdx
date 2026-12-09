@@ -52,6 +52,13 @@ ready. A bounded `render.captureDelay` can cover slow initialization, but cannot
 features available. A current artifact confirms that bytes were published for the current state; it
 does not prove the image is visually correct.
 
+A service may also declare `render.constraints.maxLoadMs`: how long it waits for the document to load
+(DOMContentLoaded). Work a script does synchronously at load, such as building a whole scene before
+the first frame, counts against it. It is a separate clock from `render.captureDelay`, which starts
+only after load succeeds and does not extend the load limit. A project that cannot load within it can
+render on its own infrastructure and
+[publish the outputs](#publishing-externally-rendered-outputs).
+
 ## Publishing externally rendered outputs
 
 A creator may render images and traits on their own infrastructure and publish them to ABX Services

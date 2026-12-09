@@ -72,7 +72,7 @@ import {
 import {assertSaltGuardForDeployer, type Flags, isDryRun, parseBlockTagFlag, parseSaltFlag} from '../flags.js';
 import {jsonSafe, withJson} from '../jsonout.js';
 import {allowLargeScan, bold, c, detectCanonicalFactory, dim, g, info, ok, registerAndIndexLocally, resolveScanFloor, warn} from '../output.js';
-import {parseCopies} from './deploy.js';
+import {commandOnPreviewChain, deployFlagArg, parseCopies} from './deploy.js';
 import {canonicalSeedSource} from '../ownerops.js';
 import {detectTokenKind, describeKind, type TokenKindInfo} from '../kind.js';
 import {isRpcReadFailure} from '../contract-read-error.js';
@@ -95,7 +95,7 @@ import {
 } from '../remote.js';
 import {describeSchema} from '../schema.js';
 import {looksPerTokenAttributes, parseSeriesTraitsById} from '../series-traits.js';
-import {renderFailureGuidance} from '../renderer-guidance.js';
+import {failedRenderHint, renderFailureGuidance} from '../renderer-guidance.js';
 
 // ── predict ──────────────────────────────────────────────────────────────────
 // Pre-compute a deploy address from a salt — so you can stand up the resolver and
@@ -107,12 +107,6 @@ export async function cmdPredict(flags: Flags) {
   // Infer the lane from the content flags so `predict` matches what will actually be deployed —
   // otherwise a code/Series creator gets the 1/1 address (a real mismatch, not just a wrong echo).
   const chainId = resolveChain(CHAIN).id;
-  const content =
-    flags.script ? `--script ${flags.script}` :
-    flags['code-dir'] ? `--code-dir ${flags['code-dir']}` :
-    flags['image-renderer'] ? `--image-renderer ${flags['image-renderer']}` :
-    flags.dir ? `--dir ${flags.dir}` :
-    flags.image ? `--image ${flags.image}` : '';
   const baseCmd = (flags.script || flags['code-dir'] || flags['image-renderer'])
     ? 'deploy-code'
     : flags.dir
@@ -175,10 +169,20 @@ export async function cmdPredict(flags: Flags) {
   const guard = saltGuard(salt);
   const clone = await predictClone(publicClient, {factory, salt});
   console.log(`\n  ${bold('predicted address')}  ${g(clone)} ${dim(`(${lane.cmd} lane${isEdition ? ', edition' : ''})`)}`);
+  info(`factory ${factory}`);
   info(`salt   ${salt}`);
   info(guard === zeroAddress ? 'guard  permissionless — anyone may deploy this salt' : `guard  reserved to ${guard} (only this signer can deploy it)`);
-  const copiesFlag = isEdition ? ` --copies ${editionSize === 0n ? 'open' : editionSize!.toString()}` : '';
-  info(`deploy: ${bold(`abx ${lane.cmd}${content ? ` ${content}` : ''}${copiesFlag} --salt ${salt}`)}`);
+  const parts = [lane.cmd, '--dry-run'];
+  const contentFlags = lane.cmd === 'deploy-code' ? [flags.script ? 'script' : 'code-dir', 'image-renderer']
+    : lane.cmd === 'deploy-series' ? ['dir'] : ['image'];
+  for (const key of contentFlags) {
+    if (flags[key]) parts.push(deployFlagArg(key, flags[key]!));
+  }
+  if (editionSize !== undefined) parts.push(deployFlagArg('copies', editionSize === 0n ? 'open' : editionSize.toString()));
+  parts.push(deployFlagArg('factory', factory), deployFlagArg('salt', salt));
+  const deployer = flags.for || (guard === zeroAddress ? undefined : guard);
+  if (deployer) parts.push(deployFlagArg('for', deployer));
+  info(`deploy preview: ${bold(commandOnPreviewChain(parts.join(' ')))}`);
   if (lane.cmd === 'deploy' && !isEdition) info(dim('(this is the 1/1 lane; a Series/code drop uses a different factory → a different address — pass --dir / --script to predict those, or use that command\'s --dry-run)'));
   console.log('');
 }
@@ -956,6 +960,9 @@ export async function cmdVerifyRemote(
   }
   const base = (await serviceInterfaceClient(remote, TOKEN_API_INTERFACE, descriptor)).baseUrl;
   const managedRender = descriptor?.render?.attached ? descriptor.render : undefined;
+  // How to name this remote in a suggested command: its name when it has one (so the right
+  // credential variable is read), otherwise the service URL.
+  const remoteLabel = remote.name?.toLowerCase() ?? base;
   const chainId = resolveChain(CHAIN).id;
   // Same shape, same field names as the local lane's `verifyReport` (cmdVerifyBody) wherever the
   // two lanes answer the same question, so a caller doesn't need a second parser for `--remote`.
@@ -1055,14 +1062,18 @@ export async function cmdVerifyRemote(
   if (statusRes?.ok) {
     const report = (await statusRes.json()) as {
       counts: {upToDate: number; stale: number; rendering: number; failed: number};
-      tokens: Array<{tokenId: string; effectKey: string; status: string; error?: string; attempts?: number}>;
+      tokens: Array<{tokenId: string; effectKey: string; status: string; error?: unknown; attempts?: number}>;
     };
     const relevant = report.tokens.filter((t) => renderableIds.has(t.tokenId));
     for (const t of relevant) {
       const label = `token #${t.tokenId} ${t.effectKey}`;
       if (t.status === 'up-to-date') ok(`${label}: current artifact present at the current state`);
       else if (t.status === 'rendering') info(`${label}: rendering — the effects runner is on it`);
-      else if (t.status === 'failed') console.log(`    ${c.red}✗${c.reset} ${label}: FAILED${t.attempts ? ` after ${t.attempts} attempt(s)` : ''} — ${t.error ?? 'see runner logs'} ${dim(`(fix, then \`abx render ${address} ${t.tokenId} --force --remote ${base}\`)`)}`);
+      else if (t.status === 'failed') {
+        const error = typeof t.error === 'string' ? t.error : undefined;
+        const hint = failedRenderHint({address, tokenId: t.tokenId, remoteLabel, hasToken: Boolean(remote.token), managedRender, error});
+        console.log(`    ${c.red}✗${c.reset} ${label}: FAILED${t.attempts ? ` after ${t.attempts} attempt(s)` : ''} — ${error ?? 'see runner logs'} ${dim(`(${hint})`)}`);
+      }
       else console.log(`    ${c.orange}⚠${c.reset} ${label}: stale — no render at the current state yet (the runner's next notify/sweep picks it up, or \`abx render ${address} --remote ${base}\`)`);
     }
     const upToDate = relevant.filter((t) => t.status === 'up-to-date').length;

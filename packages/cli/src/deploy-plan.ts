@@ -206,7 +206,7 @@ export interface DeployPlan {
   schemaVersion: typeof DEPLOY_PLAN_SCHEMA_VERSION;
   family: DeployPlanFamily;
   lane: DeployPlanLane;
-  paymentPolicy: 'prefer-self-payment' | null;
+  paymentPolicy: 'prefer-self-payment' | 'require-sponsorship' | null;
   /** Read-only allowance for the selected network in USD millionths. Null when no reading applies. */
   sponsorshipBudget: {checkedAt: string; remainingMicros: number} | null;
   transactions: DeployPlanTransactions;

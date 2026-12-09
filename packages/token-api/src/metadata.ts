@@ -956,18 +956,20 @@ export async function tokenArtifacts(
 
 const looksLikeSvg = (s: string): boolean => /^\s*<(\?xml|svg)/i.test(s);
 
-/** On-chain `attributes` inline-JSON (if any) + the operator's off-chain attributes, stitched
- *  (on-chain wins per trait_type). Returns the merged array + a provenance row, or null when
- *  neither source has traits (so `attributes` is simply omitted — no boilerplate, no ABX facts). */
-function resolveAttributes(
+/** Stored or computed on-chain traits win over derived and operator traits by trait type. */
+async function resolveAttributes(
+  client: PublicClient,
+  address: string,
+  tokenId: string,
   fields: MetadataField[],
   offChain: OpenSeaAttribute[] | undefined,
   collectionFields?: MetadataField[],
   fromRender = false,
-): {attributes: OpenSeaAttribute[]; prov: FieldProvenance} | null {
-  const {entry} = fieldWithFallback(fields, collectionFields, F.attributes);
+): Promise<{attributes?: OpenSeaAttribute[]; prov: FieldProvenance} | null> {
+  const {entry, fromCollection} = fieldWithFallback(fields, collectionFields, F.attributes);
   let onChain: OpenSeaAttribute[] | null = null;
   let onChainBad = false;
+  let rendererUnavailable = false;
   if (entry && entry.representation === R.inline) {
     try {
       const parsed = JSON.parse(inlineText(entry));
@@ -975,12 +977,39 @@ function resolveAttributes(
     } catch {
       onChainBad = true;
     }
+  } else if (entry?.representation === R.renderer) {
+    try {
+      const rendered = await resolveFieldRendered(client, address, tokenId, F.attributes, entry);
+      rendererUnavailable = rendered === null;
+      if (rendered?.bytes.length) {
+        const parsed: unknown = JSON.parse(new TextDecoder().decode(rendered.bytes));
+        if (Array.isArray(parsed) && parsed.every((trait) =>
+          typeof trait?.trait_type === 'string' &&
+          (typeof trait.value === 'string' || Number.isFinite(trait.value))
+        )) {
+          if (parsed.length) onChain = parsed;
+        } else {
+          rendererUnavailable = true;
+        }
+      }
+    } catch {
+      rendererUnavailable = true;
+    }
   }
   const merged = stitchAttributes(onChain, offChain);
+  if (rendererUnavailable) {
+    return {
+      attributes: merged.length ? merged : undefined,
+      prov: placeholderProv(F.attributes, 'on-chain attributes renderer unavailable or invalid'),
+    };
+  }
   if (merged.length === 0 && !onChainBad) return null;
 
   let prov: FieldProvenance;
-  if (onChain && offChain && offChain.length) {
+  if (onChain && entry?.representation === R.renderer) {
+    prov = onChainProv(F.attributes, R.renderer, fromCollection);
+    if (offChain?.length) prov.note += ' — on-chain traits take precedence over available off-chain traits';
+  } else if (onChain && offChain && offChain.length) {
     prov = {
       field: F.attributes,
       source: 'inline',
@@ -1105,7 +1134,7 @@ export async function buildTokenMetadata(
   if (animationValue !== null) provenance.push(animationProv);
 
   // attributes: real OpenSea traits only — three creator-controlled sources, stitched:
-  // on-chain inline JSON wins per trait_type over the render effect's script-reported
+  // on-chain inline or computed traits win per trait_type over the render effect's script-reported
   // traits (captured at the current inputsHash), which win over the operator's off-chain
   // traits. ABX facts (version, canonical, royalty) are NOT traits; they live in this
   // provenance block / ERC-2981, never in the marketplace trait array.
@@ -1140,11 +1169,20 @@ export async function buildTokenMetadata(
   // `display.attributes` (which a 1/1 uses); on-chain attributes still win over both (resolveAttributes).
   const offChainBase = display.tokenAttributes?.[String(tid)] ?? display.attributes;
   const offChainTraits = renderTraits ? stitchAttributes(renderTraits, offChainBase) : offChainBase;
-  const attr = resolveAttributes(f, offChainTraits, cf, renderTraits !== null);
+  const attr = await resolveAttributes(client, state.address, String(tid), f, offChainTraits, cf, renderTraits !== null);
   if (attr) provenance.push(attr.prov);
 
   if (backgroundColor.value) provenance.push(backgroundColor.prov);
   if (youtubeUrl.value) provenance.push(youtubeUrl.prov);
+
+  if (state.tokenURIRenderer) {
+    provenance.push({
+      field: 'tokenURI',
+      source: 'renderer',
+      status: 'on-chain',
+      note: `on-chain tokenURI renderer ${state.tokenURIRenderer} is authoritative — marketplaces read that document, not this one${state.tokenURILocked ? ' (locked)' : ''}`,
+    });
+  }
 
   // NO `abx_params` block. It was emitted here and by the on-chain renderer and read back by
   // nobody — the only consumers in the repo were its own tests. Params already enumerate directly
@@ -1169,7 +1207,7 @@ export async function buildTokenMetadata(
     image: image.url,
     abx_provenance: provenance,
   };
-  if (attr) json.attributes = attr.attributes;
+  if (attr?.attributes) json.attributes = attr.attributes;
   if (description.value !== null) json.description = description.value;
   if (externalUrl.value !== null) json.external_url = externalUrl.value;
   if (imageData) json.image_data = imageData;

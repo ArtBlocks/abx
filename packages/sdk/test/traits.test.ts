@@ -10,6 +10,19 @@ test('parseTraitPairs reads key=value pairs, inferring numbers', () => {
   ]);
 });
 
+test('parseTraitPairs keeps 20-byte hex addresses exact but still infers other numbers', () => {
+  const addr = '0x00000000000000000000000000000000000AbCdE';
+  const upperPrefix = `0X${addr.slice(2)}`;
+  const attrs = parseTraitPairs(`Owner=${addr}; Other=${upperPrefix}; Short=0x1f; Dec=1.5; Big=0x${'0'.repeat(62)}ff`);
+  assert.deepEqual(attrs, [
+    {trait_type: 'Owner', value: addr},
+    {trait_type: 'Other', value: upperPrefix},
+    {trait_type: 'Short', value: 31},
+    {trait_type: 'Dec', value: 1.5},
+    {trait_type: 'Big', value: 255},
+  ]);
+});
+
 test('parseTraitPairs trims, allows newlines, and rejects pairs with no =', () => {
   assert.deepEqual(parseTraitPairs('  Style = Hand-drawn \n Series=Donuts '), [
     {trait_type: 'Style', value: 'Hand-drawn'},

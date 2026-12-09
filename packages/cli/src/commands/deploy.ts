@@ -20,6 +20,9 @@ import {SelfHostIndexer} from '@artblocks/abx-indexer';
 import {
   type Address,
   DEFAULT_CHAIN_KEY,
+  DEFAULT_CHUNK_SIZE,
+  MAX_MANIFEST_CHUNKS,
+  assertManifestFits,
   DEP_RESOLUTION,
   type DepCheck,
   METADATA_FIELD as F,
@@ -201,6 +204,8 @@ import {
   parseTransferValidatorValue,
   guardOnChainSize,
   previewImageStaging,
+  parseRecoverStaging,
+  recoverImageField,
   refusePrewrappedImage,
   sessionStagingSender,
   stageImageField,
@@ -209,13 +214,13 @@ import {
 } from '../ownerops.js';
 import {canonicalLabel} from '../remote.js';
 import {managedRendererConstraintNote} from '../renderer-guidance.js';
-import {assertLaneCanSign, confirmSend, gatedSend, laneFromFlags} from '../riskgate.js';
+import {assertLaneCanSign, confirmSend, deployPaymentPolicy, gatedSend, laneFromFlags} from '../riskgate.js';
 import {describeSchema, editionSchemaAdvisory, parseSchemaSpecs} from '../schema.js';
 import {parseSeriesTraits} from '../series-traits.js';
 import {decodeOnChainJson} from '../served.js';
 import {openWalletSession, signHotSequence, signTx, type Lane, type SignResult} from '../signer.js';
-import {assertSponsorConfigured, openSponsoredSession, sponsoredPreviewAccount} from '@artblocks/abx-creator-wallet';
-import {deploySponsorship, printDeploySponsorship} from '../deploy-sponsorship.js';
+import {assertSponsorConfigured, openSponsoredSession, sponsoredPreviewAccount, sponsoredWalletAccount} from '@artblocks/abx-creator-wallet';
+import {deployPaymentSummary, deploySponsorship, printDeploySponsorship} from '../deploy-sponsorship.js';
 
 // ── plan-object warning capture ──────────────────────────────────────────────────────────────────
 // The structured `--json` plan object (deploy-plan.ts) reports "the warnings the lane raised"
@@ -233,6 +238,10 @@ function beginPlanWarnings(): void {
 }
 function recordPlanWarnings(lines: string[]): void {
   for (const l of lines) planWarnings.push(stripAnsiForPlan(l));
+}
+function reportPreviewSize(line: string): void {
+  recordPlanWarnings([line]);
+  console.log(line);
 }
 function warn(s: string): void {
   planWarnings.push(stripAnsiForPlan(s));
@@ -369,22 +378,32 @@ export function assertRealIdentity(flags: Flags, o: {name: string; symbol: strin
   );
 }
 
+async function resolveCreatorDeployer(flags: Flags, provision: boolean): Promise<{
+  deployer: Address; sponsorshipBudget: DeployPlan['sponsorshipBudget'];
+}> {
+  const requireSponsorship = flags['require-sponsorship'] !== undefined;
+  const account = await sponsoredWalletAccount(CHAIN, {requireSponsorship, provision});
+  const deployer = account.wallet.address;
+  if (flags.for && String(flags.for).toLowerCase() !== deployer.toLowerCase()) {
+    throw new Error(
+      `--for ${String(flags.for)} does not match this account's ABX creator wallet ${deployer}. ` +
+        'Use the same ABX creator wallet for the preview and the sponsored send.',
+    );
+  }
+  const chainId = resolveChain(CHAIN).id;
+  const budget = deploySponsorship(chainId, account);
+  info(deployPaymentSummary(chainId, account, requireSponsorship));
+  printDeploySponsorship(budget);
+  if (requireSponsorship && budget?.remainingMicros === 0) {
+    throw new Error('Required ABX sponsorship has no remaining budget on this network.');
+  }
+  return {deployer, sponsorshipBudget: budget ?? null};
+}
+
 async function resolvePreviewDeployer(flags: Flags, lane: Lane, required = true): Promise<{
   deployer: Address | null; sponsorshipBudget: DeployPlan['sponsorshipBudget'];
 }> {
-  if (lane === 'sponsor') {
-    const account = await sponsoredPreviewAccount(CHAIN);
-    const deployer = account.wallet.address;
-    if (flags.for && String(flags.for).toLowerCase() !== deployer.toLowerCase()) {
-      throw new Error(
-        `--for ${String(flags.for)} does not match this account's ABX creator wallet ${deployer}. ` +
-          'A sponsored preview must use the same owner and CREATE2 salt as the real sponsored send.',
-      );
-    }
-    const budget = deploySponsorship(resolveChain(CHAIN).id, account);
-    printDeploySponsorship(budget);
-    return {deployer, sponsorshipBudget: budget ?? null};
-  }
+  if (lane === 'sponsor') return resolveCreatorDeployer(flags, false);
   if (flags.for) return {deployer: flags.for as Address, sponsorshipBudget: null};
   try {
     return {deployer: makeWalletClient({chainKey: CHAIN}).account.address, sponsorshipBudget: null};
@@ -431,34 +450,64 @@ export function shArg(v: string): string {
   return /^[A-Za-z0-9,._+:@%/=-]+$/.test(v) ? v : `'${v.replace(/'/g, "'\\''")}'`;
 }
 
+// Shell quoting preserves a token, but the CLI still reads a token starting with -- as a flag.
+export function deployFlagArg(key: string, value: string): string {
+  const separator = value.startsWith('--') ? '=' : ' ';
+  return `--${key}${separator}${shArg(value)}`;
+}
+
+export function commandOnPreviewChain(command: string): string {
+  return `ABX_CHAIN=${shArg(CHAIN)} abx ${command}`;
+}
+
+function finishDeployPreview(command: string, parts: string[], flags: Flags, salt: string): string {
+  const lane = laneFromFlags(flags);
+  if (lane === 'sponsor') parts.push('--embedded');
+  else if (lane !== 'send' || flags.send !== undefined) parts.push(`--${lane}`);
+  if (flags['require-sponsorship'] !== undefined) parts.push('--require-sponsorship');
+  if (flags.for) parts.push(deployFlagArg('for', flags.for));
+  if (flags.confirm !== undefined) parts.push('--confirm');
+  if (flags.json !== undefined) parts.push('--json');
+  parts.push(deployFlagArg('salt', salt));
+  return commandOnPreviewChain([`${command} --dry-run`, ...parts].join(' '));
+}
+
+function predictOnPreviewChain(flags: Flags, salt: string, deployer: string): string {
+  const parts = ['predict'];
+  const content = ['script', 'code-dir', 'image-renderer', 'dir'].find((flag) => flags[flag]);
+  if (content) parts.push(deployFlagArg(content, flags[content]!));
+  parts.push(deployFlagArg('salt', salt), deployFlagArg('for', deployer));
+  if (flags.copies) parts.push(deployFlagArg('copies', flags.copies));
+  if (flags.factory) parts.push(deployFlagArg('factory', flags.factory));
+  return commandOnPreviewChain(parts.join(' '));
+}
+
 export function deployCommandLine(flags: Flags, salt: string): string {
-  const parts = ['abx deploy'];
-  const str = (k: string, v?: string) => { if (v) parts.push(`--${k} ${shArg(v)}`); };
+  const parts: string[] = [];
+  const str = (k: string, v?: string) => { if (v) parts.push(deployFlagArg(k, v)); };
   const bool = (k: string) => { if (flags[k] === '' || flags[k] === 'true') parts.push(`--${k}`); };
+  bool('unpaused'); str('minter', flags.minter); str('primary-payee', flags['primary-payee']);
   str('image', flags.image); str('name', flags.name); str('symbol', flags.symbol);
   str('description', flags.description); str('external-url', flags['external-url']);
   for (const [flag] of AUTHORSHIP_DEPLOY_FIELDS) str(flag, flags[flag]);
   str('traits', flags.traits); str('attributes', flags.attributes);
-  bool('traits-onchain'); bool('description-onchain'); bool('onchain-uri'); bool('onchain-image');
+  bool('traits-onchain'); bool('description-onchain'); bool('onchain-uri'); bool('onchain-image'); str('recover-staging', flags['recover-staging']);
   str('compress', flags.compress); str('royalty-bps', flags['royalty-bps']); str('royalty-cap', flags['royalty-cap']); bool('burnable'); bool('no-mint');
   str('721c', flags['721c'] === 'true' ? 'recommended' : flags['721c']); // bare --721c ≡ recommended
   str('backend', flags.backend); str('gateway', flags.gateway); str('bucket', flags.bucket);
   str('ipfs-gateway', flags['ipfs-gateway']); str('arweave-gateway', flags['arweave-gateway']);
   str('public-base-url', flags['public-base-url']);
-  if (flags.sign !== undefined) parts.push('--sign');
-  if (flags.unsigned !== undefined) parts.push('--unsigned');
-  if (laneFromFlags(flags) === 'sponsor') parts.push('--embedded');
-  str('for', flags.for as string | undefined);
-  parts.push(`--salt ${salt}`);
-  return parts.join(' ');
+  str('copies', flags.copies); str('mint-amount', flags['mint-amount']);
+  str('factory', flags.factory); str('renderer', flags.renderer);
+  return finishDeployPreview('deploy', parts, flags, salt);
 }
 
 // Copy-pasteable `abx deploy-series` with the pinned salt — the STATELESS way to reproduce a
 // previewed address in one line (we print it; nothing is remembered). `--for`/`--sign` are carried
 // through so the reproduced command keeps the same signer enforcement (a safety feature, not dropped).
 export function deploySeriesCommandLine(flags: Flags, salt: string): string {
-  const parts = ['abx deploy-series'];
-  const str = (k: string, v?: string) => { if (v) parts.push(`--${k} ${shArg(v)}`); };
+  const parts: string[] = [];
+  const str = (k: string, v?: string) => { if (v) parts.push(deployFlagArg(k, v)); };
   const bool = (k: string) => { if (flags[k] === '' || flags[k] === 'true') parts.push(`--${k}`); };
   str('dir', flags.dir); str('count', flags.count); str('name', flags.name); str('symbol', flags.symbol);
   str('description', flags.description); str('external-url', flags['external-url']); str('attributes', flags.attributes); // were DROPPED → the "redeploy identically" line lost the description
@@ -470,19 +519,16 @@ export function deploySeriesCommandLine(flags: Flags, salt: string): string {
   bool('mint-all'); str('mint-count', flags['mint-count']); bool('no-mint'); bool('unpaused');
   str('minter', flags.minter); str('primary-payee', flags['primary-payee']); str('royalty-bps', flags['royalty-bps']); str('royalty-cap', flags['royalty-cap']); bool('burnable');
   str('721c', flags['721c'] === 'true' ? 'recommended' : flags['721c']); // bare --721c ≡ recommended
-  if (flags.sign !== undefined) parts.push('--sign');
-  if (flags.unsigned !== undefined) parts.push('--unsigned');
-  if (laneFromFlags(flags) === 'sponsor') parts.push('--embedded');
-  str('for', flags.for as string | undefined);
-  parts.push(`--salt ${salt}`);
-  return parts.join(' ');
+  str('copies', flags.copies); str('mint-amount', flags['mint-amount']);
+  str('factory', flags.factory); str('renderer', flags.renderer);
+  return finishDeployPreview('deploy-series', parts, flags, salt);
 }
 
 // Copy-pasteable `abx deploy-code` with the pinned salt — same stateless reproduce contract as the
 // 1/1 / Series lines above (a plain re-run reserves a different salt → a different clone address).
 export function deployCodeCommandLine(flags: Flags, salt: string): string {
-  const parts = ['abx deploy-code'];
-  const str = (k: string, v?: string) => { if (v) parts.push(`--${k} ${shArg(v)}`); };
+  const parts: string[] = [];
+  const str = (k: string, v?: string) => { if (v) parts.push(deployFlagArg(k, v)); };
   const bool = (k: string) => { if (flags[k] === '' || flags[k] === 'true') parts.push(`--${k}`); };
   str('script', flags.script); str('code-dir', flags['code-dir']);
   str('name', flags.name); str('symbol', flags.symbol); str('description', flags.description); str('external-url', flags['external-url']);
@@ -496,12 +542,9 @@ export function deployCodeCommandLine(flags: Flags, salt: string): string {
   str('721c', flags['721c'] === 'true' ? 'recommended' : flags['721c']); // bare --721c ≡ recommended
   str('backend', flags.backend); str('gateway', flags.gateway); str('public-base-url', flags['public-base-url']);
   str('ipfs-gateway', flags['ipfs-gateway']); str('arweave-gateway', flags['arweave-gateway']);
-  if (flags.sign !== undefined) parts.push('--sign');
-  if (flags.unsigned !== undefined) parts.push('--unsigned');
-  if (laneFromFlags(flags) === 'sponsor') parts.push('--embedded');
-  str('for', flags.for as string | undefined);
-  parts.push(`--salt ${salt}`);
-  return parts.join(' ');
+  str('copies', flags.copies); str('mint-amount', flags['mint-amount']);
+  str('factory', flags.factory);
+  return finishDeployPreview('deploy-code', parts, flags, salt);
 }
 
 // ── content custody ───────────────────────────────────────────────────────--
@@ -645,6 +688,39 @@ export const looksLikeSvg = (s: string): boolean => /^\s*<(\?xml|svg)/i.test(s);
 export function imageResolvesWithoutServer(flags: Flags, onchainImage: boolean): boolean {
   if (imageEndsUpOnChain(flags, onchainImage)) return true;
   return !!flags.image && DIRECT_URL_BACKENDS.has(backendResolution(storageOverrides(flags)).backend);
+}
+
+// On the legacy schedule, one fresh 32-byte storage slot costs 22,100 gas. Calldata and
+// event data add about 24 gas/byte. Scale that bound for chains with higher state pricing.
+export const INLINE_FIELD_GAS_PER_BYTE = 715;
+
+function estimatedInlineSvgGas(svgBytes: number, stagedDeployGas: bigint, chainId?: number): bigint {
+  const {storageScale} = gasPolicyForChain(chainId);
+  return stagedDeployGas + BigInt(svgBytes) * BigInt(INLINE_FIELD_GAS_PER_BYTE * storageScale);
+}
+
+export function inlineSvgFitsEstimate(svgBytes: number, stagedDeployGas: bigint | null, chainId?: number): boolean {
+  if (stagedDeployGas === null || stagedDeployGas <= 0n) return false;
+  const estimate = estimatedInlineSvgGas(svgBytes, stagedDeployGas, chainId);
+  return estimate * 10n <= BigInt(estimateGasAllowanceForChain(chainId)) * 9n;
+}
+
+function inlineSvgHint(approvals: number, svgBytes: number, stagedDeployGas: bigint, chainId: number): string {
+  const estimate = estimatedInlineSvgGas(svgBytes, stagedDeployGas, chainId);
+  return (
+    `${bold('one-transaction alternative:')} the gas estimate suggests this SVG could fit inline with ${bold('--onchain-uri')} ` +
+    `instead of ${bold('--onchain-image')} (${approvals} transactions here). Inline stores the bytes directly in contract storage. ` +
+    `Estimated inline gas: ~${estimate.toLocaleString('en-US')}. Preview that form before changing lanes.`
+  );
+}
+
+async function estimateStagedDeployGas(client: PublicClient, account: Address, prepare: () => PreparedTx): Promise<bigint | null> {
+  try {
+    const tx = prepare();
+    return await client.estimateGas({account, to: tx.to ?? undefined, data: tx.data, value: BigInt(tx.value)});
+  } catch {
+    return null;
+  }
 }
 
 export function imageEndsUpOnChain(flags: Flags, onchainImage: boolean): boolean {
@@ -868,18 +944,31 @@ async function preflightImageStaging(
   flags: Flags,
   lane: Lane,
   name: string,
-  count: number,
+  imagePaths: readonly string[],
   explicitSalt: Hex | undefined,
   permanentWarnings: string[],
 ): Promise<SendTx | undefined> {
-  if (!flags['onchain-image'] || isDryRun(flags)) return;
+  if (!flags['onchain-image']) return;
+  const compress = parseCompress(flags.compress);
+  const manifestCapacity = MAX_MANIFEST_CHUNKS * DEFAULT_CHUNK_SIZE;
+  for (const imagePath of imagePaths) {
+    const bytes = statSync(imagePath).size;
+    if (compress !== 'gzip') {
+      assertManifestFits(Math.ceil(bytes / DEFAULT_CHUNK_SIZE));
+    } else if (bytes > manifestCapacity - DEFAULT_CHUNK_SIZE) {
+      // Near the limit, gzip header and block overhead may affect the chunk count even when
+      // the input fits. Compute the exact plan before any trust-anchor setup or staging.
+      computeContentPlan(readFileSync(imagePath), compress);
+    }
+  }
+  if (isDryRun(flags)) return;
   const deployer = flags.for as Address | undefined;
   if (explicitSalt && deployer) assertSaltGuardForDeployer(explicitSalt, deployer);
   const guard = explicitSalt ? saltGuard(explicitSalt) : zeroAddress;
   const expectedSigner = deployer ?? (guard === zeroAddress ? undefined : guard);
   const hotStage = lane === 'send' ? envStagingSender(!!flags.yes, expectedSigner) : undefined;
   await confirmSend(
-    `About to stage ${count} image(s) on-chain and deploy "${name}" on ${CHAIN}. Staging and any required contract setup spend gas before the collection deploys.` + permanentConfirmText(permanentWarnings),
+    `About to stage ${imagePaths.length} image(s) on-chain and deploy "${name}" on ${CHAIN}. Staging and any required contract setup spend gas before the collection deploys.` + permanentConfirmText(permanentWarnings),
     flags,
   );
   return hotStage;
@@ -975,6 +1064,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   // for their browser wallet — a signing choke point that ignored the lane it was handed. The demo
   // deploy is a single tx, so the wallet lane works here exactly as it does for `deploy`.
   const lane = laneFromFlags(flags);
+  const requireSponsorship = flags['require-sponsorship'] !== undefined;
   if (lane === 'sponsor') assertSponsorConfigured(CHAIN);
   // The cold lane only PRINTS a tx; demo's whole point is to index + serve what it just deployed,
   // and there is nothing to index until someone broadcasts. Refuse the combo instead of doing
@@ -1012,6 +1102,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   // A keyless preview needs `--for` (the address is a pure function of factory+salt+deployer). Check
   // it HERE, before the trust-anchor/content/plan steps print — hitting this after a wall of output
   // reads as "it half-worked", and a first-timer previewing with no key in .env always hits it.
+  if (requireSponsorship && !dryRun) await resolveCreatorDeployer(flags, true);
   const preview = dryRun ? await resolvePreviewDeployer(flags, lane) : null;
   const publicClient = makePublicClient({chainKey: CHAIN});
   // Verify the RPC really is CHAIN before any send (factory/renderer/staging/deploy). A dry run
@@ -1042,7 +1133,10 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   // protocol's event spine is an ABX token, and the factory is one way to get there, not the
   // definition of the thing. Rather than restate it more carefully, the demo skips it: a first-timer
   // does not need a provenance lecture before they have made anything.
-  if (flags['onchain-image'] && lane === 'unsigned') {
+  const recoverTx = parseRecoverStaging(flags['recover-staging']);
+  if (recoverTx && !flags['onchain-image']) throw new Error('--recover-staging only applies with --onchain-image');
+  const needsImageStaging = !!flags['onchain-image'] && !recoverTx;
+  if (needsImageStaging && lane === 'unsigned') {
     throw new Error(
       'Staging an on-chain image (--onchain-image) needs interactive signing — each chunk tx feeds ' +
         'the next. Use the hot lane (a funded key), --sign (browser wallet), or --sponsor; --unsigned cannot stage content.',
@@ -1050,7 +1144,13 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   }
   if (flags['onchain-image'] && !flags.image) throw new Error('--onchain-image needs --image <path> (the bytes to put on-chain)');
   const explicitSalt = parseSaltFlag(flags.salt);
-  const hotStage = await preflightImageStaging(flags, lane, name, 1, explicitSalt, permanentWarnings);
+  const recoveredImage = recoverTx
+    ? await recoverImageField(flags.image as string, parseCompress(flags.compress), recoverTx, publicClient)
+    : null;
+  if (recoveredImage) info(recoveredImage.note);
+  const hotStage = needsImageStaging
+    ? await preflightImageStaging(flags, lane, name, [flags.image as string], explicitSalt, permanentWarnings)
+    : undefined;
 
   if (!serveAfter) step('Trust anchor');
   let factory: Address;
@@ -1065,7 +1165,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
     if (!(await previewFactoryLive(publicClient, factory, 'factory'))) return;
     info(`would reuse canonical factory ${factory}`);
   } else {
-    factory = await ensureFactory(flags.factory, !!flags['bootstrap-factory'], serveAfter);
+    factory = await ensureFactory(flags.factory, !!flags['bootstrap-factory'], serveAfter, requireSponsorship);
   }
 
   // --onchain-uri: resolve tokenURI/contractURI fully on-chain via the canonical renderer
@@ -1104,7 +1204,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
       renderer = (rendererAddress(flags.renderer) as Address) ?? zeroAddress;
       info(renderer === zeroAddress ? 'would deploy the canonical renderer first' : `would use renderer ${renderer}`);
     } else {
-      renderer = await ensureRenderer(flags.renderer);
+      renderer = await ensureRenderer(flags.renderer, requireSponsorship);
     }
     // A first-timer has no idea what a "renderer" is, and the word suggests something that draws
     // pictures. What it actually does is assemble the JSON a marketplace asks for, on-chain, out of
@@ -1196,11 +1296,11 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   // doesn't depend on the clone address) and bake it as a `reader` field below. Ownerless
   // staging tx(s) via the env key; the deploy then references the manifest. Skipped on a
   // dry run (no bytes written) — we note that a real deploy would stage it.
-  let bakedImage: OnChainFieldInput[] | undefined;
-  if (onchainImage) {
+  let bakedImage = recoveredImage?.fields;
+  if (needsImageStaging) {
     step('Stage on-chain image');
     if (dryRun) {
-      info(await previewImageStaging(flags.image as string, parseCompress(flags.compress)));
+      info(await previewImageStaging(flags.image as string, parseCompress(flags.compress), reportPreviewSize));
     } else if (lane !== 'send') {
       // wallet lane: the staging tx(s) are signed by the connecting wallet, so they're deferred
       // into the sign session below (one connect, then approve each step) and baked there.
@@ -1230,15 +1330,10 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
           mimeType: contentTypeFromPath(resolvePath(flags.image as string)),
           contentHash: hashContent(bytes),
         };
+        if (!needsImageStaging) return 1;
         return (contentPlan.plan.mode === 'single' ? 1 : contentPlan.plan.txCount) + 1; // staging tx(s) + the deploy tx
       })()
     : 1;
-  if (dryRun && onchainImage && imageEndsUpOnChain(flags, false)) {
-    warn(
-      `${bold('one-transaction alternative:')} this SVG can be inlined with bare ${bold('--onchain-uri')} instead of staged with ` +
-        `${bold('--onchain-image')} (${approvals} transactions here). Dry-run that form before changing lanes.`,
-    );
-  }
 
   // Mint-on-deploy is the default; --no-mint defers it so you can stand up + warm
   // the resolver at the (known) address first, then `abx mint`. The demo always mints.
@@ -1333,7 +1428,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
     info(`royalty ${royaltyBps / 100}% → ${deployer}${flags['royalty-bps'] ? '' : dim('  (default 5%)')}`);
     info(`royalty cap ${maxRoyaltyBps / 100}%${flags['royalty-cap'] !== undefined ? '' : maxRoyaltyBps > 1000 ? dim('  (auto-raised to fit the royalty)') : dim('  (default 10%)')} ${dim('— reduce-only ceiling; lower later with `abx set-royalty-cap`')}`);
     permanentWarnings.forEach(warn);
-    info(`burnable ${burnable ? `yes ${dim('— holders may burn their own token')}` : `no ${dim('(no token can be destroyed)')}`}`);
+    printBurnablePreview(burnable);
     info(contentNote);
     info(`tokenURI base   ${params.tokenURIBase || dim('(empty — resolves on-chain via the renderer)')}`);
     // Same reasoning as above: this line derives token #0's URL from `predicted`, so it's only an
@@ -1349,16 +1444,26 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
       // DOES stay true: the salt itself, pinned via --salt (or `abx predict`) reproduces this exact
       // address on the real deploy.
       console.log(`\n  ${bold('salt')}  ${g(salt)}`);
-      info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address), or ${bold(`abx predict --salt ${salt} --for ${deployer}`)}.`);
+      info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address), or ${bold(predictOnPreviewChain(flags, salt, deployer))}.`);
       info(`reproduce this exact preview (salt included): ${bold(deployCommandLine(flags, salt))}`);
     }
     // The whole point of the readout: it is the contract. The real deploy writes EXACTLY these
     // values — nothing is added, inferred, or substituted between here and the on-chain tx.
     info(dim('the values above are exactly what a real deploy writes — nothing else is added.'));
+    const targetChainId = resolveChain(CHAIN).id;
+    const prepare = () => prepareDeployOneOfOne({factory, params, salt, chainId: targetChainId, clone: predicted});
     const estimate = await previewImageDeployFees(publicClient, deployer, lane,
-      onchainImage || (onChainUri && (renderer === zeroAddress || (!!flags.image && imageResolvesWithoutServer(flags, false) && !imageEndsUpOnChain(flags, false)))),
-      () => prepareDeployOneOfOne({factory, params, salt, chainId: resolveChain(CHAIN).id, clone: predicted}),
+      needsImageStaging || (onChainUri && (renderer === zeroAddress || (!onchainImage && !!flags.image && imageResolvesWithoutServer(flags, false) && !imageEndsUpOnChain(flags, false)))),
+      prepare,
     );
+    if (needsImageStaging && renderer !== zeroAddress && planImageFile && imageEndsUpOnChain(flags, false)) {
+      // The staged deploy preview omits the artwork bytes. Estimate that transaction as the
+      // fixed cost so the dry run never sends the private SVG to the RPC to price the alternative.
+      const stagedGas = await estimateStagedDeployGas(publicClient, deployer, prepare);
+      if (stagedGas !== null && inlineSvgFitsEstimate(planImageFile.bytes, stagedGas, targetChainId)) {
+        warn(inlineSvgHint(approvals, planImageFile.bytes, stagedGas, targetChainId));
+      }
+    }
     console.log(`\n  ${g('dry run')} ${dim('— nothing sent, no bytes stored. Re-run without --dry-run to deploy.')}\n`);
     // A dry run DOES know the address when --salt pinned it (a pure function of factory+salt); without
     // --salt it's null — reporting the freshly-reserved one would be a real-looking value a script
@@ -1373,9 +1478,9 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
         schemaVersion: DEPLOY_PLAN_SCHEMA_VERSION,
         family: '1of1' satisfies DeployPlanFamily,
         lane,
-        paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+        paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
         sponsorshipBudget: preview!.sponsorshipBudget,
-        transactions: {approvals, legs: onchainImage ? ['onchain-image-staging', 'deploy'] : null},
+        transactions: {approvals, legs: needsImageStaging ? ['onchain-image-staging', 'deploy'] : recoverTx ? ['deploy'] : null},
         // The 1/1 lane's InitParams has no minter/primaryPayee field at all — `null` here means
         // "no concept on this lane", not "unset".
         roles: {signer: deployer, owner: deployer, royaltyReceiver: deployer, primaryPayee: null, minter: null},
@@ -1404,7 +1509,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
   }
 
   // opt-in --confirm: a final y/N before the real send (no-op without --confirm; never blocks scripts)
-  if (!onchainImage) await confirmSend(
+  if (!needsImageStaging) await confirmSend(
     `About to deploy 1/1 "${name}" (${symbol})${flags.image ? ' with your image' : ' (generative demo content)'}; mint: ${noMint ? 'deferred' : 'token #0 at deploy'}; approvals: ${approvals} wallet approval(s); owner+royalty: your wallet @ ${royaltyBps / 100}%.` +
       (transferValidator !== zeroAddress ? ` ERC-721C: enrolled at deploy, permanently (validator ${transferValidator}).` : '') + permanentConfirmText(permanentWarnings),
     flags,
@@ -1439,7 +1544,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
         ? 'on-chain image: reader-backed bytes, self-resolving from chain — no separate hash commitment'
         : 'on-chain content commitment: keccak256 of the served image',
     );
-  } else if (lane === 'sign' && onchainImage) {
+  } else if (lane === 'sign' && needsImageStaging) {
     // wallet lane + on-chain staging: ONE sign session signs every chunk write AND the deploy.
     // The connecting wallet pays for (and is the deployer of) all of it — staging can't precede
     // the connect here, so it happens inside the session, then the deploy bakes in the manifest.
@@ -1477,9 +1582,9 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
     blockNumber = r.blockNumber;
     ok(`deployed ${clone}`);
     info(`tx ${explorerBase()}/tx/${r.txHash}  (block ${blockNumber})`);
-  } else if (lane === 'sponsor' && onchainImage) {
+  } else if (lane === 'sponsor' && needsImageStaging) {
     info(`your ABX creator wallet will stage ${approvals - 1} image transaction(s), then deploy the collection in one authorization session.`);
-    const session = await openSponsoredSession(CHAIN);
+    const session = await openSponsoredSession(CHAIN, {requireSponsorship});
     let r: {txHash: Hex; blockNumber: bigint};
     try {
       if (flags.for && flags.for.toLowerCase() !== session.address.toLowerCase()) {
@@ -1546,7 +1651,7 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
         const {clone: predicted, params, salt} = await buildForDeployer(signer);
         return prepareDeployOneOfOne({factory, params, salt, chainId: resolveChain(CHAIN).id, clone: predicted});
       },
-      {lane, chainKey: CHAIN, yes: !!flags.yes, expectedSigner: flags.for as Address | undefined, port: flags.port ? Number(flags.port) : undefined, signUrlFile: flags['sign-url-file']},
+      {lane, chainKey: CHAIN, requireSponsorship, yes: !!flags.yes, expectedSigner: flags.for as Address | undefined, port: flags.port ? Number(flags.port) : undefined, signUrlFile: flags['sign-url-file']},
     );
     if (!result) {
       console.log(`\n${dim(`  unsigned — broadcast it, then: abx add <clone> --factory ${factory} --from-block <deployBlock>`)}\n`);
@@ -1564,9 +1669,9 @@ export async function cmdDeployBody(flags: Flags, serveAfter: boolean, emit: (p:
       schemaVersion: DEPLOY_PLAN_SCHEMA_VERSION,
       family: '1of1' satisfies DeployPlanFamily,
       lane,
-      paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+      paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
       sponsorshipBudget: null,
-      transactions: {approvals, legs: onchainImage ? ['onchain-image-staging', 'deploy'] : null},
+      transactions: {approvals, legs: needsImageStaging ? ['onchain-image-staging', 'deploy'] : recoverTx ? ['deploy'] : null},
       roles: {signer: deployerAddr ?? null, owner: deployerAddr ?? null, royaltyReceiver: deployerAddr ?? null, primaryPayee: null, minter: null},
       royalty: {bps: royaltyBps, capBps: maxRoyaltyBps, burnable},
       custody: {
@@ -1760,6 +1865,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
   if (editionSize === 1n) info(copiesOneNote('deploy'));
 
   const lane = laneFromFlags(flags);
+  const requireSponsorship = flags['require-sponsorship'] !== undefined;
   if (lane === 'sponsor') assertSponsorConfigured(CHAIN);
   const dryRun = isDryRun(flags);
   const onchainImage = !!flags['onchain-image'];
@@ -1770,12 +1876,16 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
   // every lineage, 721 and edition alike. The wallet lane CAN do it (one session signs the chunk
   // writes and the deploy); this edition path was hot-lane-only purely because it lacked that
   // session branch, which it now has.
-  if (onchainImage && lane === 'unsigned') {
+  const recoverTx = parseRecoverStaging(flags['recover-staging']);
+  if (recoverTx && !flags['onchain-image']) throw new Error('--recover-staging only applies with --onchain-image');
+  const needsImageStaging = !!flags['onchain-image'] && !recoverTx;
+  if (needsImageStaging && lane === 'unsigned') {
     throw new Error(
       'Staging an on-chain image (--onchain-image) needs interactive signing — each chunk tx feeds ' +
         'the next. Use the hot lane (a funded key), --sign (browser wallet), or --sponsor; --unsigned cannot stage content.',
     );
   }
+  if (requireSponsorship && !dryRun) await resolveCreatorDeployer(flags, true);
   const preview = dryRun ? await resolvePreviewDeployer(flags, lane) : null;
   const publicClient = makePublicClient({chainKey: CHAIN});
   await assertChainId(CHAIN, {allowUnreachable: dryRun});
@@ -1801,7 +1911,13 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
 
   if (flags['onchain-image'] && !flags.image) throw new Error('--onchain-image needs --image <path> (the bytes to put on-chain)');
   const explicitSalt = parseSaltFlag(flags.salt);
-  const hotStage = await preflightImageStaging(flags, lane, name, 1, explicitSalt, permanentWarnings);
+  const recoveredImage = recoverTx
+    ? await recoverImageField(flags.image as string, parseCompress(flags.compress), recoverTx, publicClient)
+    : null;
+  if (recoveredImage) info(recoveredImage.note);
+  const hotStage = needsImageStaging
+    ? await preflightImageStaging(flags, lane, name, [flags.image as string], explicitSalt, permanentWarnings)
+    : undefined;
 
   step('Trust anchor');
   let factory: Address;
@@ -1816,7 +1932,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
     if (!(await previewFactoryLive(publicClient, factory, '1/1-edition factory'))) return;
     info(`would reuse canonical 1/1-edition factory ${factory}`);
   } else {
-    factory = await ensureOneOfOneEditionFactory(flags.factory, !!flags['bootstrap-factory']);
+    factory = await ensureOneOfOneEditionFactory(flags.factory, !!flags['bootstrap-factory'], requireSponsorship);
   }
 
   const hasPublicUrl = !!(flags['public-base-url'] || process.env.ABX_PUBLIC_BASE_URL);
@@ -1829,7 +1945,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
       renderer = (rendererAddress(flags.renderer) as Address) ?? zeroAddress;
       info(renderer === zeroAddress ? 'would deploy the canonical renderer first' : `would use renderer ${renderer}`);
     } else {
-      renderer = await ensureRenderer(flags.renderer);
+      renderer = await ensureRenderer(flags.renderer, requireSponsorship);
     }
   }
 
@@ -1856,7 +1972,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
   }
 
   step(`Deploy an edition of "${name}" to ${CHAIN}`);
-  let bakedImage: OnChainFieldInput[] | undefined;
+  let bakedImage = recoveredImage?.fields;
   // On the WALLET lane staging cannot happen here — it has to run inside the sign session, after the
   // connect, so the connecting wallet pays for and owns every chunk write. `stageNow` is the hot-lane
   // (and dry-run) path; the session branch below calls the same helper with a session-backed sender.
@@ -1865,9 +1981,9 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
     bakedImage = fields;
     info(note);
   };
-  if (onchainImage) {
+  if (needsImageStaging) {
     step('Stage on-chain image');
-    if (dryRun) info(await previewImageStaging(flags.image as string, parseCompress(flags.compress)));
+    if (dryRun) info(await previewImageStaging(flags.image as string, parseCompress(flags.compress), reportPreviewSize));
     // lane === 'sign' → staged inside the wallet session further down.
   }
 
@@ -1900,6 +2016,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
           mimeType: contentTypeFromPath(resolvePath(flags.image as string)),
           contentHash: hashContent(bytes),
         };
+        if (!needsImageStaging) return 1;
         return (contentPlan.plan.mode === 'single' ? 1 : contentPlan.plan.txCount) + 1;
       })()
     : 1;
@@ -1968,7 +2085,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
     info(`royalty ${royaltyBps / 100}% → ${deployer}${flags['royalty-bps'] ? '' : dim('  (default 5%)')}`);
     info(`royalty cap ${maxRoyaltyBps / 100}%${flags['royalty-cap'] !== undefined ? '' : maxRoyaltyBps > 1000 ? dim('  (auto-raised to fit the royalty)') : dim('  (default 10%)')} ${dim('— reduce-only ceiling; lower later with `abx set-royalty-cap`')}`);
     permanentWarnings.forEach(warn);
-    info(`burnable ${burnable ? `yes ${dim('— holders may burn their own token')}` : `no ${dim('(no token can be destroyed)')}`}`);
+    printBurnablePreview(burnable);
     info(contentNote);
     info(`tokenURI base   ${params.tokenURIBase || dim('(empty — resolves on-chain via the renderer)')}`);
     info(`contractURI base ${params.contractURIBase || dim('(empty — resolves on-chain via the renderer)')}`);
@@ -1979,11 +2096,12 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
     info(`approvals   ${approvals} wallet approval(s)`); // parity with the 721 twin — TX signatures only
     if (!explicitSalt) {
       console.log(`\n  ${bold('salt')}  ${g(salt)}`);
-      info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address), or ${bold(`abx predict --salt ${salt} --for ${deployer} --copies ${flags.copies}`)}.`);
+      info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address), or ${bold(predictOnPreviewChain(flags, salt, deployer))}.`);
+      info(`reproduce this exact preview (salt included): ${bold(deployCommandLine(flags, salt))}`);
     }
     info(dim('the values above are exactly what a real deploy writes — nothing else is added.'));
     const estimate = await previewImageDeployFees(publicClient, deployer, lane,
-      onchainImage || (onChainUri && (renderer === zeroAddress || (!!flags.image && imageResolvesWithoutServer(flags, false) && !imageEndsUpOnChain(flags, false)))),
+      needsImageStaging || (onChainUri && (renderer === zeroAddress || (!onchainImage && !!flags.image && imageResolvesWithoutServer(flags, false) && !imageEndsUpOnChain(flags, false)))),
       () => prepareDeployOneOfOneEdition({factory, params, salt, chainId: resolveChain(CHAIN).id, clone: predicted}),
     );
     console.log(`\n  ${g('dry run')} ${dim('— nothing sent, no bytes stored. Re-run without --dry-run to deploy.')}\n`);
@@ -1993,9 +2111,9 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
         schemaVersion: DEPLOY_PLAN_SCHEMA_VERSION,
         family: '1of1-edition' satisfies DeployPlanFamily,
         lane,
-        paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+        paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
         sponsorshipBudget: preview!.sponsorshipBudget,
-        transactions: {approvals, legs: onchainImage ? ['onchain-image-staging', 'deploy'] : null},
+        transactions: {approvals, legs: needsImageStaging ? ['onchain-image-staging', 'deploy'] : recoverTx ? ['deploy'] : null},
         roles: {
           signer: deployer, owner: deployer, royaltyReceiver: deployer,
           primaryPayee: primaryPayee !== zeroAddress ? primaryPayee : null,
@@ -2022,7 +2140,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
     return;
   }
 
-  if (!onchainImage) await confirmSend(
+  if (!needsImageStaging) await confirmSend(
     `About to deploy an edition of "${name}" (${symbol}) — ${editionSize === 0n ? 'open' : editionSize.toString()} copies${flags.image ? ' with your image' : ' (generative demo content)'}; mint: ${mintAmount > 0n ? `${mintAmount} at deploy` : 'deferred'}; approvals: ${approvals} wallet approval(s); owner+royalty: your wallet @ ${royaltyBps / 100}%.` +
       (transferValidator !== zeroAddress ? ` ERC-1155C: enrolled at deploy, permanently (validator ${transferValidator}).` : '') + permanentConfirmText(permanentWarnings),
     flags,
@@ -2045,7 +2163,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
     blockNumber = r.blockNumber;
     ok(`deployed ${clone}`);
     info(`tx ${explorerBase()}/tx/${r.txHash}  (block ${blockNumber})`);
-  } else if (lane === 'sign' && onchainImage) {
+  } else if (lane === 'sign' && needsImageStaging) {
     // Wallet lane + on-chain staging: ONE sign session signs every chunk write AND the deploy, so the
     // connecting wallet pays for and owns all of it. Staging can't precede the connect, so it runs
     // inside the session and the deploy then bakes in the resulting manifest field.
@@ -2076,9 +2194,9 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
     blockNumber = r.blockNumber;
     ok(`deployed ${clone}`);
     info(`tx ${explorerBase()}/tx/${r.txHash}  (block ${blockNumber})`);
-  } else if (lane === 'sponsor' && onchainImage) {
+  } else if (lane === 'sponsor' && needsImageStaging) {
     info(`your ABX creator wallet will stage ${approvals - 1} image transaction(s), then deploy the edition in one authorization session.`);
-    const session = await openSponsoredSession(CHAIN);
+    const session = await openSponsoredSession(CHAIN, {requireSponsorship});
     let r: {txHash: Hex; blockNumber: bigint};
     try {
       if (flags.for && flags.for.toLowerCase() !== session.address.toLowerCase()) {
@@ -2108,7 +2226,7 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
         const {clone: predicted, params, salt} = await buildForDeployer(signer);
         return prepareDeployOneOfOneEdition({factory, params, salt, chainId: resolveChain(CHAIN).id, clone: predicted});
       },
-      {lane, chainKey: CHAIN, yes: !!flags.yes, expectedSigner: flags.for as Address | undefined, port: flags.port ? Number(flags.port) : undefined, signUrlFile: flags['sign-url-file']},
+      {lane, chainKey: CHAIN, requireSponsorship, yes: !!flags.yes, expectedSigner: flags.for as Address | undefined, port: flags.port ? Number(flags.port) : undefined, signUrlFile: flags['sign-url-file']},
     );
     if (!result) {
       console.log(`\n${dim(`  unsigned — broadcast it, then: abx add <clone> --factory ${factory} --from-block <deployBlock>`)}\n`);
@@ -2124,9 +2242,9 @@ export async function cmdDeployOneOfOneEditionBody(flags: Flags, emit: (p: Recor
       schemaVersion: DEPLOY_PLAN_SCHEMA_VERSION,
       family: '1of1-edition' satisfies DeployPlanFamily,
       lane,
-      paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+      paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
       sponsorshipBudget: null,
-      transactions: {approvals, legs: onchainImage ? ['onchain-image-staging', 'deploy'] : null},
+      transactions: {approvals, legs: needsImageStaging ? ['onchain-image-staging', 'deploy'] : recoverTx ? ['deploy'] : null},
       roles: {
         signer: deployerAddr ?? null, owner: deployerAddr ?? null, royaltyReceiver: deployerAddr ?? null,
         primaryPayee: primaryPayee !== zeroAddress ? primaryPayee : null,
@@ -2259,8 +2377,10 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
   const slots = files.slice(0, count);
 
   const lane = laneFromFlags(flags);
+  const requireSponsorship = flags['require-sponsorship'] !== undefined;
   if (lane === 'sponsor') assertSponsorConfigured(CHAIN);
   const dryRun = isDryRun(flags);
+  if (requireSponsorship && !dryRun) await resolveCreatorDeployer(flags, true);
   const preview = dryRun ? await resolvePreviewDeployer(flags, lane) : null;
   assertRealIdentity(flags, {name, symbol, dryRun});
   const publicClient = makePublicClient({chainKey: CHAIN});
@@ -2317,7 +2437,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
   const explicitSalt = parseSaltFlag(flags.salt);
   const hasPublicUrl = !!(flags['public-base-url'] || process.env.ABX_PUBLIC_BASE_URL);
 
-  const hotStage = await preflightImageStaging(flags, lane, name, count, explicitSalt, permanentWarnings);
+  const hotStage = await preflightImageStaging(flags, lane, name, slots.map((slot) => joinPath(dirPath, slot)), explicitSalt, permanentWarnings);
 
   step('Trust anchor');
   let factory: Address;
@@ -2332,13 +2452,13 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
     if (!(await previewFactoryLive(publicClient, factory, 'Series factory'))) return;
     info(`would reuse canonical Series factory ${factory}`);
   } else {
-    factory = await ensureSeriesFactory(flags.factory, !!flags['bootstrap-factory']);
+    factory = await ensureSeriesFactory(flags.factory, !!flags['bootstrap-factory'], requireSponsorship);
   }
 
   let renderer: Address = zeroAddress;
   if (onChainUri) {
     step('On-chain renderer');
-    renderer = dryRun ? ((rendererAddress(flags.renderer) as Address) ?? zeroAddress) : await ensureRenderer(flags.renderer);
+    renderer = dryRun ? ((rendererAddress(flags.renderer) as Address) ?? zeroAddress) : await ensureRenderer(flags.renderer, requireSponsorship);
     // Say WHICH renderer, like the 1/1 lane does. Both series lanes printed the step header with
     // nothing under it, while the skill's confirm-readout template implies an address is quotable
     // there — so an agent relaying the readout had a blank line to explain.
@@ -2583,7 +2703,8 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
     // DIFFERENT one, so only print the address when --salt pinned it (see the block after the
     // readout for the no-salt case).
     if (explicitSalt) info(`deterministic address: ${predicted}`);
-    info(`name "${name}" · symbol ${symbol} · size ${count} · royalty ${royaltyBps / 100}% · cap ${maxRoyaltyBps / 100}%${burnable ? ' · burnable' : ''}`);
+    info(`name "${name}" · symbol ${symbol} · size ${count} · royalty ${royaltyBps / 100}% · cap ${maxRoyaltyBps / 100}%`);
+    printBurnablePreview(burnable);
     permanentWarnings.forEach(warn);
     authorshipReadout(flags).forEach((line) => info(line));
     info(`mint: ${mintCount > 0 ? `${mintCount} token(s) in order → ${deployer} at deploy` : 'deferred (mint later / external minter)'}`);
@@ -2615,7 +2736,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
     }
     if (onchainImage) {
       for (const {tokenId, name: fname, path} of tokenPaths) {
-        info(`token ${tokenId} ← ${fname}: ${await previewImageStaging(path, compress)}`);
+        info(`token ${tokenId} ← ${fname}: ${await previewImageStaging(path, compress, reportPreviewSize)}`);
       }
     }
     info(`approvals   ${approvals} wallet approval(s)`); // TX signatures only
@@ -2627,7 +2748,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
     // above), so print the salt itself, prominently, plus how to pin it.
     if (!explicitSalt) {
       console.log(`\n  ${bold('salt')}  ${g(salt)}`);
-      info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address), or ${bold(`abx predict --dir ${flags.dir} --salt ${salt} --for ${deployer}`)}.`);
+      info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address), or ${bold(predictOnPreviewChain(flags, salt, deployer))}.`);
       info(`reproduce this exact preview (salt included): ${bold(deploySeriesCommandLine(flags, salt))}`);
     }
     const estimate = await previewImageDeployFees(publicClient, deployer, lane,
@@ -2643,7 +2764,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
         schemaVersion: DEPLOY_PLAN_SCHEMA_VERSION,
         family: 'series' satisfies DeployPlanFamily,
         lane,
-        paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+        paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
         sponsorshipBudget: preview!.sponsorshipBudget,
         // A staged on-chain collection is many chunk-write txs, one per file — that per-token detail
         // is printed above (`previewImageStaging`), not re-derived here; `legs` just names the shape.
@@ -2721,7 +2842,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
     ok(`deployed ${clone}`);
   } else if (lane === 'sponsor' && onchainImage) {
     info(`your ABX creator wallet will stage ${approvals - 1} image transaction(s), then deploy the series in one authorization session.`);
-    const session = await openSponsoredSession(CHAIN);
+    const session = await openSponsoredSession(CHAIN, {requireSponsorship});
     try {
       if (flags.for && flags.for.toLowerCase() !== session.address.toLowerCase()) {
         throw new Error(`The ABX creator wallet ${session.address} is not the required signer ${flags.for}.`);
@@ -2777,7 +2898,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
         const {clone: predicted, params, salt} = await buildForDeployer(signer);
         return prepareDeploySeries({factory, params, salt, chainId: resolveChain(CHAIN).id, clone: predicted});
       },
-      {lane, chainKey: CHAIN, yes: !!flags.yes, expectedSigner: flags.for as Address | undefined, port: flags.port ? Number(flags.port) : undefined, signUrlFile: flags['sign-url-file']},
+      {lane, chainKey: CHAIN, requireSponsorship, yes: !!flags.yes, expectedSigner: flags.for as Address | undefined, port: flags.port ? Number(flags.port) : undefined, signUrlFile: flags['sign-url-file']},
     );
     if (!result) {
       console.log(`\n${dim(`  unsigned — broadcast it, then: abx add <clone> --factory ${factory} --from-block <deployBlock>`)}\n`);
@@ -2801,7 +2922,7 @@ export async function cmdDeploySeriesBody(flags: Flags, emit: (p: Record<string,
       schemaVersion: DEPLOY_PLAN_SCHEMA_VERSION,
       family: 'series' satisfies DeployPlanFamily,
       lane,
-      paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+      paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
       sponsorshipBudget: null,
       transactions: {approvals, legs: onchainImage ? ['onchain-image-staging (per token)', 'deploy'] : null},
       roles: {
@@ -2950,8 +3071,10 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
   const slots = files.slice(0, count);
 
   const lane = laneFromFlags(flags);
+  const requireSponsorship = flags['require-sponsorship'] !== undefined;
   if (lane === 'sponsor') assertSponsorConfigured(CHAIN);
   const dryRun = isDryRun(flags);
+  if (requireSponsorship && !dryRun) await resolveCreatorDeployer(flags, true);
   const preview = dryRun ? await resolvePreviewDeployer(flags, lane) : null;
   assertRealIdentity(flags, {name, symbol, dryRun});
   const onchainImage = !!flags['onchain-image'];
@@ -2997,7 +3120,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
   const explicitSalt = parseSaltFlag(flags.salt);
   const hasPublicUrl = !!(flags['public-base-url'] || process.env.ABX_PUBLIC_BASE_URL);
 
-  const hotStage = await preflightImageStaging(flags, lane, name, count, explicitSalt, permanentWarnings);
+  const hotStage = await preflightImageStaging(flags, lane, name, slots.map((slot) => joinPath(dirPath, slot)), explicitSalt, permanentWarnings);
 
   step('Trust anchor');
   let factory: Address;
@@ -3012,13 +3135,13 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
     if (!(await previewFactoryLive(publicClient, factory, 'edition factory'))) return;
     info(`would reuse canonical edition factory ${factory}`);
   } else {
-    factory = await ensureEditionFactory(flags.factory, !!flags['bootstrap-factory']);
+    factory = await ensureEditionFactory(flags.factory, !!flags['bootstrap-factory'], requireSponsorship);
   }
 
   let renderer: Address = zeroAddress;
   if (onChainUri) {
     step('On-chain renderer');
-    renderer = dryRun ? ((rendererAddress(flags.renderer) as Address) ?? zeroAddress) : await ensureRenderer(flags.renderer);
+    renderer = dryRun ? ((rendererAddress(flags.renderer) as Address) ?? zeroAddress) : await ensureRenderer(flags.renderer, requireSponsorship);
     // Say WHICH renderer, like the 1/1 lane does. Both series lanes printed the step header with
     // nothing under it, while the skill's confirm-readout template implies an address is quotable
     // there — so an agent relaying the readout had a blank line to explain.
@@ -3061,7 +3184,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
   // refused once `buildFields` reached the first real staging call — i.e. after the chunk store was
   // already deployed. Same per-id predicate either way (`guardOnChainSize` runs again during staging).
   if (onchainImage && dryRun) {
-    for (const {name, path} of tokenPaths) await guardOnChainSize(statSync(path).size, name);
+    for (const {name, path} of tokenPaths) await guardOnChainSize(statSync(path).size, name, undefined, reportPreviewSize);
   }
   // Say WHICH backend holds the bytes, exactly as the 1/1 lane does. Both Series lanes resolved a
   // backend and never named it, so a creator asking for "images on IPFS" had no way to confirm from
@@ -3260,7 +3383,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
     info(`royalty ${royaltyBps / 100}% → ${deployer}${flags['royalty-bps'] ? '' : dim('  (default 5%)')}`);
     info(`royalty cap ${maxRoyaltyBps / 100}%${flags['royalty-cap'] !== undefined ? '' : maxRoyaltyBps > 1000 ? dim('  (auto-raised to fit the royalty)') : dim('  (default 10%)')} ${dim('— reduce-only ceiling; lower later with `abx set-royalty-cap`')}`);
     permanentWarnings.forEach(warn);
-    info(`burnable ${burnable ? `yes ${dim('— holders may burn their own token')}` : `no ${dim('(no token can be destroyed)')}`}`);
+    printBurnablePreview(burnable);
     info(`tokenURI base   ${params.tokenURIBase || dim('(empty — resolves on-chain via the renderer)')}`);
     info(`mint: ${effectiveMintCount > 0 ? `${effectiveMintCount} id(s) × ${mintAmount} cop${mintAmount === 1n ? 'y' : 'ies'} → ${deployer} at deploy` : 'deferred'}`);
     if (minter !== zeroAddress) info(`minter  ${minter}`);
@@ -3272,6 +3395,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
     if (!explicitSalt) {
       console.log(`\n  ${bold('salt')}  ${g(salt)}`);
       info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address).`);
+      info(`reproduce this exact preview (salt included): ${bold(deploySeriesCommandLine(flags, salt))}`);
     }
     const estimate = await previewImageDeployFees(publicClient, deployer, lane,
       onchainImage || offchainImageOnchainJson || (onChainUri && renderer === zeroAddress),
@@ -3284,7 +3408,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
         schemaVersion: DEPLOY_PLAN_SCHEMA_VERSION,
         family: 'series-edition' satisfies DeployPlanFamily,
         lane,
-        paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+        paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
         sponsorshipBudget: preview!.sponsorshipBudget,
         transactions: {approvals, legs: onchainImage ? ['onchain-image-staging (per id)', 'deploy'] : null},
         roles: {
@@ -3365,7 +3489,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
     info(`tx ${explorerBase()}/tx/${r.txHash}  (block ${blockNumber})`);
   } else if (lane === 'sponsor' && onchainImage) {
     info(`your ABX creator wallet will stage ${approvals - 1} image transaction(s), then deploy the edition series in one authorization session.`);
-    const session = await openSponsoredSession(CHAIN);
+    const session = await openSponsoredSession(CHAIN, {requireSponsorship});
     let r: {txHash: Hex; blockNumber: bigint};
     try {
       if (flags.for && flags.for.toLowerCase() !== session.address.toLowerCase()) {
@@ -3393,7 +3517,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
         const {clone: predicted, params, salt} = await buildForDeployer(signer);
         return prepareDeployEditionImage({factory, params, salt, chainId: resolveChain(CHAIN).id, clone: predicted});
       },
-      {lane, chainKey: CHAIN, yes: !!flags.yes, expectedSigner: flags.for as Address | undefined, port: flags.port ? Number(flags.port) : undefined, signUrlFile: flags['sign-url-file']},
+      {lane, chainKey: CHAIN, requireSponsorship, yes: !!flags.yes, expectedSigner: flags.for as Address | undefined, port: flags.port ? Number(flags.port) : undefined, signUrlFile: flags['sign-url-file']},
     );
     if (!result) {
       console.log(`\n${dim(`  unsigned — broadcast it, then: abx add <clone> --factory ${factory} --from-block <deployBlock>`)}\n`);
@@ -3409,7 +3533,7 @@ export async function cmdDeployEditionImageBody(flags: Flags, emit: (p: Record<s
       schemaVersion: DEPLOY_PLAN_SCHEMA_VERSION,
       family: 'series-edition' satisfies DeployPlanFamily,
       lane,
-      paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+      paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
       sponsorshipBudget: null,
       transactions: {approvals, legs: onchainImage ? ['onchain-image-staging (per id)', 'deploy'] : null},
       roles: {
@@ -3701,7 +3825,7 @@ export const DEPLOY_CODE_FLAGS = new Set([
   // storage (directory mode) — mirrors storageOverrides()
   'backend', 'endpoint', 'bucket', 'region', 'prefix', 'public-base', 'gateway', 'mode', 'api-url', 'upload-url', 'provider', 'storage-signer',
   // signing lane + safety + trust anchor ('send' = the default lane, stated explicitly; see SHARED_DEPLOY_FLAGS)
-  'send', 'sign', 'sponsor', 'embedded', 'unsigned', 'for', 'salt', 'factory', 'bootstrap-factory', 'sign-url-file',
+  'send', 'sign', 'sponsor', 'embedded', 'require-sponsorship', 'unsigned', 'for', 'salt', 'factory', 'bootstrap-factory', 'sign-url-file',
   // preview / confirm
   'dry-run', 'confirm', 'yes',
   'json', // the deployed address as data, narration to stderr
@@ -3728,14 +3852,14 @@ export const SHARED_DEPLOY_FLAGS = [
   // ignored — the guard firing on the tool's own documentation. Explicit is also better than bare for
   // a script or an agent: the lane that signs and sends is worth stating out loud.
   'send',
-  'sign', 'sponsor', 'embedded', 'unsigned', 'for', 'sign-url-file', 'dry-run', 'confirm', 'yes', 'salt', 'factory', 'bootstrap-factory', 'port', 'renderer', 'public-base-url',
+  'sign', 'sponsor', 'embedded', 'require-sponsorship', 'unsigned', 'for', 'sign-url-file', 'dry-run', 'confirm', 'yes', 'salt', 'factory', 'bootstrap-factory', 'port', 'renderer', 'public-base-url',
   '721c', // opt-in ERC-721C enrollment (recommended | 0x…) — every deploy path takes it
   'json', // the deployed address as data, narration to stderr — every deploy path takes it
 ];
 // A 1/1 `abx deploy` accepts these (see `abx help deploy`). Anything else warns (typo'd/unsupported).
 export const DEPLOY_FLAGS = new Set<string>([
   'image', 'name', 'symbol', 'type', 'description', 'description-onchain', 'external-url', 'traits', 'traits-onchain', 'attributes',
-  'onchain-uri', 'onchain-image', 'compress', 'royalty-bps', 'royalty-cap', 'burnable', 'no-mint',
+  'onchain-uri', 'onchain-image', 'recover-staging', 'compress', 'royalty-bps', 'royalty-cap', 'burnable', 'no-mint',
   ...AUTHORSHIP_DEPLOY_FIELDS.map(([flag]) => flag),
   ...SHARED_DEPLOY_FLAGS,
 ]);
@@ -4086,8 +4210,10 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
   }
 
   const lane = laneFromFlags(flags);
+  const requireSponsorship = flags['require-sponsorship'] !== undefined;
   if (lane === 'sponsor') assertSponsorConfigured(CHAIN);
   const dryRun = isDryRun(flags);
+  if (requireSponsorship && !dryRun && !isResume) await resolveCreatorDeployer(flags, true);
   const name = flags.name ?? 'ABX Code';
   const symbol = flags.symbol ?? 'ABXC';
   assertRealIdentity(flags, {name, symbol, dryRun});
@@ -4172,7 +4298,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     factory = existing as Address;
     info(`would reuse canonical SeriesCode factory ${factory}`);
   } else {
-    factory = await ensureSeriesCodeFactory(publicClient, flags.factory as string | undefined, !!flags['bootstrap-factory']);
+    factory = await ensureSeriesCodeFactory(publicClient, flags.factory as string | undefined, !!flags['bootstrap-factory'], requireSponsorship);
   }
   const seedSource = await resolveSeedSourceFlag(flags, publicClient, dryRun, chainId);
 
@@ -4219,7 +4345,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
           : `would resolve tokenURI/contractURI ON-CHAIN via the renderer ${metadataRenderer}`,
       );
     } else {
-      metadataRenderer = await ensureRenderer(flags.renderer);
+      metadataRenderer = await ensureRenderer(flags.renderer, requireSponsorship);
       info(`tokenURI/contractURI resolve ON-CHAIN via the renderer ${metadataRenderer} — no resolver in the token's graph.`);
     }
     if (!hasPublicUrl) info('off-chain fallback pointer left empty (the renderer is authoritative); set --public-base-url to bake one anyway.');
@@ -4721,7 +4847,8 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     if (deployer) info(`deployer ${deployer}`);
     else info(`deployer: ${dim('not set')} — pass ${bold('--for 0x..')} (or set a signing key) to preview the exact deterministic address; the plan below is otherwise deployer-independent.`);
     if (shownAddr) info(`deterministic address: ${shownAddr}`);
-    info(`name "${name}" · symbol ${symbol} · max ${max}${maxProvided ? '' : ' ⚠ default — set --max N'} · royalty ${royaltyBps / 100}%${royaltyProvided ? '' : ' ⚠ default — set --royalty-bps N'} · cap ${maxRoyaltyBps / 100}%${burnable ? ' · burnable' : ''}`);
+    info(`name "${name}" · symbol ${symbol} · max ${max}${maxProvided ? '' : ' ⚠ default — set --max N'} · royalty ${royaltyBps / 100}%${royaltyProvided ? '' : ' ⚠ default — set --royalty-bps N'} · cap ${maxRoyaltyBps / 100}%`);
+    printBurnablePreview(burnable);
     permanentWarnings.forEach(warn);
     if (!flags.description) warn(`no --description — the on-chain metadata ships with no description (the one creators most often forget). Add --description "…" or deploy bare.`);
     info(`content: ${contentSummary}`);
@@ -4919,9 +5046,8 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
       // reproduces this exact address on the real deploy. `salt` is non-null here — it's only ever
       // null when `deployer` is (see its ternary above), which this branch already checked.
       const pinnedSalt = salt as Hex;
-      const predictContent = flags.script ? `--script ${flags.script}` : flags['code-dir'] ? `--code-dir ${flags['code-dir']}` : flags['image-renderer'] ? `--image-renderer ${flags['image-renderer']}` : '';
       console.log(`\n  ${bold('salt')}  ${g(pinnedSalt)}`);
-      info(`address: pinned by salt — re-run with ${bold(`--salt ${pinnedSalt}`)} (same address), or ${bold(`abx predict ${predictContent ? `${predictContent} ` : ''}--salt ${pinnedSalt} --for ${deployer}`)}.`);
+      info(`address: pinned by salt — re-run with ${bold(`--salt ${pinnedSalt}`)} (same address), or ${bold(predictOnPreviewChain(flags, pinnedSalt, deployer))}.`);
       info(`reproduce this exact preview (salt included): ${bold(deployCodeCommandLine(flags, pinnedSalt))}`);
     } else if (!deployer) {
       info(`pass ${bold('--for 0x..')} to see the exact deterministic address + a pinned-salt re-run command.`);
@@ -4935,11 +5061,8 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
       plan: {
         schemaVersion: DEPLOY_PLAN_SCHEMA_VERSION,
         family: 'code' satisfies DeployPlanFamily,
-        // `lane` (the hoisted const) isn't declared until AFTER this early-return block — reading it
-        // here would hit its temporal dead zone. `laneFromFlags` is pure (flags only), so call it
-        // directly; the sent-side emit, below `const lane = …`, uses the hoisted binding instead.
-        lane: laneFromFlags(flags),
-        paymentPolicy: laneFromFlags(flags) === 'sponsor' ? 'prefer-self-payment' : null,
+        lane,
+        paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
         sponsorshipBudget,
         transactions: {approvals, legs: planSetupLegs},
         roles: {
@@ -5124,7 +5247,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
       schemaVersion: DEPLOY_PLAN_SCHEMA_VERSION,
       family: isEdition ? 'code-edition' : 'code',
       lane,
-      paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+      paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
       sponsorshipBudget: null,
       roles: {signer: owner, owner, royaltyReceiver: null, primaryPayee: null, minter: null},
       royalty: null,
@@ -5144,6 +5267,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
       dependencies: {count: deps.length, registry: depRegistry ?? null},
     };
     if (!plan.calls.length) {
+      if (requireSponsorship) info('Who pays: sponsorship required for every transaction.');
       ok(`nothing missing — this contract's setup is already complete. ${dim('Confirm with `abx verify ' + target + '`.')}`);
       emit(jsonSafe({
         command: 'deploy-code', kind: isEdition ? 'edition-code' : 'code', resumed: target, chain: CHAIN, chainId: resolveChain(CHAIN).id, sent: false, complete: true, sentLegs: 0,
@@ -5157,6 +5281,9 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
       console.log('');
       return;
     }
+    const requiredSponsorship = requireSponsorship
+      ? await resolveCreatorDeployer({...flags, for: owner}, !dryRun)
+      : null;
     // Reconstruct `plan.calls` (one flat, ORDERED array) back into the four leg groups it was built
     // from — chunks, schemas, deps, uri, in that exact order (resume.ts's `planCoreLegs` guarantees
     // it; see its module doc) — using the counts `plan.sending` already reports, so this can't drift
@@ -5229,11 +5356,12 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     // `runWrite`'s preview always printed) — called once per gas-bounded batch, in order.
     if (isDryRun(flags)) {
       // A resume reads the owner from chain. An optional account reading may only apply to that owner.
-      let sponsorshipBudget: DeployPlan['sponsorshipBudget'] = null;
-      if (lane === 'sponsor') {
+      let sponsorshipBudget = requiredSponsorship?.sponsorshipBudget ?? null;
+      if (lane === 'sponsor' && !requireSponsorship) {
         const account = await sponsoredPreviewAccount(CHAIN).catch(() => undefined);
         if (account?.wallet.address.toLowerCase() === owner.toLowerCase()) {
           const budget = deploySponsorship(resumeChainId, account);
+          info(deployPaymentSummary(resumeChainId, account, requireSponsorship));
           printDeploySponsorship(budget);
           sponsorshipBudget = budget ?? null;
         }
@@ -5251,7 +5379,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     }
     let lastResult: SignResult | null = null;
     for (const tx of setupTxs) {
-      const result = await gatedSend(() => tx, flags, {chainKey: CHAIN, expectedSigner: owner});
+      const result = await gatedSend(() => tx, flags, {chainKey: CHAIN, expectedSigner: owner, requireSponsorship});
       if (result) {
         ok(`${tx.summary}`);
         lastResult = result;
@@ -5365,7 +5493,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
       session.close();
     }
   } else if (lane === 'sponsor') {
-    const session = await openSponsoredSession(CHAIN);
+    const session = await openSponsoredSession(CHAIN, {requireSponsorship});
     try {
       if (flags.for && String(flags.for).toLowerCase() !== session.address.toLowerCase()) {
         throw new Error(`The ABX creator wallet ${session.address} is not the required signer ${flags.for}.`);
@@ -5431,7 +5559,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
         schemaVersion: DEPLOY_PLAN_SCHEMA_VERSION,
         family: 'code' satisfies DeployPlanFamily,
         lane,
-        paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+        paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
         sponsorshipBudget: null,
         transactions: {approvals, legs: planSetupLegs},
         roles: {
@@ -5551,7 +5679,7 @@ export const DEPLOY_CODE_EDITION_FLAGS = new Set<string>([
   'max', 'mint-count', 'mint-all', 'no-mint', 'mint-amount', 'unpaused', 'minter', 'primary-payee', 'royalty-bps', 'royalty-cap', 'burnable', '721c',
   'schema', 'no-seed', 'seed-source',
   'public-base-url', 'onchain-uri', 'generator', 'renderer', 'port',
-  'send', 'sign', 'sponsor', 'embedded', 'unsigned', 'for', 'salt', 'factory', 'bootstrap-factory', 'sign-url-file',
+  'send', 'sign', 'sponsor', 'embedded', 'require-sponsorship', 'unsigned', 'for', 'salt', 'factory', 'bootstrap-factory', 'sign-url-file',
   'dry-run', 'confirm', 'yes', 'json', 'copies',
   // storage (directory mode + --image-base's off-chain still) — mirrors storageOverrides(), same
   // allowlist entries as the 721 twin's DEPLOY_CODE_FLAGS.
@@ -5621,8 +5749,10 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
   }
 
   const lane = laneFromFlags(flags);
+  const requireSponsorship = flags['require-sponsorship'] !== undefined;
   if (lane === 'sponsor') assertSponsorConfigured(CHAIN);
   const dryRun = isDryRun(flags);
+  if (requireSponsorship && !dryRun) await resolveCreatorDeployer(flags, true);
   const name = flags.name ?? 'ABX Edition Code';
   const symbol = flags.symbol ?? 'ABXEC';
   assertRealIdentity(flags, {name, symbol, dryRun});
@@ -5699,7 +5829,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
     factory = existing;
     info(`would reuse canonical EditionCode factory ${factory}`);
   } else {
-    factory = await ensureEditionCodeFactory(publicClient, flags.factory as string | undefined, !!flags['bootstrap-factory']);
+    factory = await ensureEditionCodeFactory(publicClient, flags.factory as string | undefined, !!flags['bootstrap-factory'], requireSponsorship);
   }
   const seedSource = await resolveSeedSourceFlag(flags, publicClient, dryRun, chainId);
 
@@ -5727,7 +5857,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
     } else {
       info('renderer-only — no program, so no animation_url; the Solidity renderer(s) ARE the work');
     }
-    metadataRenderer = dryRun ? ((rendererAddress(flags.renderer) as Address | null) ?? zeroAddress) : await ensureRenderer(flags.renderer);
+    metadataRenderer = dryRun ? ((rendererAddress(flags.renderer) as Address | null) ?? zeroAddress) : await ensureRenderer(flags.renderer, requireSponsorship);
     info(
       metadataRenderer === zeroAddress
         ? 'would deploy the canonical metadata renderer first, then set the URI renderers to it in the setup multicall'
@@ -6015,7 +6145,8 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
     if (deployer) info(`deployer ${deployer}`);
     else info(`deployer: ${dim('not set')} — pass ${bold('--for 0x..')} to preview the exact deterministic address.`);
     if (shownAddr) info(`deterministic address: ${shownAddr}`);
-    info(`name "${name}" · symbol ${symbol} · max ${max} id(s) · royalty ${royaltyBps / 100}% · cap ${maxRoyaltyBps / 100}%${burnable ? ' · burnable' : ''}`);
+    info(`name "${name}" · symbol ${symbol} · max ${max} id(s) · royalty ${royaltyBps / 100}% · cap ${maxRoyaltyBps / 100}%`);
+    printBurnablePreview(burnable);
     permanentWarnings.forEach(warn);
     info(`content: ${contentSummary}`);
     printSeedSourcePlan(seedSource, chainId);
@@ -6037,6 +6168,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
     if (!explicitSalt && deployer) {
       console.log(`\n  ${bold('salt')}  ${g(salt!)}`);
       info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address).`);
+      info(`reproduce this exact preview (salt included): ${bold(deployCodeCommandLine(flags, salt!))}`);
     }
     console.log(`\n  ${g('dry run')} ${dim('— nothing sent.')}\n`);
     emit(jsonSafe({
@@ -6045,7 +6177,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
         schemaVersion: DEPLOY_PLAN_SCHEMA_VERSION,
         family: 'code-edition' satisfies DeployPlanFamily,
         lane,
-        paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+        paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
         sponsorshipBudget,
         transactions: {approvals, legs: planSetupLegs},
         roles: {
@@ -6124,7 +6256,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
       session.close();
     }
   } else if (lane === 'sponsor') {
-    const session = await openSponsoredSession(CHAIN);
+    const session = await openSponsoredSession(CHAIN, {requireSponsorship});
     try {
       if (flags.for && String(flags.for).toLowerCase() !== session.address.toLowerCase()) {
         throw new Error(`The ABX creator wallet ${session.address} is not the required signer ${flags.for}.`);
@@ -6164,7 +6296,7 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
       schemaVersion: DEPLOY_PLAN_SCHEMA_VERSION,
       family: 'code-edition' satisfies DeployPlanFamily,
       lane,
-      paymentPolicy: lane === 'sponsor' ? 'prefer-self-payment' : null,
+      paymentPolicy: deployPaymentPolicy(lane, requireSponsorship),
       sponsorshipBudget: null,
       transactions: {approvals, legs: planSetupLegs},
       roles: {
@@ -6229,6 +6361,11 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
   if (dirUpload?.backend.id === 'arweave') {
     console.log(`\n  ${c.orange}⚠${c.reset} ${bold('Arweave upload propagates with a delay.')} ${dim('Turbo settles the bundle over minutes (sometimes longer); until then the gateway 404s, so the live view and a render will fail. A render run now correctly reports the content is not servable yet and stores NOTHING (not a garbage 404 thumbnail) — this is expected. Re-run the render once the content is live (the effects service will pick it up on its next sweep).')}`);
   }
+}
+
+function printBurnablePreview(burnable: boolean): void {
+  const detail = burnable ? 'permanent, holders can burn their own tokens' : 'permanent, enable with --burnable';
+  info(`burnable ${burnable ? 'yes' : 'no'} ${dim(`(${detail})`)}`);
 }
 
 /**
@@ -6383,7 +6520,7 @@ export async function resolveSeedSourceFlag(
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   let seedSource: Address;
   if (same(requested, canonical)) {
-    seedSource = dryRun ? ((resolveSeedSource(chainId) as Address | undefined) ?? zeroAddress) : await ensureSeedSource(publicClient);
+    seedSource = dryRun ? ((resolveSeedSource(chainId) as Address | undefined) ?? zeroAddress) : await ensureSeedSource(publicClient, flags['require-sponsorship'] !== undefined);
   } else {
     seedSource = requested;
   }
