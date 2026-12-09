@@ -469,6 +469,9 @@ export async function sendCreatorOperation(
   }
 
   async function prepare(terms: CreatorOperationTerms) {
+    if (requireSponsorship && terms.paymentMode !== 'sponsored') {
+      throw new Error('The saved operation uses self-payment. This command requires sponsorship. Nothing was signed.');
+    }
     assertCreatorFeeCeiling(terms, sendOptions.feeCeiling);
     const prepared = await api.prepare({
       operationId: terms.operationId, gasLimit: terms.gasLimit,

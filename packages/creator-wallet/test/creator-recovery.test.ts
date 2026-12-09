@@ -127,6 +127,20 @@ test('a higher quote aborts before preparing, signing, or submitting a withdrawa
   assert.equal(calls.submitted.length, 0);
 });
 
+test('a sponsorship-only command cannot sign a saved self-paid operation', async (t) => {
+  const {context, calls} = setup(t, false);
+  const sponsoredCall = {...withdrawal, value: '0x0'} as const;
+  creatorOperationJournal(wallet, sponsoredCall, context.accountPath).remember({
+    operationId: `op_${'3'.repeat(32)}`, paymentMode: 'self-paid', gasLimit: 30_000,
+    maxFeePerGas: '0xc', maxPriorityFeePerGas: '0x2',
+  });
+  await assert.rejects(sendCreatorOperation(sponsoredCall, {...context, requireSponsorship: true}, {recover: true}),
+    /saved operation uses self-payment.*Nothing was signed/);
+  assert.equal(calls.prepared.length, 0);
+  assert.equal(calls.signed, 0);
+  assert.equal(calls.submitted.length, 0);
+});
+
 test('the recovery journal claims one operation per intent and cannot delete a later claim', (t) => {
   const {context} = setup(t, true);
   const journal = creatorOperationJournal(wallet, withdrawal, context.accountPath);
