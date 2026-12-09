@@ -22,7 +22,7 @@ import {
 } from '@artblocks/abx-sdk';
 import type {TransactionReceipt} from 'viem';
 import {faucetHint} from './config.js';
-import {openSponsoredSession} from '@artblocks/abx-creator-wallet';
+import {openSponsoredSession, type CreatorSendOptions} from '@artblocks/abx-creator-wallet';
 import {recordUnsignedTransaction} from './jsonout.js';
 import {ANSI as C, ansiBold as bold, ansiDim as dim, ansiGreen as green, ansiPurple as purple} from './ansi.js';
 
@@ -49,6 +49,7 @@ export type TxProvider = PreparedTx | ((signer: Address) => PreparedTx | Promise
 export interface SignOptions {
   lane: Lane;
   requireSponsorship?: boolean;
+  creatorSend?: CreatorSendOptions;
   chainKey: string;
   /** The address that must sign (onlyOwner / token holder). Shown to the human; guards the hot lane. */
   expectedSigner?: Address;
@@ -214,7 +215,7 @@ async function signSponsored(provider: TxProvider, opts: SignOptions): Promise<S
     const prepared = await resolveTx(provider, session.address);
     printIntent(prepared, {...opts, expectedSigner: session.address});
     console.log(`\n  ${dim(`requesting creator-wallet send from ${session.address} …`)}`);
-    const {txHash, receipt, paymentMode} = await session.send(prepared);
+    const {txHash, receipt, paymentMode} = await session.send(prepared, opts.creatorSend);
     console.log(`  ${dim('tx')} ${explorerFor(opts.chainKey)}/tx/${txHash}`);
     console.log(`  ${green('✓')} ${paymentMode === 'self-paid' ? 'self-paid' : 'sponsored'} and confirmed`);
     return {txHash, prepared, blockNumber: receipt.blockNumber, contractAddress: receipt.contractAddress ?? null};

@@ -5,6 +5,7 @@ import {
   assertChainId,
   CREATOR_WALLET_INTERFACE,
   CreatorApiClient,
+  CreatorSponsorshipBudgetError,
   makePublicClient,
   pinGas,
   resolveChain,
@@ -28,6 +29,10 @@ import {CreatorKeyringStore} from './creator-keyring.js';
 import {assertCreatorSponsorship, quoteCreatorPayment, assertCreatorSigningRequest, preflightCreatorPayment, describeCreatorPayment} from './creator-payment.js';
 import {ABX_SERVICES_URL} from './service.js';
 import {readCreatorAccountToken} from './device-login.js';
+import {
+  assertCreatorFeeCeiling, creatorOperationJournal, CreatorOperationRecoveryError,
+  type CreatorFeeCeiling, type CreatorOperationTerms,
+} from './creator-recovery.js';
 
 export const CREATOR_GRANTS_URL = 'https://services.abx.io/authorize';
 
@@ -127,9 +132,16 @@ export interface SponsoredReceipt {
   paymentMode?: 'sponsored' | 'self-paid';
 }
 
+export interface CreatorSendOptions {
+  /** Reconcile the same transaction intent, or restrict this attempt to a known operation ID. */
+  recover?: boolean | {operationId: string};
+  /** Live execution fee limits accepted by the caller's preflight. */
+  feeCeiling?: CreatorFeeCeiling;
+}
+
 export interface SponsoredSession {
   address: Address;
-  send(tx: PreparedTx): Promise<SponsoredReceipt>;
+  send(tx: PreparedTx, options?: CreatorSendOptions): Promise<SponsoredReceipt>;
   close(): void;
 }
 
@@ -360,68 +372,13 @@ export async function openSponsoredSession(
     let closed = false;
     return {
       address: wallet.address,
-      async send(tx: PreparedTx): Promise<SponsoredReceipt> {
+      async send(tx, sendOptions): Promise<SponsoredReceipt> {
         if (closed) throw new Error('The creator authorization session is closed.');
-        assertCreatorPreparedTx(tx, chain.id);
-        await preflightCreatorPayment(publicClient, account, tx, requireSponsorship);
-        if (tx.gasFloor && tx.to) await waitForCodeAt(publicClient, tx.to);
-        const gas = await pinGas(publicClient, {
-          from: wallet.address,
-          to: tx.to,
-          data: tx.data,
-          value: tx.value,
-          gasFloor: tx.gasFloor,
-        });
-        const operationId = `op_${randomUUID().replaceAll('-', '')}`;
-        const payment = await quoteCreatorPayment(publicClient, account, tx, gas, undefined, requireSponsorship);
-        console.log(describeCreatorPayment(payment));
-        const gasLimit = sponsoredGasLimit(gas);
-        const prepared = await api.prepare({
-          operationId,
-          chainId: chain.id,
-          to: tx.to,
-          value: tx.value,
-          data: tx.data,
-          gasLimit,
-          ...(payment.mode === 'self-paid' ? {paymentMode: payment.mode, maxFeePerGas: payment.maxFeePerGas, maxPriorityFeePerGas: payment.maxPriorityFeePerGas} : {}),
-        });
-        assertCreatorSigningRequest(prepared, {accountId: account.accountId, operationId, walletId: authorized.id, wallet: wallet.address, tx, gasLimit, payment});
-        const signed = await authorization.sign({
-          walletId: prepared.signingRequest.walletId,
-          body: prepared.signingRequest.body,
-          idempotencyKey: prepared.signingRequest.idempotencyKey,
-          requestExpiry: prepared.signingRequest.requestExpiry,
-        });
-        let operation = await api.submit(operationId, {
-          requestExpiry: prepared.signingRequest.requestExpiry,
-          data: tx.data,
-          signed,
-        });
-        const deadline = Date.now() + 180_000;
-        while (
-          operation.state === 'prepared' ||
-          operation.state === 'submitting' ||
-          operation.state === 'pending' ||
-          operation.state === 'unknown'
-        ) {
-          if (Date.now() >= deadline) {
-            throw new Error(
-              `Creator-wallet operation ${operationId} could not be reconciled. It may have been submitted; check its status before doing anything else and do not retry it.`,
-            );
-          }
-          await sleep(1_500);
-          operation = await api.getOperation(operationId);
-        }
-        if (operation.state !== 'confirmed' || !operation.transactionHash) {
-          throw new Error(`Creator-wallet operation ${operationId} failed${operation.errorCode ? ` (${operation.errorCode})` : ''}.`);
-        }
-        return confirmedSponsoredReceipt(
-          publicClient,
-          operation as CreatorOperation & {transactionHash: Hex},
-          tx.op,
-          console.log,
-          options.recoveryCommand,
-        );
+        return sendCreatorOperation(tx, {
+          chainId: chain.id, walletAddress: wallet.address, walletId: authorized.id,
+          api, authorization, account, publicClient, requireSponsorship,
+          recoveryCommand: options.recoveryCommand ?? 'abx auth operation',
+        }, sendOptions);
       },
       close() {
         closed = true;
@@ -432,4 +389,154 @@ export async function openSponsoredSession(
     authorization.dispose();
     throw error;
   }
+}
+
+
+interface CreatorOperationContext {
+  chainId: number;
+  walletAddress: Address;
+  walletId: string;
+  api: Pick<CreatorApiClient, 'prepare' | 'submit' | 'getOperation'>;
+  authorization: Pick<CreatorAgentAuthorization, 'sign'>;
+  account: CreatorAccount;
+  publicClient: PublicClient;
+  requireSponsorship?: boolean;
+  recoveryCommand: string;
+  accountPath?: string;
+}
+
+/** @internal Transaction lifecycle used by a bound, authorized creator-wallet session. */
+export async function sendCreatorOperation(
+  request: PreparedTx,
+  context: CreatorOperationContext,
+  sendOptions: CreatorSendOptions = {},
+): Promise<SponsoredReceipt> {
+  const {chainId, walletAddress, walletId, api, authorization, account, publicClient, requireSponsorship, recoveryCommand} = context;
+  assertCreatorPreparedTx(request, chainId);
+  const tx = request;
+  const journal = sendOptions.recover ? creatorOperationJournal(walletAddress, tx, context.accountPath) : undefined;
+  type OperationReader = () => Promise<CreatorOperation>;
+
+  function recoveryError(operationId: string, cause: unknown, transactionHash?: Hex) {
+    return new CreatorOperationRecoveryError(
+      `Check creator-wallet operation ${operationId} with \`${recoveryCommand} ${operationId}\` before starting a new operation.`,
+      {operationId, recoveryCommand, ...(transactionHash ? {transactionHash} : {})},
+      {cause},
+    );
+  }
+
+  function checkedOperation(operation: CreatorOperation, id: string): CreatorOperation {
+    if (operation.operationId !== id || operation.chainId !== chainId || operation.walletId !== walletId) {
+      throw new Error('The creator-wallet operation does not match the reviewed wallet and network.');
+    }
+    return operation;
+  }
+
+  async function finish(operationId: string, initial: OperationReader): Promise<SponsoredReceipt> {
+    let operation: CreatorOperation | undefined;
+    try {
+      operation = checkedOperation(await initial(), operationId);
+      const deadline = Date.now() + 180_000;
+      while (['prepared', 'submitting', 'pending', 'unknown'].includes(operation.state)) {
+        if (Date.now() >= deadline) {
+          throw recoveryError(operationId, new Error('The submission outcome is still unknown.'), operation.transactionHash ?? undefined);
+        }
+        await sleep(1_500);
+        operation = checkedOperation(await api.getOperation(operationId), operationId);
+      }
+    } catch (cause) {
+      if (!journal || cause instanceof CreatorSponsorshipBudgetError || cause instanceof CreatorOperationRecoveryError) throw cause;
+      throw recoveryError(operationId, cause, operation?.transactionHash ?? undefined);
+    }
+    if (operation.state === 'failed') {
+      journal?.forget(operationId);
+      throw new Error(`Creator-wallet operation ${operationId} failed${operation.errorCode ? ` (${operation.errorCode})` : ''}.`);
+    }
+    if (operation.state !== 'confirmed' || !operation.transactionHash) {
+      throw recoveryError(operationId, new Error('The service did not provide a confirmed transaction.'));
+    }
+    let result: SponsoredReceipt;
+    try {
+      result = await confirmedSponsoredReceipt(
+        publicClient, {...operation, transactionHash: operation.transactionHash}, tx.op, console.log, recoveryCommand,
+      );
+    } catch (cause) {
+      if (!journal) throw cause;
+      throw recoveryError(operationId, cause, operation.transactionHash);
+    }
+    journal?.forget(operationId);
+    return result;
+  }
+
+  async function prepare(terms: CreatorOperationTerms) {
+    if (requireSponsorship && terms.paymentMode !== 'sponsored') {
+      throw new Error('The saved operation uses self-payment. This command requires sponsorship. Nothing was signed.');
+    }
+    assertCreatorFeeCeiling(terms, sendOptions.feeCeiling);
+    const prepared = await api.prepare({
+      operationId: terms.operationId, gasLimit: terms.gasLimit,
+      chainId, to: tx.to, value: tx.value, data: tx.data,
+      ...(terms.paymentMode === 'self-paid' ? {
+        paymentMode: terms.paymentMode, maxFeePerGas: terms.maxFeePerGas, maxPriorityFeePerGas: terms.maxPriorityFeePerGas,
+      } : {}),
+    });
+    checkedOperation(prepared.operation, terms.operationId);
+    return prepared;
+  }
+
+  async function submit(terms: CreatorOperationTerms, prepared: Awaited<ReturnType<typeof prepare>>) {
+    if (prepared.operation.state !== 'prepared') {
+      return finish(terms.operationId, async () => prepared.operation);
+    }
+    const payment = terms.paymentMode === 'self-paid'
+      ? {mode: terms.paymentMode, maxFeePerGas: terms.maxFeePerGas, maxPriorityFeePerGas: terms.maxPriorityFeePerGas}
+      : {mode: terms.paymentMode};
+    assertCreatorSigningRequest(prepared, {
+      accountId: account.accountId, operationId: terms.operationId, walletId,
+      wallet: walletAddress, tx, gasLimit: terms.gasLimit, payment,
+    });
+    const signed = await authorization.sign({
+      walletId: prepared.signingRequest.walletId,
+      body: prepared.signingRequest.body,
+      idempotencyKey: prepared.signingRequest.idempotencyKey,
+      requestExpiry: prepared.signingRequest.requestExpiry,
+    });
+    return finish(terms.operationId, () => api.submit(terms.operationId, {
+      requestExpiry: prepared.signingRequest.requestExpiry, data: tx.data, signed,
+    }));
+  }
+
+  async function recover(terms: CreatorOperationTerms) {
+    let previous: CreatorOperation;
+    try {
+      previous = checkedOperation(await api.getOperation(terms.operationId), terms.operationId);
+    } catch (cause) {
+      throw recoveryError(terms.operationId, cause);
+    }
+    if (previous.state !== 'prepared') return finish(terms.operationId, async () => previous);
+    // A prepared operation can be retried with the original signed fields. The provider
+    // claims the same ID atomically, including if an earlier submit is still in flight.
+    return submit(terms, await prepare(terms));
+  }
+
+  const previous = journal?.read();
+  if (typeof sendOptions.recover === 'object' && previous?.operationId !== sendOptions.recover.operationId) {
+    throw recoveryError(sendOptions.recover.operationId, new Error('The saved operation changed before recovery.'));
+  }
+  if (previous) return recover(previous);
+  await preflightCreatorPayment(publicClient, account, tx, requireSponsorship);
+  if (tx.gasFloor && tx.to) await waitForCodeAt(publicClient, tx.to);
+  const gas = await pinGas(publicClient, {
+    from: walletAddress, to: tx.to, data: tx.data, value: tx.value, gasFloor: tx.gasFloor,
+  });
+  const payment = await quoteCreatorPayment(publicClient, account, tx, gas, undefined, requireSponsorship);
+  const common = {operationId: `op_${randomUUID().replaceAll('-', '')}`, gasLimit: sponsoredGasLimit(gas)};
+  const terms: CreatorOperationTerms = payment.mode === 'self-paid'
+    ? {...common, paymentMode: payment.mode, maxFeePerGas: payment.maxFeePerGas, maxPriorityFeePerGas: payment.maxPriorityFeePerGas}
+    : {...common, paymentMode: payment.mode};
+  const prepared = await prepare(terms);
+  const retained = journal?.remember(terms) ?? terms;
+  if (retained.operationId !== terms.operationId) return recover(retained);
+  console.log(describeCreatorPayment(payment));
+  return submit(terms, prepared);
 }

@@ -61,6 +61,7 @@ Login provisions or reuses the stable creator wallet. `abx auth wallet` shows it
 Compatible ABX tools share the first-party account credential and saved agent grant on the same
 machine.
 Fund that address on the network you intend to use. An ETH balance on Ethereum does not fund Base.
+Before funding, confirm the provider supports self-payment on that network and review [the withdrawal requirements](#withdraw).
 Native fee quotes include execution fees and, on Base, a reserve for estimated L1/operator fees.
 Rollup fees can change; the CLI prints the selected payer and fee bounds before submission.
 
@@ -88,6 +89,28 @@ Retry only when you intend to allow access to the expected Node installation.
 Once an operation is prepared, its payment mode and fee ceilings are fixed. An uncertain submission
 is reconciled rather than retried with another payer. Preserve the transaction hash and operation ID;
 use `abx auth operation <operation-id>` for read-only recovery.
+
+## Withdraw
+
+`abx auth wallet withdraw` sends native ETH from the creator wallet to another address on the
+active network (`ABX_CHAIN`). The wallet pays the network fee on top of the amount, so leave enough
+for fees. Use `--dry-run` to preview the payer, total funds required, and fee cap before approving
+the withdrawal. Production networks require `--yes`.
+
+```bash
+ABX_CHAIN=base abx auth wallet withdraw --to 0xYourAddress --amount 0.05 --dry-run
+ABX_CHAIN=base abx auth wallet withdraw --to 0xYourAddress --amount 0.05 --yes
+```
+
+ETH withdrawals require provider-enabled self-payment on the selected network. The CLI checks that
+capability before prompting for a wallet grant. A withdrawal uses the same grant as other wallet
+transactions. After an uncertain submission, check `abx auth operation <operation-id>` before
+trying again. Tempo uses ERC-20 payments and has no native ETH to withdraw.
+
+A withdrawal keeps its operation ID on this machine until the CLI resolves the outcome. Retrying
+the same network, recipient, and amount reconciles that operation. With `--json`, an uncertain
+result includes `recovery.operationId`. If the execution fee ceiling rises after the live command's
+initial quote, the CLI stops before signing so you can review the new fee.
 
 Bring-your-own signing remains available through `--send`, `--sign`, and `--unsigned`. Run the same
 flow on the paired testnet before using a production network.
