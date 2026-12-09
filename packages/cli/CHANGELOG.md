@@ -1,5 +1,24 @@
 # @artblocks/abx-cli
 
+## 0.14.1
+
+### Patch Changes
+
+- 7701f7a: Report explicit RPC gas allowance or cap refusals for ERC-721 and ERC-1155 metadata reads and identify the chain-specific RPC override. Distinguish an unavailable bytecode check from an empty address.
+- 11cc0c4: Reject artwork staging plans that exceed the 382-chunk manifest limit. Only suggest an inline SVG deployment when a gas estimate supports the alternative. Include on-chain image read-cost warnings in JSON deploy previews and point creators to `--dep` when a long inline script line cannot be split safely.
+- b412092: Explain the hosted byte-integrity report in the Operate guide and bundled ABX skill. A successful exit can include an unchecked comparison. Automation requiring a hash match should check that `contentIntegrity` is `"ok"`.
+- 5acf643: Services and SDK consumers can adopt the optional descriptor field independently.
+
+  `RenderServiceConstraints` gains optional `maxLoadMs`, the DOMContentLoaded deadline. This is separate from the later capture window. `abx remote` prints the load limit when the service declares it. `abx verify --remote` explains the reported failure and retry status when available, with instructions for publishing your own render. Creators with a remote credential can also see the re-render command.
+
+- Updated dependencies [11cc0c4]
+- Updated dependencies [5acf643]
+  - @artblocks/abx-sdk@0.13.0
+  - @artblocks/abx-creator-wallet@0.3.1
+  - @artblocks/abx-indexer@0.2.10
+  - @artblocks/abx-storage@0.1.22
+  - @artblocks/abx-token-api@0.3.10
+
 ## 0.14.0
 
 ### Minor Changes

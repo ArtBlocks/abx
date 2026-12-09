@@ -1,5 +1,17 @@
 # @artblocks/abx-sdk
 
+## 0.13.0
+
+### Minor Changes
+
+- 5acf643: Services and SDK consumers can adopt the optional descriptor field independently.
+
+  `RenderServiceConstraints` gains optional `maxLoadMs`, the DOMContentLoaded deadline. This is separate from the later capture window. `abx remote` prints the load limit when the service declares it. `abx verify --remote` explains the reported failure and retry status when available, with instructions for publishing your own render. Creators with a remote credential can also see the re-render command.
+
+### Patch Changes
+
+- 11cc0c4: Reject artwork staging plans that exceed the 382-chunk manifest limit. Only suggest an inline SVG deployment when a gas estimate supports the alternative. Include on-chain image read-cost warnings in JSON deploy previews and point creators to `--dep` when a long inline script line cannot be split safely.
+
 ## 0.12.0
 
 ### Minor Changes
