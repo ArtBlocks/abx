@@ -10,7 +10,9 @@ for (const chainId of [42_431, 4_217]) {
     const estimate = await estimateDeployFees(client(async () => 1_000_000_000_000n), {
       chainId, account: null, roughGas: 100_000n,
     });
-    assert.deepEqual(estimate, {ethApprox: null, gasApprox: '100000', usdApprox: '0.1'});
+    const {quote, ...legacy} = estimate;
+    assert.equal(quote?.status, 'available');
+    assert.deepEqual(legacy, {ethApprox: null, gasApprox: '100000', usdApprox: '0.1'});
     assert.match(deployFeeLines(estimate).join('\n'), /0\.1 USD.*TIP-20/);
     assert.doesNotMatch(deployFeeLines(estimate).join('\n'), /\bETH\b/);
   });
@@ -20,8 +22,10 @@ test('an unavailable Tempo gas price does not appear as a zero-cost estimate', a
   const estimate = await estimateDeployFees(client(async () => { throw new Error('RPC unavailable'); }), {
     chainId: 42_431, account: null, roughGas: 100_000n,
   });
-  assert.deepEqual(estimate, {ethApprox: null, gasApprox: '100000', usdApprox: null});
-  assert.deepEqual(deployFeeLines(estimate), []);
+  const {quote, ...legacy} = estimate;
+  assert.deepEqual(legacy, {ethApprox: null, gasApprox: '100000', usdApprox: null});
+  assert.equal(quote?.reason, 'rpc-failure');
+  assert.match(deployFeeLines(estimate).join('\n'), /Fee estimate unavailable.*RPC/);
 });
 
 test('a prepared Moderato image deployment quotes RPC gas and distinguishes wallet pricing', async () => {
@@ -38,7 +42,9 @@ test('a prepared Moderato image deployment quotes RPC gas and distinguishes wall
     chainId: 42_431, account,
     transactions: [{chainId: 42_431, op: 'deploy', to: account, data: '0x1234', value: '0x0', summary: 'Test', fields: {}}],
   });
-  assert.deepEqual(estimate, {ethApprox: null, gasApprox: '123000', usdApprox: '0.123'});
+  const {quote, ...legacy} = estimate;
+  assert.deepEqual(legacy, {ethApprox: null, gasApprox: '123000', usdApprox: '0.123'});
+  assert.equal(quote?.status, 'available');
   assert.match(deployFeeLines(estimate).join('\n'), /wallet may quote a different gas price or priority fee/);
 });
 
@@ -46,6 +52,8 @@ test('legacy non-Base deploy fee previews retain their ETH fields and display', 
   const estimate = await estimateDeployFees(client(async () => 1_000_000_000_000n), {
     chainId: 1, account: null, roughGas: 100_000n,
   });
-  assert.deepEqual(estimate, {ethApprox: '0.10000', gasApprox: '100000'});
+  const {quote, ...legacy} = estimate;
+  assert.deepEqual(legacy, {ethApprox: '0.10000', gasApprox: '100000'});
+  assert.equal(quote?.status, 'available');
   assert.match(deployFeeLines(estimate).join('\n'), /0\.10000 ETH/);
 });

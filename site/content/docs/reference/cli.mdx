@@ -235,6 +235,12 @@ per-transaction ceiling, the CLI refuses the deploy; shorten its options or use 
 `deploy-code --resume` plans only the remaining setup calls, and reserve mints run last. On-chain
 content previews use the chain’s code-deposit rate for write-cost guidance.
 
+Deploy preview JSON reports `plan.estimate.quote.status` as `available`, `partial`, or
+`unavailable`. When the quote is incomplete, `reason` distinguishes an unsupported preview, a
+missing prerequisite, pricing deferred to the wallet provider, an RPC lookup failure, or a resume
+with no pending transactions. `message` gives the explanation for the specific preview. Read the
+amount fields for the scope and currency of any estimate that is available.
+
 On Base and Base Sepolia, fresh deploy dry runs include `estimate.feeBreakdown` for standard wallet
 transactions. It reports the execution fee, L1 data fee, operator fee, and total as decimal strings
 in wei. `executionGasSource` identifies RPC estimates and heuristics. Code setup gas is heuristic

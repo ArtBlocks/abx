@@ -183,7 +183,7 @@ import {
   type DeployPlanFamily,
   type DeployPlanImageFile,
 } from '../deploy-plan.js';
-import {deployFeeLines, estimateDeployFees, usesBaseFeeBreakdown} from '../deploy-fees.js';
+import {deployFeeLines, estimateDeployFees, unquotedDeployFees, usesBaseFeeBreakdown} from '../deploy-fees.js';
 import {
   parseRoyaltyBps,
   AUTHORSHIP_DEPLOY_FIELDS,
@@ -982,14 +982,15 @@ async function previewImageDeployFees(
   prepare: () => PreparedTx,
 ) {
   const chainId = resolveChain(CHAIN).id;
-  if (!usesBaseFeeBreakdown(chainId) && !isTempoChainId(chainId)) return {ethApprox: null, gasApprox: null};
   const unavailableReason = lane === 'sponsor'
     ? 'The creator-wallet provider prices this operation at signing time.'
     : missingCalldata
       ? 'An upload, staging transaction, or renderer deployment must finish before the final calldata is known.'
       : undefined;
+  const unavailableCode = lane === 'sponsor' ? 'deferred-provider-pricing' as const : missingCalldata ? 'missing-prerequisite' as const : undefined;
   const estimate = await estimateDeployFees(client, {
-    chainId, account, unavailableReason, transactions: unavailableReason ? undefined : [prepare()],
+    chainId, account, unavailableReason, unavailableCode,
+    transactions: !unavailableReason && (usesBaseFeeBreakdown(chainId) || isTempoChainId(chainId)) ? [prepare()] : undefined,
   });
   deployFeeLines(estimate).forEach(info);
   return estimate;
@@ -4140,9 +4141,10 @@ async function previewCodeDeployFees(client: PublicClient, plan: {
   const transactions = usesBaseFeeBreakdown(chainId) && !unavailableReason && deployer && salt && predicted
     ? plan.prepare(deployer, predicted, salt)
     : undefined;
+  const unavailableCode = plan.lane === 'sponsor' ? 'deferred-provider-pricing' as const : unavailableReason ? 'missing-prerequisite' as const : undefined;
   const estimate = await estimateDeployFees(client, {
     chainId, account: deployer, transactions, factoryGasFallback: transactions ? factoryGas : undefined,
-    setupGas, roughGas: setupGas.reduce((total, gas) => total + gas, factoryGas), unavailableReason,
+    setupGas, roughGas: setupGas.reduce((total, gas) => total + gas, factoryGas), unavailableReason, unavailableCode,
   });
   deployFeeLines(estimate).forEach(info);
   return estimate;
@@ -5274,7 +5276,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
         plan: {
           ...resumePlanBase,
           transactions: {approvals: 0, legs: null},
-          estimate: {ethApprox: null, gasApprox: null},
+          estimate: isDryRun(flags) ? unquotedDeployFees('no-transactions') : {ethApprox: null, gasApprox: null},
           resume: {target, sentLegs: 0, complete: true},
         } satisfies DeployPlan,
       }));
@@ -5355,6 +5357,8 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
     // any other, so it takes the identical gate (the preview also gains the `to`/`owner` lines
     // `runWrite`'s preview always printed) — called once per gas-bounded batch, in order.
     if (isDryRun(flags)) {
+      const estimate = unquotedDeployFees('unsupported-estimate', 'This preview does not estimate fees for remaining setup transactions.');
+      deployFeeLines(estimate).forEach(info);
       // A resume reads the owner from chain. An optional account reading may only apply to that owner.
       let sponsorshipBudget = requiredSponsorship?.sponsorshipBudget ?? null;
       if (lane === 'sponsor' && !requireSponsorship) {
@@ -5372,7 +5376,7 @@ export async function cmdDeployCodeBody(flags: Flags, emit: (p: Record<string, u
           ...resumePlanBase,
           sponsorshipBudget,
           transactions: {approvals: setupTxs.length, legs: resumeLegs},
-          estimate: {ethApprox: null, gasApprox: null},
+          estimate,
           resume: {target, sentLegs: plan.calls.length, complete: false},
         } satisfies DeployPlan,
       }));
@@ -6157,14 +6161,16 @@ export async function cmdDeployEditionCodeBody(flags: Flags, emit: (p: Record<st
         `(${[scriptChunks.length ? 'script chunks' : null, schemas.length ? 'schemas' : null, onChainUri ? 'on-chain URI wiring' : null, mintCount > 0 ? 'reserve mints' : null].filter(Boolean).join(' + ') || 'nothing else'})`,
     );
     info(`approvals   ${approvals} wallet approval(s)`); // parity with the 721 code twin — it had this only in the --confirm sentence
-    const estimate = usesBaseFeeBreakdown(chainId) || isTempoChainId(chainId)
+    const canQuote = usesBaseFeeBreakdown(chainId) || isTempoChainId(chainId);
+    const estimate = canQuote
       ? await previewCodeDeployFees(publicClient, {
           chainId, lane, deployer, salt, predicted, requiresUpload: !!dirUpload,
           requiresRenderer: onChainUri && metadataRenderer === zeroAddress,
           factoryGas: factoryGasHeuristic(chainId, contractFields),
           setupGas: codeSetupGas(editionSetupBatches, chainId), prepare: codeTransactions,
         })
-      : {ethApprox: null, gasApprox: null};
+      : unquotedDeployFees();
+    if (!canQuote) deployFeeLines(estimate).forEach(info);
     if (!explicitSalt && deployer) {
       console.log(`\n  ${bold('salt')}  ${g(salt!)}`);
       info(`address: pinned by salt — re-run with ${bold(`--salt ${salt}`)} (same address).`);

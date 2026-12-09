@@ -121,6 +121,8 @@ test('a staged SVG preview only suggests an inline transaction when the RPC esti
     assert.equal(code, 0, stderr);
     const payload = JSON.parse(stdout);
     assert.equal(payload.sent, false);
+    assert.equal(payload.plan.estimate.quote.reason, 'missing-prerequisite');
+    assert.match(stderr, /Fee estimate unavailable.*staging transaction/);
     assert.deepEqual(payload.plan.transactions.legs, ['onchain-image-staging', 'deploy']);
     const hints = payload.plan.warnings.filter((line: string) => line.includes('one-transaction alternative'));
     assert.equal(hints.length, unavailable ? 0 : 1);
