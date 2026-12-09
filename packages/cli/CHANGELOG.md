@@ -1,5 +1,17 @@
 # @artblocks/abx-cli
 
+## 0.15.0
+
+### Minor Changes
+
+- 2753e2f: Add `abx auth wallet withdraw --to <address> --amount <eth>` for native ETH transfers on the active `ABX_CHAIN`. `--dry-run` previews the payer, the funds required, and the fee cap. Production networks require `--yes`. Withdrawal uses the existing creator-wallet grant and requires provider-enabled self-payment on that network. Use `abx auth operation` to check the outcome of an uncertain withdrawal.
+
+### Patch Changes
+
+- 30cd139: Deploy dry runs explain unavailable fee estimates in text and `plan.estimate.quote`. The status and reason distinguish missing inputs, deferred provider pricing, unsupported previews, and failed RPC fee lookups. Base fee components and Tempo's USD quote continue to report their original amounts.
+- Updated dependencies [2753e2f]
+  - @artblocks/abx-creator-wallet@0.3.2
+
 ## 0.14.1
 
 ### Patch Changes
