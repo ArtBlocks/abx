@@ -6,7 +6,22 @@ import type {DeployPlanEstimate} from './deploy-plan.js';
 
 const gasPriceOracle = '0x420000000000000000000000000000000000000F';
 const operatorFeeAbi = parseAbi(['function getOperatorFee(uint256 gasUsed) view returns (uint256)']);
-const noEstimate = {ethApprox: null, gasApprox: null} satisfies DeployPlanEstimate;
+type Quote = NonNullable<DeployPlanEstimate['quote']>;
+type QuoteReason = NonNullable<Quote['reason']>;
+const reasonText: Record<QuoteReason, string> = {
+  'unsupported-estimate': 'This deploy preview does not estimate fees on the selected network.',
+  'missing-prerequisite': 'A required input is missing, so fees cannot be quoted yet.',
+  'deferred-provider-pricing': 'The creator-wallet provider prices this operation at signing time.',
+  'rpc-failure': 'The RPC did not return the data needed to quote fees.',
+  'no-transactions': 'There are no remaining setup transactions to quote.',
+};
+function quote(status: Quote['status'], reason: QuoteReason | null, message?: string | null): Quote {
+  return {status, reason, message: reason ? message ?? reasonText[reason] : null};
+}
+
+export function unquotedDeployFees(reason: QuoteReason = 'unsupported-estimate', message?: string): DeployPlanEstimate {
+  return {ethApprox: null, gasApprox: null, quote: quote('unavailable', reason, message)};
+}
 
 export function usesBaseFeeBreakdown(chainId: number): boolean {
   return chainId === base.id || chainId === baseSepolia.id;
@@ -20,11 +35,14 @@ export async function estimateDeployFees(client: PublicClient, options: {
   setupGas?: bigint[] | undefined;
   roughGas?: bigint | undefined;
   unavailableReason?: string | undefined;
+  unavailableCode?: QuoteReason | undefined;
 }): Promise<DeployPlanEstimate> {
   const {chainId, account, transactions, factoryGasFallback, setupGas = [], roughGas} = options;
   const showBreakdown = usesBaseFeeBreakdown(chainId);
   const tempo = isTempoChainId(chainId);
-  if (!tempo && !showBreakdown && roughGas === undefined) return noEstimate;
+  if (!tempo && !showBreakdown && roughGas === undefined) {
+    return unquotedDeployFees(options.unavailableCode, options.unavailableReason);
+  }
 
   const first = transactions?.[0];
   const gasPrice = first || roughGas !== undefined ? client.getGasPrice().catch(() => null) : null;
@@ -37,16 +55,29 @@ export async function estimateDeployFees(client: PublicClient, options: {
   const price = await gasPrice;
   const execution = gas === null || price === null ? null : gas * price;
   const gasApprox = gas?.toString() ?? null;
+  const executionFailure = (gas !== null && gasPrice !== null) || (first && account)
+    ? 'rpc-failure'
+    : options.unavailableCode ?? 'missing-prerequisite';
+  const executionQuote = execution !== null
+    ? quote('available', null)
+    : quote(gas === null ? 'unavailable' : 'partial', executionFailure,
+        executionFailure === options.unavailableCode ? options.unavailableReason : undefined);
   if (tempo) {
     // Tempo gas prices are fixed-point USD, not wei or fee-token base units.
-    return {ethApprox: null, gasApprox, usdApprox: execution === null ? null : formatUnits(execution, 18)};
+    return {
+      ethApprox: null, gasApprox, usdApprox: execution === null ? null : formatUnits(execution, 18),
+      quote: executionQuote,
+    };
   }
   const estimate: DeployPlanEstimate = {
     // Preserve the legacy execution-only fields and their display precision.
     ethApprox: execution === null ? null : execution < 10_000_000_000_000n ? '<0.00001' : Number(formatEther(execution)).toFixed(5),
     gasApprox,
   };
-  if (!showBreakdown) return estimate;
+  if (!showBreakdown) {
+    estimate.quote = executionQuote;
+    return estimate;
+  }
 
   let l1DataFee: bigint | null = null;
   let operatorFee: bigint | null = null;
@@ -78,12 +109,19 @@ export async function estimateDeployFees(client: PublicClient, options: {
     totalWei: total?.toString() ?? null,
     unavailableReason: total === null ? options.unavailableReason ?? 'One or more fee components could not be estimated from the RPC.' : null,
   };
+  const known = [execution, l1DataFee, operatorFee].some((part) => part !== null);
+  const code: QuoteReason = options.unavailableCode ?? (!transactions?.length || !account ? 'missing-prerequisite' : 'rpc-failure');
+  estimate.quote = total !== null ? quote('available', null)
+    : quote(known ? 'partial' : 'unavailable', code, estimate.feeBreakdown.unavailableReason);
   return estimate;
 }
 
 export function deployFeeLines(estimate: DeployPlanEstimate): string[] {
   const {feeBreakdown: fees} = estimate;
   if (!fees) {
+    if (estimate.quote?.message && estimate.usdApprox == null && estimate.ethApprox === null) {
+      return [`Fee estimate unavailable. ${estimate.quote.message}`];
+    }
     if (estimate.usdApprox != null) {
       return [
         `Est. execution cost: ~${estimate.usdApprox} USD (roughly ${BigInt(estimate.gasApprox!).toLocaleString()} gas at the RPC gas price; paid in a TIP-20 fee token).`,

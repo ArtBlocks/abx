@@ -119,6 +119,7 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
     assert.equal(fees.l1DataFeeWei, '300');
     assert.equal(fees.operatorFeeWei, '14');
     assert.equal(fees.totalWei, (BigInt(fees.executionFeeWei) + 314n).toString());
+    assert.equal(estimate.quote.status, 'available');
 
     failL1 = true;
     const partial = await preview(['deploy']);
@@ -127,6 +128,8 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
     assert.equal(partial.estimate.feeBreakdown.operatorFeeWei, '7');
     assert.equal(partial.estimate.feeBreakdown.l1DataFeeWei, null);
     assert.equal(partial.estimate.feeBreakdown.totalWei, null);
+    assert.equal(partial.estimate.quote.status, 'partial');
+    assert.equal(partial.estimate.quote.reason, 'rpc-failure');
     assert.match(partial.stderr, /L1 data fee: unavailable/);
 
     const image = join(dir, 'image.svg');
@@ -136,6 +139,7 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
     assert.equal(estimatesBeforeStaging, 2);
     const staged = await preview(['deploy', '--image', image, '--onchain-image'], '--sign');
     assert.match(staged.estimate.feeBreakdown.unavailableReason, /staging transaction/);
+    assert.equal(staged.estimate.quote.reason, 'missing-prerequisite');
     assert.equal(staged.estimate.feeBreakdown.totalWei, null);
     assert.equal(l1Requests.length, quotesBeforeStaging);
     // The artwork hint takes one SVG-free execution estimate without attempting an L1
@@ -153,6 +157,7 @@ for (const [chain, chainId] of [['base', 8453], ['base-sepolia', 84532]] as cons
       : /Who pays: eligible zero-value transactions use sponsorship/);
     assert.equal(accountReads, 1, 'wallet and balance come from the same read-only request');
     assert.equal(embedded.plan.paymentPolicy, 'prefer-self-payment');
+    assert.equal(embedded.estimate.quote.reason, 'deferred-provider-pricing');
     if (chain === 'base') {
       const series = join(dir, 'series');
       await mkdir(series);

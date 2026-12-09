@@ -263,7 +263,7 @@ test('Sepolia splits large dependency sets in index order and labels each transa
 });
 
 async function mockSetupCli(t: TestContext, chain: string, chainId: number, opts: {
-  editionResume?: boolean; rendererOnly?: boolean; alreadyMinted?: number;
+  editionResume?: boolean; rendererOnly?: boolean; alreadyMinted?: number; failGasPrice?: boolean;
 } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'abx-schema-gas-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
@@ -283,7 +283,7 @@ async function mockSetupCli(t: TestContext, chain: string, chainId: number, opts
     let result: Hex | undefined;
     if (method === 'eth_chainId') result = toHex(chainId);
     if (method === 'eth_getCode') result = '0x01';
-    if (method === 'eth_gasPrice') result = '0x2';
+    if (method === 'eth_gasPrice' && !opts.failGasPrice) result = '0x2';
     if (method === 'eth_estimateGas') result = toHex(300_000);
     if (method === 'eth_getBalance') result = toHex(10n ** 18n);
     if (method === 'eth_call') {
@@ -339,10 +339,13 @@ test('Sepolia previews split schema-heavy 721 and edition deploys, and resume pr
   const {methods, preview} = await mockSetupCli(t, 'sepolia', CHAIN_ID);
   const schemaFlags = Array.from({length: 6}, (_, i) => ['--schema', `variant${i}:Select[${choices(100)}]:Creator`]).flat();
   assert.equal((await preview(...schemaFlags)).plan.transactions.approvals, 4); // factory + chunk + two schema batches
-  assert.equal((await preview(...schemaFlags, '--copies', '2')).plan.transactions.approvals, 4);
+  const edition = await preview(...schemaFlags, '--copies', '2');
+  assert.equal(edition.plan.transactions.approvals, 4);
+  assert.equal(edition.plan.estimate.quote.reason, 'unsupported-estimate');
   const resume = await preview(...schemaFlags, '--resume', CONTRACT, '--schema', `existing:Select[${choices(535)}]:Creator`);
   assert.equal(resume.plan.transactions.approvals, 3); // no factory or already-stored schema
   assert.equal(resume.plan.resume.sentLegs, 7);
+  assert.match(resume.plan.estimate.quote.message, /remaining setup transactions/);
   assert.ok(methods.every((method) => !method.startsWith('eth_send')));
 });
 
@@ -364,6 +367,18 @@ test('Tempo code previews split 60 + 60 options and quote USD without sending ar
   for (const body of requestBodies) {
     assert.ok(!body.includes(artwork) && !body.toLowerCase().includes(toHex(artwork).slice(2)));
   }
+  assert.ok(methods.every((method) => !method.startsWith('eth_send')));
+});
+
+test('Tempo reports an unavailable fee when the gas price lookup fails', async (t) => {
+  const {run, methods} = await mockSetupCli(t, 'tempo-moderato', TEMPO_ID, {failGasPrice: true});
+  const {stdout, stderr} = await run('--dry-run');
+  const {sent, plan} = JSON.parse(stdout);
+  assert.equal(sent, false);
+  assert.equal(plan.estimate.usdApprox, null);
+  assert.ok(plan.estimate.gasApprox);
+  assert.equal(plan.estimate.quote.reason, 'rpc-failure');
+  assert.match(stderr, /Fee estimate unavailable.*RPC/);
   assert.ok(methods.every((method) => !method.startsWith('eth_send')));
 });
 

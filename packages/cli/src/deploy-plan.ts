@@ -163,6 +163,12 @@ export interface DeployPlanEstimate {
   gasApprox: string | null;
   /** Tempo fee estimate, in USD rather than native ETH. Present only for Tempo quotes. */
   usdApprox?: string | null;
+  /** Whether the preview could quote a monetary fee. Use the amount fields for the quoted scope. */
+  quote?: {
+    status: 'available' | 'partial' | 'unavailable';
+    reason: 'unsupported-estimate' | 'missing-prerequisite' | 'deferred-provider-pricing' | 'rpc-failure' | 'no-transactions' | null;
+    message: string | null;
+  };
   /** Base and Base Sepolia dry runs include a breakdown even when a component is unavailable. */
   feeBreakdown?: {
     executionGasSource: 'rpc' | 'heuristic' | null;
