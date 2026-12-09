@@ -133,8 +133,8 @@ export interface SponsoredReceipt {
 }
 
 export interface CreatorSendOptions {
-  /** Reconcile the same transaction intent after a lost response before sending again. */
-  recover?: boolean;
+  /** Reconcile the same transaction intent, or restrict this attempt to a known operation ID. */
+  recover?: boolean | {operationId: string};
   /** Live execution fee limits accepted by the caller's preflight. */
   feeCeiling?: CreatorFeeCeiling;
 }
@@ -520,6 +520,9 @@ export async function sendCreatorOperation(
   }
 
   const previous = journal?.read();
+  if (typeof sendOptions.recover === 'object' && previous?.operationId !== sendOptions.recover.operationId) {
+    throw recoveryError(sendOptions.recover.operationId, new Error('The saved operation changed before recovery.'));
+  }
   if (previous) return recover(previous);
   await preflightCreatorPayment(publicClient, account, tx, requireSponsorship);
   if (tx.gasFloor && tx.to) await waitForCodeAt(publicClient, tx.to);

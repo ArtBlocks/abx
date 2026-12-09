@@ -87,9 +87,12 @@ test('withdraw sends exactly {to, value, data 0x} through the creator-wallet lan
 
 test('withdraw exposes the operation ID when recovering an uncertain send with an empty balance', async () => {
   const {deps, calls} = fakeDeps({balance: 0n});
-  deps.hasPendingOperation = () => true;
   const recovery = {operationId: 'op_pending', recoveryCommand: 'abx auth operation'};
-  deps.sign = async () => { throw new CreatorOperationRecoveryError('submission uncertain', recovery); };
+  deps.pendingOperationId = () => recovery.operationId;
+  deps.sign = async (_tx, options) => {
+    assert.deepEqual(options.creatorSend, {recover: {operationId: recovery.operationId}});
+    throw new CreatorOperationRecoveryError('submission uncertain', recovery);
+  };
   const {out} = await quiet(async () => {
     await assert.rejects(walletWithdraw({to: dest, amount: '0.5', json: 'true'}, 'sepolia', deps), /submission uncertain/);
   });

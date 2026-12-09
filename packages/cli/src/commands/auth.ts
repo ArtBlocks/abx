@@ -21,7 +21,7 @@ import {
   creatorApiUrl,
   describeCreatorPayment,
   deviceLogin,
-  hasPendingCreatorOperation,
+  pendingCreatorOperationId,
   oauthLogout,
   preflightCreatorPayment,
   provisionCreatorWallet,
@@ -272,7 +272,7 @@ export interface WithdrawDeps {
   readAccount(chainKey: string): Promise<CreatorAccount>
   publicClient(chainKey: string): PublicClient
   sign(tx: PreparedTx, opts: SignOptions): Promise<SignResult | null>
-  hasPendingOperation?(wallet: Address, tx: PreparedTx): boolean
+  pendingOperationId?(wallet: Address, tx: PreparedTx): string | undefined
 }
 
 const defaultWithdrawDeps: WithdrawDeps = {
@@ -283,7 +283,7 @@ const defaultWithdrawDeps: WithdrawDeps = {
   },
   publicClient: (chainKey) => makePublicClient({ chainKey }),
   sign: signTx,
-  hasPendingOperation: hasPendingCreatorOperation
+  pendingOperationId: pendingCreatorOperationId
 }
 
 /**
@@ -331,7 +331,8 @@ export async function walletWithdraw(flags: Flags, chainKey: string, deps: Withd
 
     let feeCeiling: CreatorFeeCeiling | undefined
     // Recovery must work after the original transfer has already debited the wallet.
-    if (dryRun || !deps.hasPendingOperation?.(from, tx)) {
+    const pendingOperationId = dryRun ? undefined : deps.pendingOperationId?.(from, tx)
+    if (!pendingOperationId) {
       const client = deps.publicClient(chainKey)
       await preflightCreatorPayment(client, account, tx)
       const gas = await pinGas(client, { from, to: tx.to, data: tx.data, value: tx.value })
@@ -365,7 +366,10 @@ export async function walletWithdraw(flags: Flags, chainKey: string, deps: Withd
     try {
       result = await deps.sign(tx, {
         lane: 'sponsor', chainKey, expectedSigner: from, yes: flags.yes !== undefined,
-        creatorSend: {recover: true, ...(feeCeiling ? {feeCeiling} : {})}
+        creatorSend: {
+          recover: pendingOperationId ? {operationId: pendingOperationId} : true,
+          ...(feeCeiling ? {feeCeiling} : {})
+        }
       })
     } catch (cause) {
       if (cause instanceof CreatorOperationRecoveryError) {

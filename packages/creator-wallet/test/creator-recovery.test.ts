@@ -97,7 +97,7 @@ test('lost submit response recovers the confirmed operation without preparing or
     assert.equal(error.recovery.operationId, calls.submitted[0]);
     return true;
   });
-  const receipt = await sendCreatorOperation(withdrawal, context, {recover: true});
+  const receipt = await sendCreatorOperation(withdrawal, context, {recover: {operationId: calls.submitted[0]!}});
   assert.equal(receipt.txHash, hash);
   assert.equal(calls.signed, 1);
   assert.equal(calls.status, 1);
@@ -139,6 +139,20 @@ test('a sponsorship-only command cannot sign a saved self-paid operation', async
   assert.equal(calls.prepared.length, 0);
   assert.equal(calls.signed, 0);
   assert.equal(calls.submitted.length, 0);
+});
+
+test('a recovery-only request cannot start or adopt another transfer if its saved operation is gone', async (t) => {
+  const {context, calls} = setup(t, true);
+  const operationId = `op_${'4'.repeat(32)}`;
+  const isOriginalRecovery = (error: unknown) =>
+    error instanceof CreatorOperationRecoveryError && error.recovery.operationId === operationId;
+  await assert.rejects(sendCreatorOperation(withdrawal, context, {recover: {operationId}}), isOriginalRecovery);
+  creatorOperationJournal(wallet, withdrawal, context.accountPath).remember({
+    operationId: `op_${'5'.repeat(32)}`, paymentMode: 'self-paid', gasLimit: 30_000,
+    maxFeePerGas: '0xc', maxPriorityFeePerGas: '0x2',
+  });
+  await assert.rejects(sendCreatorOperation(withdrawal, context, {recover: {operationId}}), isOriginalRecovery);
+  assert.deepEqual(calls, {prepared: [], submitted: [], signed: 0, status: 0, quotes: 0});
 });
 
 test('the recovery journal claims one operation per intent and cannot delete a later claim', (t) => {

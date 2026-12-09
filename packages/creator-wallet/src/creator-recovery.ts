@@ -108,8 +108,8 @@ export function creatorOperationJournal(wallet: Address, tx: PreparedTx, account
   return {read, remember, forget};
 }
 
-export function hasPendingCreatorOperation(wallet: Address, tx: PreparedTx): boolean {
-  return creatorOperationJournal(wallet, tx).read() !== undefined;
+export function pendingCreatorOperationId(wallet: Address, tx: PreparedTx): string | undefined {
+  return creatorOperationJournal(wallet, tx).read()?.operationId;
 }
 
 export function assertCreatorFeeCeiling(terms: CreatorOperationTerms, ceiling?: CreatorFeeCeiling): void {
