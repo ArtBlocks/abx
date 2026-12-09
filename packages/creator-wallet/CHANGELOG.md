@@ -1,5 +1,11 @@
 # @artblocks/abx-creator-wallet
 
+## 0.3.2
+
+### Patch Changes
+
+- 2753e2f: Let creator-wallet callers retry the original operation safely after an uncertain submission and enforce an accepted self-paid execution fee ceiling before signing.
+
 ## 0.3.1
 
 ### Patch Changes
