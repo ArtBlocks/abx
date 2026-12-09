@@ -16,6 +16,10 @@ abx pause <address>
 abx unpause <address>
 ```
 
+The token owner can change the primary payee or clear it with the zero address. A change applies
+to future purchases. With the payee cleared, the shared minter rejects purchases with
+`NoPrimaryPayee`. The payout address stays mutable under owner control.
+
 Royalty and supply ceilings can only fall. A project enrolled in 721C or 1155C may change or suspend
 its transfer validator, but it cannot leave the standard.
 
@@ -30,8 +34,11 @@ abx set-gateway <address> --ipfs https://gateway.example/ipfs/
 abx refresh <address>
 ```
 
-For an edition, run `abx ping-uri <address> --token-ids <csv-or-range>` after a contract-wide URI
-change if a consumer relies only on ERC-1155 `URI` events.
+After a contract-wide URI change, the edition’s owner can run
+`abx ping-uri <address> --token-ids <csv-or-range>` to notify indexers about specific token IDs.
+Minting permission alone does not grant access to this command. It emits `MetadataUpdate` for each
+requested ID and also emits the ERC-1155 `URI` event when the edition uses a URI without an onchain
+renderer.
 
 Add a named file or metadata field:
 

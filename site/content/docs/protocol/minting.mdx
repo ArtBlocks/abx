@@ -58,8 +58,9 @@ A changed payment token or price outside the bound reverts with `SaleTermsChange
 ETH purchases require exact payment. ERC-20 purchases draw the live price up to the buyer's maximum.
 Edition limits apply to the total price for the requested quantity.
 
-The minter records the sale before external calls, uses a reentrancy guard, mints, and sends proceeds
-straight to the current primary payee. Funds do not remain in the shared minter.
+The minter records the sale before external calls, uses a reentrancy guard, mints, and forwards
+proceeds to the primary payee it reads at purchase time. The token owner can change that address for
+future purchases. If the owner clears it, purchases revert with `NoPrimaryPayee`.
 
 ## Supply and pause
 
