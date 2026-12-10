@@ -192,6 +192,7 @@ test('collection banner_image/featured_image: stored inline/gzip content is serv
     // [field, representation, hex value, expected bytes, expected content-type]
     ['banner_image', 'inline', hexOf(b64Uri), png, 'image/png'],
     ['featured_image', 'inline', hexOf(pctUri), png, 'image/png'],
+    ['banner_image', 'inline', hexOf('data:image/svg+xml,<svg width="100%"/>'), new TextEncoder().encode('<svg width="100%"/>'), 'image/svg+xml'],
     ['banner_image', 'inline-gzip', hexOf(gzipSync(Buffer.from(b64Uri))), png, 'image/png'],
     ['featured_image', 'inline-gzip', hexOf(gzipSync(Buffer.from(pctUri))), png, 'image/png'],
     // raw (not a data URI) bytes, raw gzip bytes: octet-stream, never sniffed as PNG
@@ -219,6 +220,32 @@ test('collection banner_image/featured_image: stored inline/gzip content is serv
       assert.match(String(meta[name]), new RegExp(`/c/${CHAIN_ID}/${ADDR}/data/${name}$`));
     });
   }
+});
+
+test('token data routes decode inherited collection artwork and preserve token overrides', async () => {
+  const png = Uint8Array.of(0, 255, 128);
+  const artwork = hexOf('data:image/png;base64,AP+A');
+  await withNode(async (base, indexer) => {
+    const state = seriesState([tok('0', 'live')]);
+    state.collectionFields.push(
+      {field: 'banner_image', representation: 'inline', value: artwork},
+      {field: 'featured_image', representation: 'inline', value: artwork},
+    );
+    const override = 'token-specific featured field';
+    state.tokens[0].fields.push({field: 'featured_image', representation: 'inline', value: hexOf(override)});
+    indexer.store.putProject(state);
+
+    const path = `${base}/t/${CHAIN_ID}/${ADDR}/0/data`;
+    const inherited = await fetch(`${path}/banner_image`);
+    assert.equal(inherited.status, 200);
+    assert.equal(inherited.headers.get('content-type'), 'image/png');
+    assert.deepEqual(new Uint8Array(await inherited.arrayBuffer()), png);
+
+    const featured = await fetch(`${path}/featured_image`);
+    assert.equal(featured.status, 200);
+    assert.equal(featured.headers.get('content-type'), 'application/octet-stream');
+    assert.equal(await featured.text(), override);
+  });
 });
 
 test('collection banner_image/featured_image: stored locator text is preserved verbatim', async () => {

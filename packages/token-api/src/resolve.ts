@@ -83,9 +83,9 @@ export function decodeCollectionArtwork(bytes: Uint8Array): {
     if (/^(?:https?|ipfs|ar|arweave):\/\/\S+$/i.test(text.trim())) return {...opaque, locator: text};
 
     const data = parseDataUri(text);
-    if (!data || !isDeclarableImageType(data.mime.toLowerCase()) || /%(?![0-9a-f]{2})/i.test(data.body)) return opaque;
+    if (!data || !isDeclarableImageType(data.mime.toLowerCase())) return opaque;
 
-    // Use a byte string for the unescape step so percent escapes can carry arbitrary image bytes.
+    // Decode valid percent escapes as bytes and leave literal percent signs intact.
     const payload = Buffer.from(data.body).toString('latin1')
       .replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
     return {

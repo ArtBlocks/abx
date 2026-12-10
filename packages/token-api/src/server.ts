@@ -769,13 +769,14 @@ async function serveFieldArtifact(
   sendContent: ContentSender,
 ): Promise<void> {
   if (field === 'code') return sendJson(res, 404, {error: '`code` is never served verbatim — the live view serves the program'});
-  const entry = (token ? fieldOf(token.fields, field) : null) ?? fieldOf(state.collectionFields, field);
+  const tokenEntry = token ? fieldOf(token.fields, field) : null;
+  const entry = tokenEntry ?? fieldOf(state.collectionFields, field);
   if (!entry) return sendJson(res, 404, {error: `no '${field}' field set`});
   const tokenId = token?.tokenId ?? '0';
   try {
     const onChain = await resolveFieldBytes(chainClientLazy(), entry);
     if (onChain) {
-      if (!token && isCollectionArtwork(field)) {
+      if (!tokenEntry && isCollectionArtwork(field)) {
         const img = decodeCollectionArtwork(onChain);
         return sendContent(img.bytes, img.contentType, 'public, max-age=300');
       }
