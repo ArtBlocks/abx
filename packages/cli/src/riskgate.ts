@@ -31,6 +31,7 @@ import {
   seriesCodeAbi,
   editionCodeAbi,
   tempoFeeCostInToken,
+  TEMPO_PATH_USD,
   GasEstimateBelowFloorError,
   type Address,
   type PreparedTx,
@@ -329,7 +330,7 @@ async function simulateDryRun(
     let decimals: number;
     try {
       gasPrice = await client.getGasPrice();
-      ({token: feeToken, balance, decimals} = await readTempoFeeTokenBalance(client, expectedSigner));
+      ({token: feeToken, balance, decimals} = await readTempoFeeTokenBalance(client, expectedSigner, undefined, gas * gasPrice));
     } catch (err) {
       return unknown(`the call would succeed, but the Tempo fee-token cost could not be priced (${revertReason(err)})`);
     }
@@ -340,9 +341,12 @@ async function simulateDryRun(
       feeToken: {address: feeToken, decimals, estimatedCost: costInToken.toString(), balance: balance.toString()},
     };
     if (balance < costInToken) {
+      const fallback = feeToken.toLowerCase() === TEMPO_PATH_USD.toLowerCase()
+        ? ' Fund pathUSD or OUSD: without a fee-token preference, Tempo charges OUSD when pathUSD cannot cover the whole fee.'
+        : '';
       const reason =
         `insufficient fee-token funds — this send needs ≈${costUsd} (fee token ${feeToken}) but ${expectedSigner} holds only ` +
-        `${balance.toString()} token units — short by ${(costInToken - balance).toString()} units.`;
+        `${balance.toString()} token units — short by ${(costInToken - balance).toString()} units.${fallback}`;
       if (narrate) {
         console.log(`    ${dim(label)} ${C.orange}✗ would FAIL${C.reset} — ${reason}`);
         console.log(`    ${dim(''.padEnd(12))} ${dim('sending this now would run out of fee-token funds before it lands.')}`);

@@ -256,7 +256,9 @@ fee in USD at the RPC gas price, and `estimate.ethApprox` remains `null`. This a
 ERC-721 and ERC-1155 (`--copies`) code deploys, which estimate gas locally during a dry run and
 do not send deployment calldata or inline artwork to the RPC. A wallet may use a different
 gas price or priority fee. With `--sign`, browser wallets such as MetaMask submit a
-standard EVM transaction; Tempo uses the account's TIP-20 fee-token preference or defaults to pathUSD for deployments. See
+standard EVM transaction; Tempo uses the account's TIP-20 fee-token preference, else pathUSD,
+or OUSD when pathUSD cannot cover the whole fee. The CLI's own signer leaves the fee token to the
+same rules. See
 [network support](/docs/reference/deployments) for current availability.
 
 ## Optional utilities

@@ -27,15 +27,16 @@ qualification. `Beta` networks are still under production qualification.
 The CLI refuses disabled networks.
 
 Select Moderato with `ABX_CHAIN=tempo-moderato`. Use a self-funded wallet: fees are paid in a
-test TIP-20 stablecoin (pathUSD by default), not ETH. Sales must be free or use an ERC-20 payment
+test TIP-20 stablecoin, not ETH. Without a fee-token preference, Tempo charges pathUSD, or OUSD
+when pathUSD cannot cover the whole fee. Sales must be free or use an ERC-20 payment
 token; native-currency sales are unavailable. Get test tokens from the
 [Tempo faucet](https://docs.tempo.xyz/quickstart/faucet). Canonical contracts, including the
 factory implementations, have [exact-match source verification](https://repo.sourcify.dev/42431/0x2ff8828a9150401225bB217CAA8b9b5e666a1c97).
 
 Select Tempo mainnet with `ABX_CHAIN=tempo`. It is a production beta network: fees and payments use
-real TIP-20 stablecoins (pathUSD by default for deployments), and the same sale rules apply as on
-Moderato. Fund the signing wallet with pathUSD, or with the fee token set as its Tempo fee-token
-preference. Canonical contracts use the same addresses as Moderato and have
+real TIP-20 stablecoins, and the same fee and sale rules apply as on Moderato. Fund the signing
+wallet with pathUSD or OUSD, or with the token set as its Tempo fee-token preference. Canonical
+contracts use the same addresses as Moderato and have
 [exact-match source verification](https://repo.sourcify.dev/4217/0x2ff8828a9150401225bB217CAA8b9b5e666a1c97).
 Run the flow on Moderato first.
 

@@ -392,6 +392,27 @@ test('dry run: Tempo reports TIP-20 fee-token units under feeToken, never as nat
   assert.match(sponsored.reason as string, /USD in fees/);
 });
 
+test('dry run: a Tempo signer holding only OUSD is priced in OUSD, the token the protocol falls back to', async () => {
+  const ousd = '0x20c0000000000000000000006a37da5c996874be';
+  const client = (ousdBalance: bigint) =>
+    ({
+      ...fakeClient({}),
+      chain: {id: 4_217},
+      readContract: async ({address, functionName}: {address: string; functionName: string}) =>
+        functionName === 'userTokens' ? zeroAddress
+          : functionName === 'balanceOf' ? (address.toLowerCase() === ousd ? ousdBalance : 0n)
+            : 6,
+    }) as unknown as PublicClient;
+  const ok = await dryRunSimulation(preparedTx(), client(1_000_000n));
+  assert.equal(ok.status, 'would-succeed');
+  assert.deepEqual(ok.feeToken, {address: ousd, decimals: 6, estimatedCost: '125', balance: '1000000'});
+
+  const empty = await dryRunSimulation(preparedTx(), client(0n));
+  assert.equal(empty.status, 'would-revert');
+  assert.equal((empty.feeToken as {address: string}).address, '0x20c0000000000000000000000000000000000000');
+  assert.match(empty.reason as string, /Fund pathUSD or OUSD/);
+});
+
 test('dry run: sponsored direct CREATE estimates exact initcode without treating the zero-balance creator wallet as the gas payer', async () => {
   let sawTarget: Address | undefined = SIGNER;
   const simulation = await sponsoredDryRunSimulation(

@@ -82,6 +82,23 @@ test('Tempo self-payment carries its TIP-20 fee token so the required balance is
   assert.match(describeCreatorPayment({mode: 'self-paid', requiredBalance: 10n ** 18n, maxFeePerGas: '0x1', maxPriorityFeePerGas: '0x0'}), /≈1 ETH/);
 });
 
+test('Tempo self-payment quotes OUSD for a creator wallet whose pathUSD cannot cover the maximum fee', async () => {
+  const ousd = '0x20c0000000000000000000006a37da5c996874be';
+  const tempo = {...account, capabilities: {...account.capabilities, walletChains: [4_217], sponsoredChains: []}};
+  const rpc = {
+    ...client(0n, 4_217),
+    estimateFeesPerGas: async () => ({maxFeePerGas: 10n ** 13n, maxPriorityFeePerGas: 0n}),
+    readContract: async ({address, functionName}: {address: string; functionName: string}) =>
+      functionName === 'userTokens' ? '0x0000000000000000000000000000000000000000'
+        : functionName === 'balanceOf' ? (address.toLowerCase() === ousd ? 2_000_000n : 500_000n)
+          : 6,
+  } as unknown as PublicClient;
+  const payment = await quoteCreatorPayment(rpc, tempo, {...tx, chainId: 4_217}, 100_000n);
+  assert.equal(payment.mode, 'self-paid');
+  assert.equal(payment.requiredBalance, 1_000_000n);
+  assert.deepEqual(payment.feeToken, {address: ousd, decimals: 6});
+});
+
 test('funded Base wallet self-pays; fee reserve includes L1 and operator charges', async () => {
   const call = {...tx, chainId: 8453};
   assert.equal(

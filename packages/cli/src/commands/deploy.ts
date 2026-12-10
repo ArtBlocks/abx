@@ -427,7 +427,7 @@ export async function warnUnfunded(publicClient: PublicClient, address: Address,
     if (isTempoChainId(publicClient.chain?.id ?? resolveChain(CHAIN).id)) {
       const {token, balance} = await readTempoFeeTokenBalance(publicClient, address);
       if (balance === 0n) {
-        warn(`signer ${address} has 0 TIP-20 fee token (${token}) on ${CHAIN} — fund pathUSD/fee token, then sign.`);
+        warn(`signer ${address} has 0 TIP-20 fee token (${token}) on ${CHAIN} — fund pathUSD or OUSD (or its fee-token preference), then sign.`);
       }
       return;
     }

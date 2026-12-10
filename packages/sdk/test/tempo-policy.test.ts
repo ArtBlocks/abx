@@ -4,6 +4,8 @@ import {zeroAddress, type Address, type PublicClient} from 'viem';
 import {
   TEMPO_CHUNK_GAS_PER_BYTE,
   TEMPO_ESTIMATE_GAS_ALLOWANCE,
+  TEMPO_FALLBACK_FEE_TOKENS,
+  TEMPO_OUSD,
   TEMPO_PATH_USD,
   TEMPO_PIN_GAS_CAP,
   TEMPO_TX_GAS_BUDGET,
@@ -12,10 +14,30 @@ import {
   formatTempoFeeCost,
   isTempoChainId,
   isTempoNativeSale,
+  readTempoFeeTokenBalance,
   resolveTempoFeeToken,
   tempoFeeCostInToken,
   txGasBudgetForChain,
 } from '../src/index.js';
+
+const ACCOUNT = '0x1111111111111111111111111111111111111111' as Address;
+const PREFERRED = '0x20c0000000000000000000000000000000000001' as Address;
+
+/** FeeManager preference plus per-token balances; every TIP-20 here has 6 decimals. */
+function feeClient(opts: {preference?: Address; balances?: Record<string, bigint>}): PublicClient {
+  return {
+    readContract: async ({address, functionName}: {address: Address; functionName: string}) => {
+      if (functionName === 'userTokens') return opts.preference ?? zeroAddress;
+      if (functionName === 'decimals') return 6;
+      if (functionName === 'balanceOf') return opts.balances?.[address.toLowerCase()] ?? 0n;
+      throw new Error(`unexpected ${functionName}`);
+    },
+  } as unknown as PublicClient;
+}
+
+const balances = (pathUsd: bigint, ousd: bigint) => ({[TEMPO_PATH_USD.toLowerCase()]: pathUsd, [TEMPO_OUSD.toLowerCase()]: ousd});
+// 100_000 gas × 1e13 = 1e18 (1 USD) = 1_000_000 base units of a 6-decimal token.
+const ONE_USD_FEE = 100_000n * 10n ** 13n;
 
 test('isTempoChainId recognizes Moderato and mainnet only', () => {
   assert.equal(isTempoChainId(42_431), true);
@@ -60,4 +82,50 @@ test('resolveTempoFeeToken falls back to pathUSD when FeeManager has no preferen
   const token = await resolveTempoFeeToken(client, '0x1111111111111111111111111111111111111111');
   assert.equal(token.toLowerCase(), TEMPO_PATH_USD.toLowerCase());
   assert.ok(TEMPO_PIN_GAS_CAP === 30_000_000n);
+});
+
+test('the T13 fallback order is pathUSD, then OUSD', () => {
+  assert.deepEqual(TEMPO_FALLBACK_FEE_TOKENS, [TEMPO_PATH_USD, TEMPO_OUSD]);
+});
+
+test('resolveTempoFeeToken honors a FeeManager preference even when it cannot cover the fee', async () => {
+  const client = feeClient({preference: PREFERRED, balances: balances(10_000_000n, 10_000_000n)});
+  assert.equal(await resolveTempoFeeToken(client, ACCOUNT, ONE_USD_FEE), PREFERRED);
+});
+
+test('resolveTempoFeeToken picks pathUSD when it covers the maximum fee', async () => {
+  const client = feeClient({balances: balances(1_000_000n, 5_000_000n)});
+  assert.equal(await resolveTempoFeeToken(client, ACCOUNT, ONE_USD_FEE), TEMPO_PATH_USD);
+});
+
+test('resolveTempoFeeToken picks OUSD for an account whose pathUSD cannot cover the fee', async () => {
+  assert.equal(await resolveTempoFeeToken(feeClient({balances: balances(0n, 1_000_000n)}), ACCOUNT, ONE_USD_FEE), TEMPO_OUSD);
+  // Balances are never combined: 0.6 pathUSD + 0.6 OUSD does not pay a 1 USD fee in pathUSD.
+  assert.equal(await resolveTempoFeeToken(feeClient({balances: balances(600_000n, 1_000_000n)}), ACCOUNT, ONE_USD_FEE), TEMPO_OUSD);
+});
+
+test('resolveTempoFeeToken reports a shortfall against pathUSD when neither fallback token covers the fee', async () => {
+  const client = feeClient({balances: balances(600_000n, 600_000n)});
+  assert.equal(await resolveTempoFeeToken(client, ACCOUNT, ONE_USD_FEE), TEMPO_PATH_USD);
+});
+
+test('resolveTempoFeeToken rounds the maximum fee up to whole base units, as the protocol does', async () => {
+  // 1e12 + 1 (1e18-scaled USD) is just over one base unit, so it needs two.
+  const client = feeClient({balances: balances(1n, 2n)});
+  assert.equal(await resolveTempoFeeToken(client, ACCOUNT, 10n ** 12n + 1n), TEMPO_OUSD);
+});
+
+test('without a fee amount, the first fallback token holding a balance is reported', async () => {
+  assert.equal(await resolveTempoFeeToken(feeClient({balances: balances(0n, 1n)}), ACCOUNT), TEMPO_OUSD);
+  assert.equal(await resolveTempoFeeToken(feeClient({balances: balances(1n, 1n)}), ACCOUNT), TEMPO_PATH_USD);
+  assert.equal(await resolveTempoFeeToken(feeClient({}), ACCOUNT), TEMPO_PATH_USD);
+});
+
+test('readTempoFeeTokenBalance reads the balance of the token the fallback selects', async () => {
+  const client = feeClient({balances: balances(0n, 2_500_000n)});
+  assert.deepEqual(await readTempoFeeTokenBalance(client, ACCOUNT, undefined, ONE_USD_FEE), {
+    token: TEMPO_OUSD,
+    balance: 2_500_000n,
+    decimals: 6,
+  });
 });
