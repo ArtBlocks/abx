@@ -50,10 +50,11 @@ export function laneFromFlags(flags: Flags): Lane {
   const normalized = flags.embedded !== undefined ? {...flags, sponsor: flags.embedded} : flags;
   const named = (['send', 'sign', 'sponsor', 'unsigned'] as const).filter((k) => normalized[k] !== undefined);
   if (named.length > 1) {
+    const labels = named.map((lane) => (lane === 'sponsor' ? '--embedded' : `--${lane}`));
     throw new Error(
-      `pick ONE signing lane, not ${named.length}: ${named.map((n) => `--${n}`).join(' and ')}. ` +
+      `pick ONE signing lane, not ${named.length}: ${labels.join(' and ')}. ` +
         `--send signs with the hot/env key (the default, so it can also be omitted) · --sign opens a ` +
-        `wallet page · --sponsor uses your ABX creator wallet · --unsigned prints the transaction for you to sign elsewhere.`,
+        `wallet page · --embedded (alias --sponsor) uses your ABX creator wallet · --unsigned prints the transaction for you to sign elsewhere.`,
     );
   }
   // PRESENCE, not truthiness. A bare `--sign` parses to `'true'`, but `--sign=` parses to `''`, which

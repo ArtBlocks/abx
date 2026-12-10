@@ -11,7 +11,7 @@ import {resolve} from 'node:path';
 import {parseEther, zeroAddress, type Address, type Hex, type PublicClient} from 'viem';
 import type {PreparedTx} from '@artblocks/abx-sdk';
 import {confirmSend, gatedSend, laneFromFlags, previewSigner} from '../src/riskgate.js';
-import type {Flags} from '../src/flags.js';
+import {parseFlags, type Flags} from '../src/flags.js';
 
 const SRC_DIR = resolve(import.meta.dirname, '../src');
 
@@ -28,6 +28,16 @@ function allSourceFiles(): string[] {
 }
 
 // ── laneFromFlags: the one place --sign/--unsigned/default-send is decided ───
+
+test('laneFromFlags: both creator-wallet spellings select the lane; conflicts name --embedded', () => {
+  for (const flag of ['--embedded', '--sponsor']) {
+    assert.equal(laneFromFlags(parseFlags([flag])), 'sponsor');
+    assert.throws(
+      () => laneFromFlags(parseFlags(['--sign', flag])),
+      /pick ONE signing lane, not 2: --sign and --embedded\./,
+    );
+  }
+});
 
 test('laneFromFlags: default send; named wallet, sponsor, and cold lanes', () => {
   assert.equal(laneFromFlags({}), 'send');
