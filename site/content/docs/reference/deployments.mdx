@@ -16,7 +16,7 @@ ABX is adding EVM networks. This table is the central human-readable list.
 | Ethereum | `1` | Production | Supported | Deployed | No |
 | Arbitrum | `42161` | Production | Supported | Deployed | Available |
 | Tempo Moderato | `42431` | Testnet | Experimental | Deployed | No |
-| Tempo | `4217` | Production | Disabled | Not deployed | No |
+| Tempo | `4217` | Production | Beta | Deployed | No |
 
 Sponsorship is available to eligible accounts and may be limited or paused. Check the live service
 descriptor and your account capabilities before relying on sponsored gas in the `--embedded` lane. Wallet self-payment is a separate live
@@ -31,6 +31,13 @@ test TIP-20 stablecoin (pathUSD by default), not ETH. Sales must be free or use 
 token; native-currency sales are unavailable. Get test tokens from the
 [Tempo faucet](https://docs.tempo.xyz/quickstart/faucet). Canonical contracts, including the
 factory implementations, have [exact-match source verification](https://repo.sourcify.dev/42431/0x2ff8828a9150401225bB217CAA8b9b5e666a1c97).
+
+Select Tempo mainnet with `ABX_CHAIN=tempo`. It is a production beta network: fees and payments use
+real TIP-20 stablecoins (pathUSD by default for deployments), and the same sale rules apply as on
+Moderato. Fund the signing wallet with pathUSD, or with the fee token set as its Tempo fee-token
+preference. Canonical contracts use the same addresses as Moderato and have
+[exact-match source verification](https://repo.sourcify.dev/4217/0x2ff8828a9150401225bB217CAA8b9b5e666a1c97).
+Run the flow on Moderato first.
 
 Before a production transaction, run the same flow on the paired testnet. Review the network, signer,
 transaction group, value, and locks. ABX has not had a comprehensive independent security audit.
@@ -83,12 +90,13 @@ Address resolution follows this order: explicit option, environment override, SD
 | Ethereum | `1` | <CopyAddress>0x3ea5c3C81Afd98Ed8BC7126eA8fEb3fCf09ED1bc</CopyAddress> |
 | Arbitrum | `42161` | <CopyAddress>0xC62388491a46e28AE1e69B47Fd09ab99d35d6CA1</CopyAddress> |
 | Tempo Moderato | `42431` | <CopyAddress>0xC62388491a46e28AE1e69B47Fd09ab99d35d6CA1</CopyAddress> |
+| Tempo | `4217` | <CopyAddress>0xC62388491a46e28AE1e69B47Fd09ab99d35d6CA1</CopyAddress> |
 
 Ethereum and Sepolia use the Art Blocks `DependencyRegistryV0` at
 <CopyAddress>0x37861f95882ACDba2cCD84F5bFc4598e2ECDDdAF</CopyAddress> and
 <CopyAddress>0x5Fcc415BCFb164C5F826B5305274749BeB684e9b</CopyAddress>, respectively. Base, Base Sepolia, Robinhood Chain
-Testnet, Robinhood Chain, Arbitrum Sepolia, Arbitrum, and Tempo Moderato have no canonical dependency
-registry.
+Testnet, Robinhood Chain, Arbitrum Sepolia, Arbitrum, Tempo Moderato, and Tempo have no canonical
+dependency registry.
 
 A dependency registry is separate from the token and factories. A collection may set its own registry
 until it locks dependencies. Adding a registry later does not require a new token deployment.
@@ -109,7 +117,7 @@ default gateways. Its address is a pure function of the build and those argument
 
 | Contract | Previous address | Chains |
 | --- | --- | --- |
-| `AbxMetadataRenderer` spec v12 | <CopyAddress>0xBfa4181cd005b2CA64f8F124456c9fb6111a3A27</CopyAddress> | All deployed networks except Tempo Moderato |
+| `AbxMetadataRenderer` spec v12 | <CopyAddress>0xBfa4181cd005b2CA64f8F124456c9fb6111a3A27</CopyAddress> | All deployed networks except Tempo Moderato and Tempo |
 | `AbxGenerator` | <CopyAddress>0x05823faC69865F8A6c15c69D1Cb8F10Db87014e2</CopyAddress> | Base Sepolia |
 | `AbxGenerator` | <CopyAddress>0x7fcf8118D400FF004fF0772a37c24196D9aA7b17</CopyAddress> | Sepolia |
 | `AbxGenerator` | <CopyAddress>0x4F74De4835B51414a4DA83527589aEDc41A26FaE</CopyAddress> | Robinhood Chain Testnet, Base, Robinhood Chain |

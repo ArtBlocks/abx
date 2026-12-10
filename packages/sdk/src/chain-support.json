@@ -89,8 +89,8 @@
       "name": "Tempo",
       "environment": "production",
       "pairedChain": "tempo-moderato",
-      "contractStatus": "not-deployed",
-      "supportLevel": "disabled"
+      "contractStatus": "deployed",
+      "supportLevel": "beta"
     }
   ]
 }

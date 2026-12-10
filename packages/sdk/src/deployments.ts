@@ -256,6 +256,16 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
     ...CANONICAL,
     generator: '0xC62388491a46e28AE1e69B47Fd09ab99d35d6CA1', // replaces 0x53818B5d272E24BE03358350fbe67FBEe59cE239 (same constructor arguments, same output)
   },
+  // Tempo (production beta). Canonical infrastructure was deployed after qualification on Tempo
+  // Moderato, and all 22 canonical contracts have exact creation and runtime matches on Sourcify.
+  // No default dependency registry. The deployer's nonce-zero asset writes reproduce Moderato's
+  // SSTORE2 pointers and generator address:
+  // abxJsPointer 0x3B5DE3BC8952a4ee2c6c8a593f5185e134942696,
+  // gunzipScriptPointer 0xfD621D47b26c6674d446d63B883539090e316918.
+  4217: {
+    ...CANONICAL,
+    generator: '0xC62388491a46e28AE1e69B47Fd09ab99d35d6CA1',
+  },
 };
 
 /** The canonical deployment record a *new* deploy on this chain should use (empty if the chain

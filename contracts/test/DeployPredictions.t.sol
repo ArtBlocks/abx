@@ -24,6 +24,8 @@ contract DeployPredictionsTest is Test {
     string internal constant MANIFEST = "../packages/sdk/src/deployments.ts";
 
     uint256[8] internal CHAINS = [uint256(11155111), 84532, 46630, 421614, 8453, 4663, 1, 42161];
+    /// @dev Shipped chains that started at the current generator generation, so they have no prior one.
+    uint256[2] internal CURRENT_GENERATION_CHAINS = [uint256(42431), 4217];
 
     string internal manifest;
     bool internal haveManifest;
@@ -57,13 +59,20 @@ contract DeployPredictionsTest is Test {
     function test_GeneratorPredictionsMatchTheManifest() public {
         if (!haveManifest) return vm.skip(true);
         for (uint256 i; i < CHAINS.length; ++i) {
-            string memory marker = string.concat("\n  ", vm.toString(CHAINS[i]), ": {\n    ...CANONICAL,\n    generator: '");
-            assertEq(
-                script.predictFor(CHAINS[i]),
-                _addressAfter(marker, 0),
-                string.concat("manifest generator for chain ", vm.toString(CHAINS[i]))
-            );
+            _assertGeneratorPrediction(CHAINS[i]);
         }
+        for (uint256 i; i < CURRENT_GENERATION_CHAINS.length; ++i) {
+            _assertGeneratorPrediction(CURRENT_GENERATION_CHAINS[i]);
+        }
+    }
+
+    function _assertGeneratorPrediction(uint256 chainId) internal view {
+        string memory marker = string.concat("\n  ", vm.toString(chainId), ": {\n    ...CANONICAL,\n    generator: '");
+        assertEq(
+            script.predictFor(chainId),
+            _addressAfter(marker, 0),
+            string.concat("manifest generator for chain ", vm.toString(chainId))
+        );
     }
 
     function test_RendererPredictionMatchesTheManifest() public {

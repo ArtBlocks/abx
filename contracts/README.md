@@ -296,7 +296,7 @@ store, minter, seed source) is cross-chain-identical and computable before the f
 exception is `AbxGenerator`, whose constructor bakes chain-specific immutables (asset pointers +
 dependency registry) → its address legitimately differs per chain.
 
-Three operational notes:
+Four operational notes:
 
 - **Deploy the libraries yourself, first, and pin them.** `DeployLibraries.s.sol` CREATE2s
   `AbxMetadataLib`, `AbxParamsLib`, `AbxCodeLib`, and `AbxEditionLib` through the keyless proxy at
@@ -339,6 +339,14 @@ Three operational notes:
 - **Public RPCs can nonce-race** across rapid back-to-back script runs — add `--slow` (waits for each
   receipt) if you see `nonce too low`. CREATE2 addresses are nonce-independent, so a failed run just
   needs a retry; the target address is unchanged.
+- **Tempo needs live gas limits.** Do not broadcast these scripts to Tempo with forge's gas limits.
+  Forge prices its simulation like a standard EVM, while Tempo charges about 1,000 gas per stored
+  byte and about 250,000 per new storage slot: on Tempo mainnet, forge limited the two SSTORE2 writes
+  to 0.45M and 2.70M gas against live estimates of 2.18M and 10.38M. Each transaction must also stay
+  under Tempo's 30M per-transaction cap, which the code factories approach. Size every transaction
+  from a live `eth_estimateGas` with at most a 5% buffer. To reproduce the paired testnet's asset
+  pointers and generator, send `DeployAbxGenerator`'s transactions first: its SSTORE2 writes are
+  nonce-dependent `CREATE`s from the deployer.
 
 The CLI's lazy deployers for the single-profile keyless singletons (`ensureRenderer`,
 `ensureChunkStore`, `ensureFixedPriceMinter`, `ensureSeedSource`) also use CREATE2 with the same
@@ -417,7 +425,9 @@ forge verify-contract <addr> src/renderers/AbxChunkStore.sol:AbxChunkStore \
 Run it for each deployed chain (`--chain sepolia`, `--chain base-sepolia`, `--chain base`,
 `--chain arbitrum-sepolia`, `--chain arbitrum`, or `--chain mainnet`). Robinhood Chain explorers use
 Blockscout: pass chain ID `46630` (testnet) or `4663` (production), `--verifier blockscout`, and the
-matching explorer API URL from Robinhood's official deployment guide.
+matching explorer API URL from Robinhood's official deployment guide. Tempo has no
+Etherscan-compatible explorer API: verify Tempo Moderato (`42431`) and Tempo (`4217`) through
+Sourcify's v2 API as described below.
 `--compilation-profile default` is required whenever the build cache holds more than one profile
 (otherwise forge stops with *"Ambiguous compilation profiles found in cache"*).
 
