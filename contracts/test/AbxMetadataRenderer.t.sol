@@ -660,6 +660,24 @@ contract AbxMetadataRendererTest is Test {
         _assertContains(json, '"field":"banner_image","source":"ipfs"');
     }
 
+    function test_ContractUriPreservesCollectionImageEmbeds() public {
+        IAbxOnChainMetadata.FieldInput[] memory collectionFields =
+            new IAbxOnChainMetadata.FieldInput[](2);
+        collectionFields[0] = _field(BANNER_IMAGE, URL, bytes("data:image/png;base64,AP+A"));
+        collectionFields[1] = _field(FEATURED_IMAGE, INLINE, bytes("data:image/svg+xml,%3Csvg/%3E"));
+        OneOfOneImage nft = OneOfOneImage(
+            factory.deploy(
+                _paramsC(
+                    address(renderer), new IAbxOnChainMetadata.FieldInput[](0), collectionFields
+                )
+            )
+        );
+
+        string memory json = _decodeJson(nft.contractURI());
+        _assertContains(json, '"banner_image":"data:image/png;base64,AP+A"');
+        _assertContains(json, '"featured_image":"data:image/svg+xml,%3Csvg/%3E"');
+    }
+
     /// The gateway keys are a SERVING PREFERENCE, not metadata. Neither document may carry them.
     function test_GatewayFieldsNeverAppearInEitherDocument() public {
         IAbxOnChainMetadata.FieldInput[] memory f = new IAbxOnChainMetadata.FieldInput[](1);

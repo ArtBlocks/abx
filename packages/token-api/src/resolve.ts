@@ -82,18 +82,26 @@ export function decodeCollectionArtwork(bytes: Uint8Array): {
     const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
     if (/^(?:https?|ipfs|ar|arweave):\/\/\S+$/i.test(text.trim())) return {...opaque, locator: text};
 
-    const data = parseDataUri(text);
-    if (!data || !isDeclarableImageType(data.mime.toLowerCase())) return opaque;
+    return decodeCollectionArtworkDataUri(text) ?? opaque;
+  } catch {
+    return opaque;
+  }
+}
 
+/** Decode declared image data for either a byte field or a collection URL field. */
+export function decodeCollectionArtworkDataUri(text: string): {bytes: Uint8Array; contentType: string} | null {
+  const data = parseDataUri(text.replace(/^data:[^,]*/i, (header) => header.toLowerCase()));
+  if (!data || !isDeclarableImageType(data.mime)) return null;
+  try {
     // Decode valid percent escapes as bytes and leave literal percent signs intact.
     const payload = Buffer.from(data.body).toString('latin1')
       .replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
     return {
       bytes: Buffer.from(data.base64 ? atob(payload) : payload, 'latin1'),
-      contentType: data.mime.toLowerCase(),
+      contentType: data.mime,
     };
   } catch {
-    return opaque;
+    return null;
   }
 }
 

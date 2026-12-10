@@ -9,6 +9,7 @@ import {
   isolateProjectContent,
   isProjectContentPath,
   fieldOf,
+  inlineText,
   makePublicClient,
   normalizeAttributes,
   renderArtifactKey,
@@ -34,7 +35,7 @@ import {fallbackImageSvg, IMAGE_MEDIA_TYPE} from './content.js';
 import {buildContractMetadata, buildTokenMetadata, fieldMimeType, tokenArtifacts, type DisplayMeta, type PlaneAccess} from './metadata.js';
 import {currentRenderArtifact, currentSettledInputsHash, isCodeProject, liveViewAvailability, resolveLiveView, resolveLocatorUrl} from './code.js';
 import {depStatusReport} from './deps.js';
-import {resolveFieldBytes, resolveFieldRendered, decodeCollectionArtwork, isCollectionArtwork, COLLECTION_TOKEN_ID} from './resolve.js';
+import {resolveFieldBytes, resolveFieldRendered, decodeCollectionArtwork, decodeCollectionArtworkDataUri, isCollectionArtwork, COLLECTION_TOKEN_ID} from './resolve.js';
 import {renderDashboard, renderIndex} from './dashboard.js';
 import {watchIntervalMs} from './watcher.js';
 import {
@@ -812,6 +813,10 @@ async function serveFieldArtifact(
         return;
       }
       return sendJson(res, 404, {error: `'${field}' bytes not in this node's custody (on-chain ${entry.representation} anchor only)`});
+    }
+    if (!tokenEntry && isCollectionArtwork(field) && entry.representation === R.url) {
+      const image = decodeCollectionArtworkDataUri(inlineText(entry));
+      if (image) return sendContent(image.bytes, image.contentType, 'public, max-age=300');
     }
     const locator = fieldLocatorUrl(state, entry, tokenId);
     if (locator) {

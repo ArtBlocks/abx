@@ -21,7 +21,7 @@ import {
   type TokenState,
 } from '@artblocks/abx-sdk';
 import {contentTypeFromPath, type StorageBackend} from '@artblocks/abx-storage';
-import {resolveFieldBytes, resolveFieldRendered, decodeCollectionArtwork, COLLECTION_TOKEN_ID} from './resolve.js';
+import {resolveFieldBytes, resolveFieldRendered, decodeCollectionArtwork, decodeCollectionArtworkDataUri, COLLECTION_TOKEN_ID} from './resolve.js';
 import {currentRenderArtifact, currentSettledInputsHash, isCodeProject, liveViewEnabled, liveViewUrl} from './code.js';
 
 /**
@@ -363,15 +363,17 @@ async function resolveText(
   if (entry && (entry.representation === R.url || entry.representation === R.urlTemplate)) {
     const raw = inlineText(entry);
     const value = entry.representation === R.urlTemplate && opts.tokenId != null ? applyTemplate(raw, opts.tokenId) : raw;
-    return {
-      value,
-      prov: {
-        field,
-        source: entry.representation as FieldProvenance['source'],
-        status: 'on-chain',
-        note: scopeNote('stored on chain; the value is a locator', fromCollection),
-      },
+    const prov: FieldProvenance = {
+      field,
+      source: entry.representation as FieldProvenance['source'],
+      status: 'on-chain',
+      note: scopeNote('stored on chain; the value is a locator', fromCollection),
     };
+    if (opts.collectionArtworkRoute && entry.representation === R.url) {
+      const image = decodeCollectionArtworkDataUri(raw);
+      if (image) return {value: opts.collectionArtworkRoute, prov, artworkType: image.contentType};
+    }
+    return {value, prov};
   }
   if (offChain != null) {
     return noteRendererFailure({value: offChain, prov: offChainProv(field, entry, offChain)});
@@ -1269,8 +1271,8 @@ export async function buildContractMetadata(
   if (creatorLinks.value !== null) provenance.push(creatorLinks.prov);
   if (license.value !== null) provenance.push(license.prov);
 
-  // Byte-backed banner and featured images live at the collection's existing artifact routes.
-  // Stored locator text keeps the same top-level value.
+  // Byte-backed banner and featured images live at the collection's existing artifact routes,
+  // including image data URIs that deploy flags store under the URL representation.
   const dataRoute = (field: string) => `${baseUrl}/c/${chainId}/${state.address}/data/${field}`;
   const bannerImage = await resolveText(client, state.address, f, F.bannerImage, undefined, null, undefined, {
     ...collOpts, collectionArtworkRoute: dataRoute(F.bannerImage),
