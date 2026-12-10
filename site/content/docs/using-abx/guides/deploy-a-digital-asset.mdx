@@ -43,9 +43,10 @@ ABX_CHAIN=base-sepolia abx deploy \
   --onchain-uri --embedded --dry-run
 ```
 
-Review the network, signer and payment mode in the preview. To deploy on that testnet, replace
-`--dry-run` with `--confirm` in the same command. The CLI opens your browser for the first wallet
-grant when approval is needed.
+Review the network, signer, and payment mode in the preview. In an interactive terminal, rerun
+the command with `--confirm` in place of `--dry-run` to get a prompt before the first write.
+`--confirm` prompts only when standard input is a terminal and `--yes` is absent. The CLI opens
+your browser when the creator wallet needs its first grant. See the [CLI reference](/docs/reference/cli#signing-lanes).
 
 Useful choices:
 
@@ -173,14 +174,16 @@ Dry runs report the selected signing lane and conservative readiness. `blocked` 
 invalid local prerequisites; `unknown` means a wallet connection, external signature, creator grant,
 payment eligibility, execution, or funding has not been verified. Only a matching hot key with a
 successful existing execution/funding simulation earns `ready`. Credential presence alone does not.
-Deploy JSON adds `readiness` beside its existing version-3 `plan`; prepared-write JSON includes
-`readiness` beside its existing simulation. These checks never refresh grants, provision wallets, or send
-transactions, and add no RPC calls. Nonzero transaction value cannot use gas sponsorship; an
-eligible creator wallet may instead self-pay.
+Deploy JSON reports `readiness` alongside `plan`. Prepared-write JSON reports `readiness` alongside
+the simulation. See the [CLI reference](/docs/reference/cli#deploy) for the current deploy-plan schema.
+
+These checks never refresh grants, provision wallets, or send transactions, and add no RPC calls.
+Transactions that transfer native value require self-payment when using the creator wallet.
 
 The browser signing lane connects once for a staged workflow and asks for explicit approval of each
 action. Rejection or cancellation ends the session. An abandoned session expires after 30 minutes
 without a connection or completed action. Inspect confirmed transaction hashes before resuming a
 partially completed deployment; approval of a session does not approve later transactions.
 
-After deployment, run `abx verify <address>`.
+After deployment, run `abx verify <address>` on the same network. See
+[Verify a project](/docs/reference/deployments#verify-a-project).

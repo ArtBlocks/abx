@@ -60,7 +60,7 @@ function assertSponsorConfiguredWithEnv(chainKey: string, env: NodeJS.ProcessEnv
     );
   }
   if (!readCreatorAccountToken(env)) {
-    throw new Error('--sponsor needs a saved ABX account credential or ABX_SERVICES_API_KEY. Sign in with the CLI first.');
+    throw new Error('Creator-wallet signing needs an ABX account credential. Sign in with the CLI or set ABX_SERVICES_API_KEY.');
   }
 }
 

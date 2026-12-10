@@ -307,7 +307,7 @@ test('sponsor preflight permits Base and Arbitrum networks behind the live accou
   try {
     delete process.env.ABX_SERVICES_API_KEY;
     for (const chain of eligible) {
-      assert.throws(() => assertSponsorConfigured(chain), /ABX_SERVICES_API_KEY/);
+      assert.throws(() => assertSponsorConfigured(chain), /^Error: Creator-wallet signing needs an ABX account credential.*ABX_SERVICES_API_KEY/);
     }
     process.env.ABX_SERVICES_API_KEY = 'abx_test_key';
     for (const chain of eligible) {
