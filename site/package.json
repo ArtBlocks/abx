@@ -13,6 +13,7 @@
     "types:check": "fumadocs-mdx && next typegen && tsc --noEmit"
   },
   "dependencies": {
+    "@next/third-parties": "16.5.1",
     "@phosphor-icons/react": "^2.1.10",
     "cnfast": "^0.2.0",
     "fumadocs-core": "^16.17.10",
