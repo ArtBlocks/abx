@@ -34,7 +34,7 @@ import {fallbackImageSvg, IMAGE_MEDIA_TYPE} from './content.js';
 import {buildContractMetadata, buildTokenMetadata, fieldMimeType, tokenArtifacts, type DisplayMeta, type PlaneAccess} from './metadata.js';
 import {currentRenderArtifact, currentSettledInputsHash, isCodeProject, liveViewAvailability, resolveLiveView, resolveLocatorUrl} from './code.js';
 import {depStatusReport} from './deps.js';
-import {resolveFieldBytes, resolveFieldRendered, COLLECTION_TOKEN_ID} from './resolve.js';
+import {resolveFieldBytes, resolveFieldRendered, decodeCollectionArtwork, isCollectionArtwork, COLLECTION_TOKEN_ID} from './resolve.js';
 import {renderDashboard, renderIndex} from './dashboard.js';
 import {watchIntervalMs} from './watcher.js';
 import {
@@ -775,6 +775,10 @@ async function serveFieldArtifact(
   try {
     const onChain = await resolveFieldBytes(chainClientLazy(), entry);
     if (onChain) {
+      if (!token && isCollectionArtwork(field)) {
+        const img = decodeCollectionArtwork(onChain);
+        return sendContent(img.bytes, img.contentType, 'public, max-age=300');
+      }
       return sendContent(onChain, await fieldMimeType(chainClientLazy(), state, entry, field, tokenId, display, storage, token?.fields), 'public, max-age=300');
     }
     // computed on-chain at read — the collection surface passes the sentinel id (no token).

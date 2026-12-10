@@ -21,7 +21,7 @@ import {
   type TokenState,
 } from '@artblocks/abx-sdk';
 import {contentTypeFromPath, type StorageBackend} from '@artblocks/abx-storage';
-import {resolveFieldBytes, resolveFieldRendered, COLLECTION_TOKEN_ID} from './resolve.js';
+import {resolveFieldBytes, resolveFieldRendered, decodeCollectionArtwork, COLLECTION_TOKEN_ID} from './resolve.js';
 import {currentRenderArtifact, currentSettledInputsHash, isCodeProject, liveViewEnabled, liveViewUrl} from './code.js';
 
 /**
@@ -275,15 +275,22 @@ async function resolveText(
   // prefixes, and an optional parameter cannot precede a required one. Every call site already
   // passes this positionally anyway.
   fallbackProv: FieldProvenance | undefined,
-  opts: {gateways: GatewayPrefixes; collectionFields?: MetadataField[]; tokenId?: string; uriRoute?: string},
-): Promise<{value: string | null; prov: FieldProvenance}> {
+  opts: {
+    gateways: GatewayPrefixes; collectionFields?: MetadataField[]; tokenId?: string;
+    uriRoute?: string; collectionArtworkRoute?: string;
+  },
+): Promise<{value: string | null; prov: FieldProvenance; artworkType?: string}> {
   const {entry, fromCollection} = fieldWithFallback(fields, opts.collectionFields, field);
   // on-chain content (inline/reader, ±gzip) → the document bytes, decoded.
   const onChain = await resolveFieldBytes(client, entry);
   if (onChain !== null && entry) {
-    // The bytes reached the document either way; `uriRoute` only decides whether they ride IN it.
-    const value = opts.uriRoute ?? new TextDecoder().decode(onChain);
-    return {value, prov: onChainProv(field, entry.representation, fromCollection)};
+    const prov = onChainProv(field, entry.representation, fromCollection);
+    if (opts.collectionArtworkRoute) {
+      const artwork = decodeCollectionArtwork(onChain);
+      if (artwork.locator !== undefined) return {value: artwork.locator, prov};
+      return {value: opts.collectionArtworkRoute, prov, artworkType: artwork.contentType};
+    }
+    return {value: opts.uriRoute ?? new TextDecoder().decode(onChain), prov};
   }
   // Computed on-chain at read (`renderer`) — the field's value is a field-renderer address, so the
   // content only exists after an eth_call. This branch mirrors {AbxMetadataRenderer._appendText}'s
@@ -1262,16 +1269,15 @@ export async function buildContractMetadata(
   if (creatorLinks.value !== null) provenance.push(creatorLinks.prov);
   if (license.value !== null) provenance.push(license.prov);
 
-  // The two reserved collection IMAGE keys. Both are top-level here, and both are top-level on the
-  // on-chain renderer as of spec v10 — the point of the three-list table in
-  // site/content/docs/protocol/metadata.mdx is that a key BOTH planes can emit must not be emitted by only
-  // one of them. Two things were wrong before v10: `featured_image` appeared in `artifacts` alone
-  // (reserved, so filtered out of the top level, yet still listed — "reserved but only in artifacts",
-  // which is neither), and `banner_image` was top-level only for `representation === url`, so an
-  // `inline` or `reader` banner silently dropped even though both resolve fine. Every chain-reachable
-  // representation now counts, matching `_appendContractText` on the renderer.
-  const bannerImage = await resolveText(client, state.address, f, F.bannerImage, undefined, null, undefined, collOpts);
-  const featuredImage = await resolveText(client, state.address, f, F.featuredImage, undefined, null, undefined, collOpts);
+  // Byte-backed banner and featured images live at the collection's existing artifact routes.
+  // Stored locator text keeps the same top-level value.
+  const dataRoute = (field: string) => `${baseUrl}/c/${chainId}/${state.address}/data/${field}`;
+  const bannerImage = await resolveText(client, state.address, f, F.bannerImage, undefined, null, undefined, {
+    ...collOpts, collectionArtworkRoute: dataRoute(F.bannerImage),
+  });
+  const featuredImage = await resolveText(client, state.address, f, F.featuredImage, undefined, null, undefined, {
+    ...collOpts, collectionArtworkRoute: dataRoute(F.featuredImage),
+  });
   if (bannerImage.value !== null) provenance.push(bannerImage.prov);
   if (featuredImage.value !== null) provenance.push(featuredImage.prov);
 
@@ -1286,11 +1292,13 @@ export async function buildContractMetadata(
   for (const n of artifactNames) {
     const entry = fieldOf(f, n);
     if (!entry || entry.representation === R.urlTemplate) continue; // a per-token template lists on tokens
+    const artwork = n === F.bannerImage ? bannerImage : n === F.featuredImage ? featuredImage : undefined;
     artifacts.push({
       key: n,
-      // collection surface has no token — a field renderer gets the sentinel id (mirrors on-chain)
-      mimeType: await fieldMimeType(client, state, entry, n, COLLECTION_TOKEN_ID, display, storage),
-      uri: fieldArtifactUri(entry, `${baseUrl}/c/${chainId}/${state.address}/data/${n}`, '0', display, collOpts.gateways),
+      // Collection field renderers get the sentinel id (mirrors on-chain).
+      mimeType: artwork?.artworkType ?? await fieldMimeType(client, state, entry, n, COLLECTION_TOKEN_ID, display, storage),
+      uri: artwork?.artworkType && artwork.value !== null
+        ? artwork.value : fieldArtifactUri(entry, dataRoute(n), '0', display, collOpts.gateways),
     });
     if (!RESERVED_FIELDS.has(n)) provenance.push(artifactFieldProv(n, entry, false));
   }

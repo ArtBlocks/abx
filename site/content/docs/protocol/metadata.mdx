@@ -49,6 +49,12 @@ The collection document's `image` follows a fixed precedence:
    the first token. A `url-template` collection image is a per-token pattern, so it also falls back
    to the representative token.
 
+Resolvers link stored `banner_image` and `featured_image` content at
+`/c/{chainId}/{contract}/data/{field}`. The top-level field and its artifact entry use the same URL
+for inline and reader-backed bytes, including gzip. The data route decodes a valid `data:image/*`
+URI and serves its bytes with the declared image type. Without a valid image declaration it serves
+the original bytes as `application/octet-stream`. A stored locator keeps its top-level value.
+
 A stored collection `image` is therefore never embedded as a `data:` URI in the collection document.
 The onchain renderer omits the collection `image`.
 

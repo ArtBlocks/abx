@@ -11,7 +11,8 @@ import type {Server} from 'node:http';
 import {mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {resolveChain, type ProjectState} from '@artblocks/abx-sdk';
+import {gzipSync} from 'node:zlib';
+import {resolveChain, type Hex, type MetadataField, type ProjectState} from '@artblocks/abx-sdk';
 import {SelfHostIndexer, SqliteStore} from '@artblocks/abx-indexer';
 import type {StorageBackend, StoredContent} from '@artblocks/abx-storage';
 import {createTokenApiServer} from '../src/server.js';
@@ -179,6 +180,60 @@ test('field failures keep transport details off both public data routes', async 
     const res = await fetch(`${base}/api/project/${ADDR}`);
     assert.equal(res.status, 200); assert.doesNotMatch(await res.text(), /DUMMY_OPERATOR_KEY|rpcUrl/);
   }, storage);
+});
+
+const hexOf = (b: Uint8Array | string): Hex => `0x${Buffer.from(b).toString('hex')}`;
+
+test('collection banner_image/featured_image: stored inline/gzip content is served, URLs aligned, locators untouched', async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00, 0x1a]);
+  const b64Uri = `data:image/png;base64,${Buffer.from(png).toString('base64')}`;
+  const pctUri = 'data:image/png,%89PNG%FF%00%1A';
+  const cases: Array<[string, MetadataField['representation'], Hex, Uint8Array, string]> = [
+    // [field, representation, hex value, expected bytes, expected content-type]
+    ['banner_image', 'inline', hexOf(b64Uri), png, 'image/png'],
+    ['featured_image', 'inline', hexOf(pctUri), png, 'image/png'],
+    ['banner_image', 'inline-gzip', hexOf(gzipSync(Buffer.from(b64Uri))), png, 'image/png'],
+    ['featured_image', 'inline-gzip', hexOf(gzipSync(Buffer.from(pctUri))), png, 'image/png'],
+    // raw (not a data URI) bytes, raw gzip bytes: octet-stream, never sniffed as PNG
+    ['banner_image', 'inline', hexOf(png), png, 'application/octet-stream'],
+    ['featured_image', 'inline-gzip', hexOf(gzipSync(Buffer.from(png))), png, 'application/octet-stream'],
+    // non-image, malformed, undeclared
+    ['banner_image', 'inline', hexOf('data:text/html;base64,PGI+'), new TextEncoder().encode('data:text/html;base64,PGI+'), 'application/octet-stream'],
+    ['featured_image', 'inline', hexOf('data:image/png;base64,@@@'), new TextEncoder().encode('data:image/png;base64,@@@'), 'application/octet-stream'],
+    ['banner_image', 'inline', hexOf('data:;base64,AAAA'), new TextEncoder().encode('data:;base64,AAAA'), 'application/octet-stream'],
+  ];
+  for (const [name, representation, value, bytes, type] of cases) {
+    await withNode(async (base, indexer) => {
+      const state = seriesState([tok('0', 'live')]);
+      state.collectionFields.push({field: name, representation, value});
+      indexer.store.putProject(state);
+      const route = `${base}/c/${CHAIN_ID}/${ADDR}/data/${name}`;
+      const res = await fetch(route);
+      assert.equal(res.status, 200, `${name} ${representation}`);
+      assert.equal(res.headers.get('content-type'), type, `${name} ${representation}`);
+      assert.deepEqual(new Uint8Array(await res.arrayBuffer()), bytes, `${name} ${representation}`);
+      const meta = (await (await fetch(`${base}/c/${CHAIN_ID}/${ADDR}`)).json()) as Record<string, unknown> & {artifacts: Array<{key: string; mimeType: string; uri: string}>};
+      const entry = meta.artifacts.find((a) => a.key === name)!;
+      assert.equal(entry.uri, meta[name], 'top-level URL and artifact entry stay aligned');
+      assert.equal(entry.mimeType, type);
+      assert.match(String(meta[name]), new RegExp(`/c/${CHAIN_ID}/${ADDR}/data/${name}$`));
+    });
+  }
+});
+
+test('collection banner_image/featured_image: stored locator text is preserved verbatim', async () => {
+  for (const name of ['banner_image', 'featured_image']) {
+    for (const loc of ['https://host/x.png', 'ipfs://bafyX', 'ar://TXID']) {
+      await withNode(async (base, indexer) => {
+        const state = seriesState([tok('0', 'live')]);
+        state.collectionFields.push({field: name, representation: 'inline', value: hexOf(loc)});
+        indexer.store.putProject(state);
+        const meta = (await (await fetch(`${base}/c/${CHAIN_ID}/${ADDR}`)).json()) as Record<string, unknown> & {artifacts: Array<{key: string; uri: string}>};
+        assert.equal(meta[name], loc);
+        assert.match(meta.artifacts.find((a) => a.key === name)!.uri, new RegExp(`/data/${name}$`));
+      });
+    }
+  }
 });
 
 // The collection document links a set on-chain collection `image` to `/c/…/data/image`, so that
