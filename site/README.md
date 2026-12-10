@@ -30,3 +30,7 @@ the request IP.
 Every event is anonymous. The site never calls `identify`, and `person_profiles` is left at its
 `identified_only` default, so no person profiles or user records are created. Session replay is
 off, and no personal data is collected.
+
+The site also supports Google Analytics 4 (`gtag.js`) from `app/layout.tsx`. It is disabled unless
+`NEXT_PUBLIC_GA_MEASUREMENT_ID` is set (for example, `G-XXXXXXXXXX`), so local builds and forks
+load no Google Analytics scripts and send nothing.
