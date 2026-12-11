@@ -33,10 +33,10 @@ import {
   editionCodeAbi,
   tempoFeeCostInToken,
   tempoMaxFeeInToken,
-  TEMPO_PATH_USD,
   GasEstimateBelowFloorError,
   type Address,
   type PreparedTx,
+  type TempoFeeTokenSource,
 } from '@artblocks/abx-sdk';
 import {abxCodeLibAbi, abxParamsLibAbi} from '@artblocks/abx-sdk/abi';
 import {signTx, type Lane, type SignResult, type TxProvider} from './signer.js';
@@ -331,6 +331,7 @@ async function simulateDryRun(
     let gasPrice: bigint;
     let maxFeePerGas: bigint;
     let feeToken: Address;
+    let feeTokenSource: TempoFeeTokenSource;
     let balance: bigint;
     let decimals: number;
     try {
@@ -352,7 +353,8 @@ async function simulateDryRun(
       if (typeof filled.maxFeePerGas !== 'bigint' || filled.maxFeePerGas <= 0n) throw new Error('no maxFeePerGas was filled');
       gasPrice = price;
       maxFeePerGas = filled.maxFeePerGas;
-      ({token: feeToken, balance, decimals} = await readTempoFeeTokenBalance(client, expectedSigner, undefined, gas * maxFeePerGas));
+      ({token: feeToken, source: feeTokenSource, balance, decimals} =
+        await readTempoFeeTokenBalance(client, expectedSigner, undefined, gas * maxFeePerGas));
     } catch (err) {
       return unknown(`the call would succeed, but the Tempo fee-token cost could not be priced (${revertReason(err)})`);
     }
@@ -371,9 +373,12 @@ async function simulateDryRun(
       },
     };
     if (balance < maxFeeInToken) {
-      const fallback = feeToken.toLowerCase() === TEMPO_PATH_USD.toLowerCase()
-        ? ' Fund pathUSD or OUSD: without a fee-token preference, Tempo charges OUSD when pathUSD cannot cover the whole maximum fee.'
-        : '';
+      const fallback =
+        feeTokenSource === 'fallback'
+          ? ' Fund pathUSD or OUSD: this signer has no fee-token preference, so Tempo charges OUSD when pathUSD cannot cover the whole maximum fee.'
+          : feeTokenSource === 'preference'
+            ? ` ${feeToken} is this signer's Tempo fee-token preference, which Tempo charges without falling back to pathUSD or OUSD: fund that token or change the preference.`
+            : '';
       const reason =
         `insufficient fee-token funds — Tempo reserves up to ${maxFeeUsd} (gas limit × max fee per gas, fee token ${feeToken}) ` +
         `before this send executes, but ${expectedSigner} holds only ${balance.toString()} token units — short by ` +

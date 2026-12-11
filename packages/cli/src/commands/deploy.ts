@@ -425,9 +425,15 @@ export async function warnUnfunded(publicClient: PublicClient, address: Address,
   if (lane === 'sponsor') return;
   try {
     if (isTempoChainId(publicClient.chain?.id ?? resolveChain(CHAIN).id)) {
-      const {token, balance} = await readTempoFeeTokenBalance(publicClient, address);
+      const {token, source, balance} = await readTempoFeeTokenBalance(publicClient, address);
       if (balance === 0n) {
-        warn(`signer ${address} has 0 TIP-20 fee token (${token}) on ${CHAIN} — fund pathUSD or OUSD (or its fee-token preference), then sign.`);
+        const fund =
+          source === 'preference'
+            ? 'fund that token (its fee-token preference; Tempo does not fall back to pathUSD or OUSD)'
+            : source === 'fallback'
+              ? 'fund pathUSD or OUSD'
+              : 'fund pathUSD or OUSD (or its fee-token preference)';
+        warn(`signer ${address} has 0 TIP-20 fee token (${token}) on ${CHAIN} — ${fund}, then sign.`);
       }
       return;
     }

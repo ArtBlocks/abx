@@ -125,7 +125,36 @@ test('readTempoFeeTokenBalance reads the balance of the token the fallback selec
   const client = feeClient({balances: balances(0n, 2_500_000n)});
   assert.deepEqual(await readTempoFeeTokenBalance(client, ACCOUNT, undefined, ONE_USD_FEE), {
     token: TEMPO_OUSD,
+    source: 'fallback',
     balance: 2_500_000n,
     decimals: 6,
   });
+});
+
+test('readTempoFeeTokenBalance reports a stored pathUSD preference as a preference, not the fallback', async () => {
+  // An account that saved pathUSD pays in pathUSD or not at all, however much OUSD it holds.
+  const client = feeClient({preference: TEMPO_PATH_USD, balances: balances(1n, 5_000_000n)});
+  assert.deepEqual(await readTempoFeeTokenBalance(client, ACCOUNT, undefined, ONE_USD_FEE), {
+    token: TEMPO_PATH_USD,
+    source: 'preference',
+    balance: 1n,
+    decimals: 6,
+  });
+});
+
+test('readTempoFeeTokenBalance reports how the token was chosen', async () => {
+  const shortfall = await readTempoFeeTokenBalance(feeClient({balances: balances(1n, 1n)}), ACCOUNT, undefined, ONE_USD_FEE);
+  assert.deepEqual([shortfall.token, shortfall.source], [TEMPO_PATH_USD, 'fallback']);
+
+  const named = await readTempoFeeTokenBalance(feeClient({preference: PREFERRED}), ACCOUNT, TEMPO_OUSD);
+  assert.deepEqual([named.token, named.source], [TEMPO_OUSD, 'explicit']);
+
+  const unreadable = {
+    readContract: async ({functionName}: {functionName: string}) => {
+      if (functionName === 'userTokens') throw new Error('fee manager unavailable');
+      return functionName === 'decimals' ? 6 : 0n;
+    },
+  } as unknown as PublicClient;
+  const unknown = await readTempoFeeTokenBalance(unreadable, ACCOUNT, undefined, ONE_USD_FEE);
+  assert.deepEqual([unknown.token, unknown.source], [TEMPO_PATH_USD, 'unknown']);
 });

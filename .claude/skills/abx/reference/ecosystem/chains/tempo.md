@@ -2,7 +2,8 @@
 
 Chain ID `4217`; select with `ABX_CHAIN=tempo`. This is a production beta network: fees and
 payments use real TIP-20 stablecoins. Without a fee-token preference, Tempo charges pathUSD, or
-OUSD when pathUSD cannot cover the whole fee; fund the signer with either. Paid listings must
+OUSD when pathUSD cannot cover the whole fee; fund the signer with either. A signer with a
+fee-token preference pays in that token with no fallback, so fund the preference. Paid listings must
 specify an ERC-20 payment token; use
 the token's actual decimals for raw prices. Native-currency sales are unavailable.
 

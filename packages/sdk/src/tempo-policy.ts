@@ -52,13 +52,17 @@ export function isTempoChainId(chainId: number | undefined | null): boolean {
 }
 
 /**
- * Resolve the TIP-20 token Tempo charges `account` for a transaction that names no fee token:
- * its FeeManager `userTokens` preference, else the first {@link TEMPO_FALLBACK_FEE_TOKENS} entry whose
- * balance covers `maxFee` (1e18-scaled USD, `gasLimit × maxFeePerGas`). Without `maxFee`, the first
- * fallback token holding any balance. When no fallback token qualifies, or a read fails, pathUSD —
- * the token a shortfall is reported against.
+ * How a Tempo fee token was chosen. Only `fallback` lets Tempo charge another token: a transaction
+ * with an explicit or stored (`preference`) fee token pays in that token or fails. `unknown` means
+ * the FeeManager preference could not be read and pathUSD was assumed.
  */
-export async function resolveTempoFeeToken(client: PublicClient, account: Address, maxFee?: bigint): Promise<Address> {
+export type TempoFeeTokenSource = 'explicit' | 'preference' | 'fallback' | 'unknown';
+
+async function selectTempoFeeToken(
+  client: PublicClient,
+  account: Address,
+  maxFee?: bigint,
+): Promise<{token: Address; source: TempoFeeTokenSource}> {
   try {
     const token = await client.readContract({
       address: TEMPO_FEE_MANAGER,
@@ -66,9 +70,9 @@ export async function resolveTempoFeeToken(client: PublicClient, account: Addres
       functionName: 'userTokens',
       args: [account],
     });
-    if (token && token !== zeroAddress) return token;
+    if (token && token !== zeroAddress) return {token, source: 'preference'};
   } catch {
-    return TEMPO_PATH_USD;
+    return {token: TEMPO_PATH_USD, source: 'unknown'};
   }
   try {
     for (const token of TEMPO_FALLBACK_FEE_TOKENS) {
@@ -77,12 +81,23 @@ export async function resolveTempoFeeToken(client: PublicClient, account: Addres
         client.readContract({address: token, abi: erc20Abi, functionName: 'decimals'}).catch(() => 6),
       ]);
       const required = maxFee === undefined ? 1n : tempoMaxFeeInToken(maxFee, Number(decimals));
-      if (balance >= required) return token;
+      if (balance >= required) return {token, source: 'fallback'};
     }
   } catch {
     /* fall through to pathUSD */
   }
-  return TEMPO_PATH_USD;
+  return {token: TEMPO_PATH_USD, source: 'fallback'};
+}
+
+/**
+ * Resolve the TIP-20 token Tempo charges `account` for a transaction that names no fee token:
+ * its FeeManager `userTokens` preference, else the first {@link TEMPO_FALLBACK_FEE_TOKENS} entry whose
+ * balance covers `maxFee` (1e18-scaled USD, `gasLimit × maxFeePerGas`). Without `maxFee`, the first
+ * fallback token holding any balance. When no fallback token qualifies, or a read fails, pathUSD —
+ * the token a shortfall is reported against.
+ */
+export async function resolveTempoFeeToken(client: PublicClient, account: Address, maxFee?: bigint): Promise<Address> {
+  return (await selectTempoFeeToken(client, account, maxFee)).token;
 }
 
 /** TIP-1115's maximum fee in a fee token's base units: `ceil(gasLimit × maxFeePerGas / 10^(18 − decimals))`. */
@@ -105,19 +120,24 @@ export function tempoFeeCostInToken(gas: bigint, gasPrice: bigint, tokenDecimals
   return cost1e18 * 10n ** BigInt(tokenDecimals - 18);
 }
 
-/** TIP-20 `balanceOf` for `feeToken`, or for the token {@link resolveTempoFeeToken} selects for `maxFee`. */
+/**
+ * TIP-20 `balanceOf` for `feeToken`, or for the token {@link resolveTempoFeeToken} selects for `maxFee`,
+ * with how that token was chosen.
+ */
 export async function readTempoFeeTokenBalance(
   client: PublicClient,
   account: Address,
   feeToken?: Address,
   maxFee?: bigint,
-): Promise<{token: Address; balance: bigint; decimals: number}> {
-  const token = feeToken ?? (await resolveTempoFeeToken(client, account, maxFee));
+): Promise<{token: Address; source: TempoFeeTokenSource; balance: bigint; decimals: number}> {
+  const {token, source} = feeToken
+    ? {token: feeToken, source: 'explicit' as const}
+    : await selectTempoFeeToken(client, account, maxFee);
   const [balance, decimals] = await Promise.all([
     client.readContract({address: token, abi: erc20Abi, functionName: 'balanceOf', args: [account]}),
     client.readContract({address: token, abi: erc20Abi, functionName: 'decimals'}).catch(() => 6),
   ]);
-  return {token, balance, decimals: Number(decimals)};
+  return {token, source, balance, decimals: Number(decimals)};
 }
 
 /**

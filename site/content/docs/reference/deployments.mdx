@@ -35,7 +35,8 @@ factory implementations, have [exact-match source verification](https://repo.sou
 
 Select Tempo mainnet with `ABX_CHAIN=tempo`. It is a production beta network: fees and payments use
 real TIP-20 stablecoins, and the same fee and sale rules apply as on Moderato. Fund the signing
-wallet with pathUSD or OUSD, or with the token set as its Tempo fee-token preference. Canonical
+wallet with pathUSD or OUSD. If the wallet has a Tempo fee-token preference, fund that token
+instead: Tempo charges the preference without falling back to pathUSD or OUSD. Canonical
 contracts use the same addresses as Moderato and have
 [exact-match source verification](https://repo.sourcify.dev/4217/0x2ff8828a9150401225bB217CAA8b9b5e666a1c97).
 Run the flow on Moderato first.

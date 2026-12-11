@@ -364,10 +364,11 @@ const PATH_USD = '0x20c0000000000000000000000000000000000000';
 const OUSD = '0x20c0000000000000000000006a37da5c996874be';
 
 /** A Tempo fake. `fillTransaction` stands in for the node fill viem's `prepareTransactionRequest`
- *  uses for the fee ceiling the hot send signs; `balances` is keyed by lower-case token address. */
+ *  uses for the fee ceiling the hot send signs; `balances` is keyed by lower-case token address;
+ *  `preference` is the signer's FeeManager fee token. */
 function fakeTempoClient(
   balances: Record<string, bigint>,
-  opts: {chainId?: number; maxFeePerGas?: bigint; onFill?: (request: {gas?: bigint}) => void} = {},
+  opts: {chainId?: number; maxFeePerGas?: bigint; preference?: string; onFill?: (request: {gas?: bigint}) => void} = {},
 ): PublicClient {
   return {
     ...fakeClient({}),
@@ -377,7 +378,7 @@ function fakeTempoClient(
       return {transaction: {maxFeePerGas: opts.maxFeePerGas ?? 2_400_000_000n, maxPriorityFeePerGas: 0n}};
     },
     readContract: async ({address, functionName}: {address: string; functionName: string}) =>
-      functionName === 'userTokens' ? zeroAddress
+      functionName === 'userTokens' ? (opts.preference ?? zeroAddress)
         : functionName === 'balanceOf' ? (balances[address.toLowerCase()] ?? 0n)
           : 6,
   } as unknown as PublicClient;
@@ -421,6 +422,18 @@ test('dry run: a Tempo signer holding only OUSD is priced in OUSD, the token the
   assert.equal(empty.status, 'would-revert');
   assert.equal((empty.feeToken as {address: string}).address, PATH_USD);
   assert.match(empty.reason as string, /Fund pathUSD or OUSD/);
+});
+
+test('dry run: a short pathUSD fee-token preference is reported as the token to fund, never with an OUSD fallback', async () => {
+  // The preference is charged as-is: holding OUSD does not help, so the dry run must not say it would.
+  const simulation = await dryRunSimulation(
+    preparedTx(),
+    fakeTempoClient({[PATH_USD]: 200n, [OUSD]: 1_000_000n}, {chainId: 4_217, preference: PATH_USD}),
+  );
+  assert.equal(simulation.status, 'would-revert');
+  assert.deepEqual(simulation.feeToken, {address: PATH_USD, decimals: 6, estimatedCost: '125', maxFee: '300', balance: '200'});
+  assert.doesNotMatch(simulation.reason as string, /Fund pathUSD or OUSD/);
+  assert.match(simulation.reason as string, /fee-token preference, which Tempo charges without falling back to pathUSD or OUSD/);
 });
 
 test('dry run: Tempo selects and checks the fee token against the signed max fee, not the gas price', async () => {
