@@ -113,8 +113,8 @@ export function walletFundingGuidance(chainKey: string): string[] {
     const env = chainSupportByKey(chainKey)?.environment;
     return [
       env === 'testnet'
-        ? `Use a wallet holding TIP-20 pathUSD (or your FeeManager fee token) on ${chain.name} — native ETH is not used for gas.`
-        : `Use a wallet holding enough TIP-20 pathUSD (or your FeeManager fee token) on ${chain.name}. This spends real funds.`,
+        ? `Use a wallet holding TIP-20 pathUSD or OUSD (or your FeeManager fee token) on ${chain.name} — native ETH is not used for gas.`
+        : `Use a wallet holding enough TIP-20 pathUSD or OUSD (or your FeeManager fee token) on ${chain.name}. This spends real funds.`,
       `${faucetHint(chainKey)}.`,
     ];
   }

@@ -221,6 +221,17 @@ test('makeHotSender: happy path — pins gas, sends, waits for the receipt, and 
   assert.equal(events[2].kind, 'mined');
 });
 
+test('makeHotSender: on Tempo, leaves the fee token to the protocol so OUSD-only accounts can pay', async () => {
+  const m = mockChain({estimateGasResults: [100_000n]});
+  (m.wallet as {chain?: {id: number}}).chain = {id: 4_217};
+  const send = makeHotSender({wallet: m.wallet, account: m.account, publicClient: m.publicClient});
+  await send(tx({chainId: 4_217}));
+  assert.equal(m.sent.length, 1);
+  assert.ok(!('feeToken' in m.sent[0]), 'an explicit feeToken would pin pathUSD and skip the OUSD fallback');
+  await assert.rejects(() => send(tx({chainId: 4_217, value: '0x1'})), /Tempo rejects native-value payments/);
+  assert.equal(m.sent.length, 1);
+});
+
 test('makeHotSender: a receipt RPC failure preserves the submitted hash and forbids blind retry', async () => {
   const m = mockChain({estimateGasResults: [100_000n], receiptError: new Error('rate limited')});
   const events: SendEvent[] = [];

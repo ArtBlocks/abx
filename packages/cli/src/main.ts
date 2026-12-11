@@ -241,10 +241,11 @@ function warnActiveChainRisk(cmd: string | undefined): void {
     );
     return;
   }
+  const value = isTempoChainId(support.chainId) ? 'TIP-20 fees and payments' : 'value';
   process.stderr.write(
     `\n${c.orange}⚠${c.reset} ${support.name} production beta (chain ${support.chainId}).\n` +
       `  Real funds and irreversible state are at risk. ABX has not had an independent third-party audit.\n` +
-      `  Prove the flow on ${support.pairedChain}; verify the network, signer, actions, value, and locks before sending. Use at your own risk.\n\n`,
+      `  Prove the flow on ${support.pairedChain}; verify the network, signer, actions, ${value}, and locks before sending. Use at your own risk.\n\n`,
   );
 }
 

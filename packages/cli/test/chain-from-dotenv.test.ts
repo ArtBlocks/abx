@@ -129,7 +129,7 @@ test('Robinhood Chain Testnet is selectable but every substantive invocation pri
   assert.equal(capabilities.chains.find((chain) => chain.key === 'robinhood-testnet')?.supportLevel, 'experimental');
 });
 
-test('Moderato is experimental and warns about TIP-20 fees; Tempo mainnet remains disabled', () => {
+test('Moderato is experimental and Tempo mainnet is production beta, both warning about TIP-20 fees', () => {
   const run = (chain: string) => withDotEnv(`ABX_CHAIN=${chain}\n`, (dir) =>
     spawnSync('node', ['--import', 'tsx', `${CLI_SRC}/main.ts`, 'capabilities', '--json'], {
       cwd: dir,
@@ -145,8 +145,14 @@ test('Moderato is experimental and warns about TIP-20 fees; Tempo mainnet remain
   assert.doesNotMatch(testnet.stderr, /test ETH/);
 
   const mainnet = run('tempo');
-  assert.equal(mainnet.status, 1);
-  assert.match(mainnet.stderr, /Tempo.*disabled|disabled.*Tempo/i);
+  assert.equal(mainnet.status, 0, mainnet.stderr);
+  assert.match(mainnet.stderr, /Tempo production beta \(chain 4217\)/);
+  assert.match(mainnet.stderr, /Real funds and irreversible state are at risk/);
+  assert.match(mainnet.stderr, /Prove the flow on tempo-moderato/);
+  assert.match(mainnet.stderr, /TIP-20 fees and payments/);
+  assert.doesNotMatch(mainnet.stderr, /test TIP-20|actions, value,/);
+  const capabilities = JSON.parse(mainnet.stdout) as {chains: Array<{key: string; supportLevel: string}>};
+  assert.equal(capabilities.chains.find((chain) => chain.key === 'tempo')?.supportLevel, 'beta');
 });
 
 test('Arbitrum Sepolia is supported without a qualification warning', () => {

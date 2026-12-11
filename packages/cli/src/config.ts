@@ -221,8 +221,8 @@ export function loopbackBaseUrl(baseUrl: string): boolean {
 export function faucetHint(chainKey: string): string {
   if (chainKey === 'tempo-moderato' || chainKey === 'tempo') {
     return chainKey === 'tempo-moderato'
-      ? 'fund TIP-20 pathUSD (or your FeeManager fee token) on Tempo Moderato — native ETH balance is not used for gas'
-      : 'fund TIP-20 pathUSD (or your FeeManager fee token) on Tempo — native ETH balance is not used for gas';
+      ? 'fund TIP-20 pathUSD or OUSD (or your FeeManager fee token) on Tempo Moderato — native ETH balance is not used for gas'
+      : 'fund TIP-20 pathUSD or OUSD (or your FeeManager fee token) on Tempo — native ETH balance is not used for gas';
   }
   const url: Record<string, string> = {
     'base-sepolia': 'https://portal.cdp.coinbase.com/products/faucet',

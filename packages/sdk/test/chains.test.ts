@@ -36,12 +36,13 @@ test('chain registry separates recognized networks from selectable networks', ()
     'ethereum',
     'arbitrum',
     'tempo-moderato',
+    'tempo',
   ]);
-  assert.equal(CHAIN_SUPPORT.filter(isChainSelectable).length, 9);
+  assert.equal(CHAIN_SUPPORT.filter(isChainSelectable).length, 10);
   assert.equal(chainSupportByKey('tempo-moderato')?.supportLevel, 'experimental');
-  assert.equal(chainSupportByKey('tempo')?.supportLevel, 'disabled');
+  assert.equal(chainSupportByKey('tempo')?.supportLevel, 'beta');
   assert.equal(chainSupportByKey('tempo-moderato')?.contractStatus, 'deployed');
-  assert.equal(chainSupportByKey('tempo')?.contractStatus, 'not-deployed');
+  assert.equal(chainSupportByKey('tempo')?.contractStatus, 'deployed');
   assert.equal(chainSupportByKey('tempo-moderato')?.pairedChain, 'tempo');
   assert.equal(chainSupportByKey('tempo')?.pairedChain, 'tempo-moderato');
   assert.equal(chainSupportByKey('robinhood-testnet')?.contractStatus, 'deployed');
@@ -101,18 +102,20 @@ test('Robinhood Chain has a keyless default RPC for beta access', () => {
   ]);
 });
 
-test('Tempo networks have keyless default RPCs but only the testnet is selectable', () => {
+test('Tempo networks have keyless default RPCs and are both selectable', () => {
   assert.deepEqual(resolveRpcUrls('tempo-moderato'), ['https://rpc.moderato.tempo.xyz']);
   assert.deepEqual(resolveRpcUrls('tempo'), ['https://rpc.tempo.xyz']);
   assert.equal(isChainSelectable(chainSupportByKey('tempo-moderato')!), true);
-  assert.equal(isChainSelectable(chainSupportByKey('tempo')!), false);
+  assert.equal(isChainSelectable(chainSupportByKey('tempo')!), true);
 });
 
-test('Moderato exposes the genesis Multicall3 to viem', () => {
-  assert.deepEqual(resolveChain('tempo-moderato').contracts?.multicall3, {
-    address: '0xcA11bde05977b3631167028862bE2a173976CA11',
-    blockCreated: 0,
-  });
+test('Tempo networks expose the genesis Multicall3 to viem', () => {
+  for (const key of ['tempo-moderato', 'tempo']) {
+    assert.deepEqual(resolveChain(key).contracts?.multicall3, {
+      address: '0xcA11bde05977b3631167028862bE2a173976CA11',
+      blockCreated: 0,
+    });
+  }
 });
 
 test('redactRpcUrlsInText removes credential-bearing configured endpoints from upstream errors', () => {

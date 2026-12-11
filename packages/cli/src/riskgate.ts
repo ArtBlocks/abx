@@ -19,6 +19,7 @@ import {readCreatorAccountToken} from '@artblocks/abx-creator-wallet';
  */
 import {decodeErrorResult, formatEther, zeroAddress, type PublicClient} from 'viem';
 import {privateKeyToAccount} from 'viem/accounts';
+import {prepareTransactionRequest} from 'viem/actions';
 import {createInterface} from 'node:readline';
 import {
   assertChainId,
@@ -31,9 +32,11 @@ import {
   seriesCodeAbi,
   editionCodeAbi,
   tempoFeeCostInToken,
+  tempoMaxFeeInToken,
   GasEstimateBelowFloorError,
   type Address,
   type PreparedTx,
+  type TempoFeeTokenSource,
 } from '@artblocks/abx-sdk';
 import {abxCodeLibAbi, abxParamsLibAbi} from '@artblocks/abx-sdk/abi';
 import {signTx, type Lane, type SignResult, type TxProvider} from './signer.js';
@@ -146,8 +149,10 @@ export interface DryRunSimulation {
    *  that only reads the JSON. */
   balanceWei?: string;
   /** Tempo only, replacing `estimatedCostWei`/`balanceWei`: Tempo has no native gas token, so the
-   *  cost and balance are in the TIP-20 fee token's own base units (`decimals`), decimal strings. */
-  feeToken?: {address: Address; decimals: number; estimatedCost: string; balance: string};
+   *  cost and balance are in the TIP-20 fee token's own base units (`decimals`), decimal strings.
+   *  `estimatedCost` is at the current gas price; `maxFee` is the `gasLimit × maxFeePerGas` the
+   *  protocol reserves before execution — the amount `balance` must cover. */
+  feeToken?: {address: Address; decimals: number; estimatedCost: string; maxFee: string; balance: string};
 }
 
 /**
@@ -324,25 +329,60 @@ async function simulateDryRun(
       return {status: 'would-revert', reason};
     }
     let gasPrice: bigint;
+    let maxFeePerGas: bigint;
     let feeToken: Address;
+    let feeTokenSource: TempoFeeTokenSource;
     let balance: bigint;
     let decimals: number;
     try {
-      gasPrice = await client.getGasPrice();
-      ({token: feeToken, balance, decimals} = await readTempoFeeTokenBalance(client, expectedSigner));
+      // Tempo reserves `gasLimit × maxFeePerGas` before execution and picks the fallback fee token
+      // against that ceiling, not the gas price. `makeHotSender` passes no fees, so the ceiling it
+      // signs is whatever viem's own fill returns (`eth_fillTransaction` × its base-fee multiplier,
+      // else `estimateFeesPerGas`).
+      const [price, filled] = await Promise.all([
+        client.getGasPrice(),
+        prepareTransactionRequest(client, {
+          account: expectedSigner,
+          chain: client.chain,
+          to: prepared.to ?? undefined,
+          data: prepared.data,
+          gas,
+          parameters: ['fees'],
+        }),
+      ]);
+      if (typeof filled.maxFeePerGas !== 'bigint' || filled.maxFeePerGas <= 0n) throw new Error('no maxFeePerGas was filled');
+      gasPrice = price;
+      maxFeePerGas = filled.maxFeePerGas;
+      ({token: feeToken, source: feeTokenSource, balance, decimals} =
+        await readTempoFeeTokenBalance(client, expectedSigner, undefined, gas * maxFeePerGas));
     } catch (err) {
       return unknown(`the call would succeed, but the Tempo fee-token cost could not be priced (${revertReason(err)})`);
     }
     const costUsd = formatTempoFeeCost(gas, gasPrice);
+    const maxFeeUsd = formatTempoFeeCost(gas, maxFeePerGas);
     const costInToken = tempoFeeCostInToken(gas, gasPrice, decimals);
+    const maxFeeInToken = tempoMaxFeeInToken(gas * maxFeePerGas, decimals);
     const priced = {
       estimatedGas: gas.toString(),
-      feeToken: {address: feeToken, decimals, estimatedCost: costInToken.toString(), balance: balance.toString()},
+      feeToken: {
+        address: feeToken,
+        decimals,
+        estimatedCost: costInToken.toString(),
+        maxFee: maxFeeInToken.toString(),
+        balance: balance.toString(),
+      },
     };
-    if (balance < costInToken) {
+    if (balance < maxFeeInToken) {
+      const fallback =
+        feeTokenSource === 'fallback'
+          ? ' Fund pathUSD or OUSD: this signer has no fee-token preference, so Tempo charges OUSD when pathUSD cannot cover the whole maximum fee.'
+          : feeTokenSource === 'preference'
+            ? ` ${feeToken} is this signer's Tempo fee-token preference, which Tempo charges without falling back to pathUSD or OUSD: fund that token or change the preference.`
+            : '';
       const reason =
-        `insufficient fee-token funds — this send needs ≈${costUsd} (fee token ${feeToken}) but ${expectedSigner} holds only ` +
-        `${balance.toString()} token units — short by ${(costInToken - balance).toString()} units.`;
+        `insufficient fee-token funds — Tempo reserves up to ${maxFeeUsd} (gas limit × max fee per gas, fee token ${feeToken}) ` +
+        `before this send executes, but ${expectedSigner} holds only ${balance.toString()} token units — short by ` +
+        `${(maxFeeInToken - balance).toString()} units.${fallback}`;
       if (narrate) {
         console.log(`    ${dim(label)} ${C.orange}✗ would FAIL${C.reset} — ${reason}`);
         console.log(`    ${dim(''.padEnd(12))} ${dim('sending this now would run out of fee-token funds before it lands.')}`);
@@ -351,7 +391,7 @@ async function simulateDryRun(
     }
     if (narrate) {
       console.log(
-        `    ${dim(label)} ${C.green}✓${C.reset} would succeed ${dim(`(≈${gas} gas, ≈${costUsd} — signer holds ${balance.toString()} units of ${feeToken})`)}`,
+        `    ${dim(label)} ${C.green}✓${C.reset} would succeed ${dim(`(≈${gas} gas, ≈${costUsd}, up to ${maxFeeUsd} reserved — signer holds ${balance.toString()} units of ${feeToken})`)}`,
       );
     }
     return {status: 'would-succeed', ...priced};
