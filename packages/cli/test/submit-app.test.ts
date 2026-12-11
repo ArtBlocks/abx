@@ -46,7 +46,7 @@ function flags(extra: Record<string, string> = {}) {
 }
 
 test('parseSubmitAppEntry requires name, summary, and description', () => {
-  assert.throws(() => parseSubmitAppEntry(parseFlags(['--name', 'X'])), /missing --summary/);
+  assert.throws(() => parseSubmitAppEntry(parseFlags(['--name', 'X'])), /missing --summary\nusage: .*--embedded/);
   assert.throws(
     () => parseSubmitAppEntry(parseFlags(['--name', 'X', '--summary', 'Y'])),
     /missing --description/,
@@ -146,6 +146,7 @@ test('abx help submit-app exists and says it is not part of deploy', () => {
   assert.match(help, /--name/);
   assert.match(help, /--summary/);
   assert.match(help, /--description/);
+  assert.match(help, /--embedded ABX creator wallet \(--sponsor alias\)/);
   assert.match(help, /\/update/);
 });
 
