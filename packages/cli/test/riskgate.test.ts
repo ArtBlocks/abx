@@ -360,23 +360,42 @@ test('dry run: insufficient balance → would-revert, naming "insufficient funds
   assert.ok(BigInt(simulation.estimatedCostWei as string) > 1n);
 });
 
+const PATH_USD = '0x20c0000000000000000000000000000000000000';
+const OUSD = '0x20c0000000000000000000006a37da5c996874be';
+
+/** A Tempo fake. `fillTransaction` stands in for the node fill viem's `prepareTransactionRequest`
+ *  uses for the fee ceiling the hot send signs; `balances` is keyed by lower-case token address. */
+function fakeTempoClient(
+  balances: Record<string, bigint>,
+  opts: {chainId?: number; maxFeePerGas?: bigint; onFill?: (request: {gas?: bigint}) => void} = {},
+): PublicClient {
+  return {
+    ...fakeClient({}),
+    chain: {id: opts.chainId ?? 42_431},
+    fillTransaction: async (request: {gas?: bigint}) => {
+      opts.onFill?.(request);
+      return {transaction: {maxFeePerGas: opts.maxFeePerGas ?? 2_400_000_000n, maxPriorityFeePerGas: 0n}};
+    },
+    readContract: async ({address, functionName}: {address: string; functionName: string}) =>
+      functionName === 'userTokens' ? zeroAddress
+        : functionName === 'balanceOf' ? (balances[address.toLowerCase()] ?? 0n)
+          : 6,
+  } as unknown as PublicClient;
+}
+
 test('dry run: Tempo reports TIP-20 fee-token units under feeToken, never as native wei', async () => {
-  const tempoClient = (tokenBalance: bigint) =>
-    ({
-      ...fakeClient({}),
-      chain: {id: 42_431},
-      readContract: async ({functionName}: {functionName: string}) =>
-        functionName === 'userTokens' ? zeroAddress : functionName === 'balanceOf' ? tokenBalance : 6,
-    }) as unknown as PublicClient;
-  // 125_000 gas × 1 gwei = 1.25e14 (1e18-scaled USD) = 125 units of a 6-decimal token.
+  const tempoClient = (tokenBalance: bigint) => fakeTempoClient({[PATH_USD]: tokenBalance});
+  // 125_000 gas × 1 gwei = 1.25e14 (1e18-scaled USD) = 125 units of a 6-decimal token; the signed
+  // 2.4 gwei ceiling reserves 300.
   const ok = await dryRunSimulation(preparedTx(), tempoClient(1_000_000n));
   assert.equal(ok.status, 'would-succeed');
   assert.equal(ok.estimatedCostWei, undefined);
   assert.equal(ok.balanceWei, undefined);
   assert.deepEqual(ok.feeToken, {
-    address: '0x20c0000000000000000000000000000000000000',
+    address: PATH_USD,
     decimals: 6,
     estimatedCost: '125',
+    maxFee: '300',
     balance: '1000000',
   });
 
@@ -393,24 +412,34 @@ test('dry run: Tempo reports TIP-20 fee-token units under feeToken, never as nat
 });
 
 test('dry run: a Tempo signer holding only OUSD is priced in OUSD, the token the protocol falls back to', async () => {
-  const ousd = '0x20c0000000000000000000006a37da5c996874be';
-  const client = (ousdBalance: bigint) =>
-    ({
-      ...fakeClient({}),
-      chain: {id: 4_217},
-      readContract: async ({address, functionName}: {address: string; functionName: string}) =>
-        functionName === 'userTokens' ? zeroAddress
-          : functionName === 'balanceOf' ? (address.toLowerCase() === ousd ? ousdBalance : 0n)
-            : 6,
-    }) as unknown as PublicClient;
+  const client = (ousdBalance: bigint) => fakeTempoClient({[OUSD]: ousdBalance}, {chainId: 4_217});
   const ok = await dryRunSimulation(preparedTx(), client(1_000_000n));
   assert.equal(ok.status, 'would-succeed');
-  assert.deepEqual(ok.feeToken, {address: ousd, decimals: 6, estimatedCost: '125', balance: '1000000'});
+  assert.deepEqual(ok.feeToken, {address: OUSD, decimals: 6, estimatedCost: '125', maxFee: '300', balance: '1000000'});
 
   const empty = await dryRunSimulation(preparedTx(), client(0n));
   assert.equal(empty.status, 'would-revert');
-  assert.equal((empty.feeToken as {address: string}).address, '0x20c0000000000000000000000000000000000000');
+  assert.equal((empty.feeToken as {address: string}).address, PATH_USD);
   assert.match(empty.reason as string, /Fund pathUSD or OUSD/);
+});
+
+test('dry run: Tempo selects and checks the fee token against the signed max fee, not the gas price', async () => {
+  // 200 pathUSD units cover 125_000 gas × the 1 gwei gas price (125) but not the 2.4 gwei ceiling
+  // the send signs (300), so the protocol skips pathUSD.
+  let filledGas: bigint | undefined;
+  const withOusd = await dryRunSimulation(
+    preparedTx(),
+    fakeTempoClient({[PATH_USD]: 200n, [OUSD]: 1_000_000n}, {chainId: 4_217, onFill: (r) => (filledGas = r.gas)}),
+  );
+  assert.equal(filledGas, 125_000n, 'the fee ceiling is filled for the same pinned gas limit the send uses');
+  assert.equal(withOusd.status, 'would-succeed');
+  assert.equal((withOusd.feeToken as {address: string}).address, OUSD);
+
+  const pathUsdOnly = await dryRunSimulation(preparedTx(), fakeTempoClient({[PATH_USD]: 200n}, {chainId: 4_217}));
+  assert.equal(pathUsdOnly.status, 'would-revert');
+  assert.deepEqual(pathUsdOnly.feeToken, {address: PATH_USD, decimals: 6, estimatedCost: '125', maxFee: '300', balance: '200'});
+  assert.match(pathUsdOnly.reason as string, /reserves up to 0\.0003 USD/);
+  assert.match(pathUsdOnly.reason as string, /short by 100 units/);
 });
 
 test('dry run: sponsored direct CREATE estimates exact initcode without treating the zero-balance creator wallet as the gas payer', async () => {

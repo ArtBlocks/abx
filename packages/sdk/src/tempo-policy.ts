@@ -86,7 +86,7 @@ export async function resolveTempoFeeToken(client: PublicClient, account: Addres
 }
 
 /** TIP-1115's maximum fee in a fee token's base units: `ceil(gasLimit × maxFeePerGas / 10^(18 − decimals))`. */
-function tempoMaxFeeInToken(maxFee: bigint, decimals: number): bigint {
+export function tempoMaxFeeInToken(maxFee: bigint, decimals: number): bigint {
   if (decimals >= 18) return maxFee * 10n ** BigInt(decimals - 18);
   const scale = 10n ** BigInt(18 - decimals);
   return (maxFee + scale - 1n) / scale;
