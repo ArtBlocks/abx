@@ -915,7 +915,8 @@ const COMMAND_HELP: Record<string, string> = {
     ${g('--tags')} a,b,c          up to 12 tags
     ${g('--registry')} 0x…        App Store registry (default: shipped address for this chain, or ${g('ABX_APP_STORE_REGISTRY')})
     ${g('--minter')} 0x…          gated minter (default: shipped address for this chain, or ${g('ABX_APP_STORE_MINTER')})
-    signing: ${g('--send')} (default) · ${g('--sign')} · ${g('--unsigned')} · ${g('--dry-run')} preview (encodes + shows the txs, sends nothing)`,
+    signing: ${g('--send')} (default) · ${g('--sign')} · ${g('--embedded')} ABX creator wallet ${dim('(--sponsor alias)')} · ${g('--unsigned')}
+    ${g('--dry-run')}           preview (encodes + shows the txs, sends nothing)`,
   'set-param-hooks': `
   ${bold('abx set-param-hooks')} <address> ${dim('— wire/clear the three code-project param-lifecycle hooks (owner-only). Sends a tx.')}
     The three optional hook addresses a PostParams project may wire (${bold('SeriesCode/EditionCode only')} — static kinds have none):

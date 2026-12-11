@@ -153,7 +153,7 @@ export type SubmitAppEntry = {
 export type AppStoreAddresses = {registry: Address; minter: Address};
 
 const USAGE =
-  'abx submit-app <collection> --name <s> --summary "<s>" --description "<s>" [--mark A/] [--tone acid] [--category Create] [--stage Prototype] [--url https://…] [--url-label "Open app"] [--image https://…] [--tags a,b] [--registry 0x…] [--minter 0x…] [--sign|--unsigned|--dry-run]';
+  'abx submit-app <collection> --name <s> --summary "<s>" --description "<s>" [--mark A/] [--tone acid] [--category Create] [--stage Prototype] [--url https://…] [--url-label "Open app"] [--image https://…] [--tags a,b] [--registry 0x…] [--minter 0x…] [--send|--sign|--embedded|--unsigned] [--dry-run]';
 
 function requireFlag(flags: Flags, name: string): string {
   const v = flags[name];
