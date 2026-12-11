@@ -48,8 +48,8 @@ resume is always safe.
 
 For both SeriesCode and EditionCode on Tempo, `estimate.usdApprox` uses local gas estimates and
 the RPC gas price, without sending deployment calldata or inline artwork during a dry run.
-The fee is paid in a TIP-20 token, not ETH. With `--sign`, Tempo uses the wallet's on-chain
-fee-token preference or pathUSD by default for deployments. Check `abx capabilities --json` for
+The fee is paid in a TIP-20 token, not ETH. Tempo uses the signer's on-chain fee-token preference,
+else pathUSD, or OUSD when pathUSD cannot cover the whole fee. Check `abx capabilities --json` for
 chain availability.
 
 Without `--copies`, the contract is SeriesCode (ERC-721). With `--copies <n|open>`, it is EditionCode

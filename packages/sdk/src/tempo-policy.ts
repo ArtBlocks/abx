@@ -2,7 +2,8 @@
  * Tempo-specific client policy — gated strictly on chain IDs 42431 (Moderato) and 4217 (mainnet).
  *
  * Tempo has no native gas token: fees are paid in TIP-20 stablecoins (FeeManager user token, else
- * pathUSD). Measured limits also need a 30M pinGas cap and denser chunk packing than other EVMs.
+ * the protocol fallback: pathUSD, then OUSD). Measured limits also need a 30M pinGas cap and denser
+ * chunk packing than other EVMs.
  * Every helper here is a no-op / default outside those IDs so other chains stay unchanged.
  *
  * Addresses and the FeeManager `userTokens` view are inlined (rather than importing `viem/tempo`)
@@ -23,8 +24,18 @@ export const TEMPO_ESTIMATE_GAS_ALLOWANCE = 30_000_000;
 /** Tempo FeeManager precompile — `userTokens(address) → address`. */
 export const TEMPO_FEE_MANAGER = '0xfeec000000000000000000000000000000000000' as Address;
 
-/** Default fee token when FeeManager has no per-user preference (`Addresses.pathUsd`). */
+/** First protocol fallback fee token when FeeManager has no per-user preference (`Addresses.pathUsd`). */
 export const TEMPO_PATH_USD = '0x20c0000000000000000000000000000000000000' as Address;
+
+/** Open USD, Tempo's recommended stablecoin; the second protocol fallback fee token since T13. */
+export const TEMPO_OUSD = '0x20c0000000000000000000006a37da5c996874be' as Address;
+
+/**
+ * TIP-1115's ordered fallback (active on Moderato and mainnet since T13): a transaction with no
+ * explicit, stored, or inferred fee token pays in the first of these whose balance covers the whole
+ * maximum fee. Balances are never combined.
+ */
+export const TEMPO_FALLBACK_FEE_TOKENS: readonly Address[] = [TEMPO_PATH_USD, TEMPO_OUSD];
 
 const FEE_MANAGER_USER_TOKEN_ABI = [
   {
@@ -41,10 +52,17 @@ export function isTempoChainId(chainId: number | undefined | null): boolean {
 }
 
 /**
- * Resolve the TIP-20 fee token for `account`: FeeManager `userTokens`, else pathUSD.
- * Any read failure falls back to pathUSD so a transient FeeManager miss cannot block a send.
+ * How a Tempo fee token was chosen. Only `fallback` lets Tempo charge another token: a transaction
+ * with an explicit or stored (`preference`) fee token pays in that token or fails. `unknown` means
+ * the FeeManager preference could not be read and pathUSD was assumed.
  */
-export async function resolveTempoFeeToken(client: PublicClient, account: Address): Promise<Address> {
+export type TempoFeeTokenSource = 'explicit' | 'preference' | 'fallback' | 'unknown';
+
+async function selectTempoFeeToken(
+  client: PublicClient,
+  account: Address,
+  maxFee?: bigint,
+): Promise<{token: Address; source: TempoFeeTokenSource}> {
   try {
     const token = await client.readContract({
       address: TEMPO_FEE_MANAGER,
@@ -52,11 +70,41 @@ export async function resolveTempoFeeToken(client: PublicClient, account: Addres
       functionName: 'userTokens',
       args: [account],
     });
-    if (token && token !== zeroAddress) return token;
+    if (token && token !== zeroAddress) return {token, source: 'preference'};
+  } catch {
+    return {token: TEMPO_PATH_USD, source: 'unknown'};
+  }
+  try {
+    for (const token of TEMPO_FALLBACK_FEE_TOKENS) {
+      const [balance, decimals] = await Promise.all([
+        client.readContract({address: token, abi: erc20Abi, functionName: 'balanceOf', args: [account]}),
+        client.readContract({address: token, abi: erc20Abi, functionName: 'decimals'}).catch(() => 6),
+      ]);
+      const required = maxFee === undefined ? 1n : tempoMaxFeeInToken(maxFee, Number(decimals));
+      if (balance >= required) return {token, source: 'fallback'};
+    }
   } catch {
     /* fall through to pathUSD */
   }
-  return TEMPO_PATH_USD;
+  return {token: TEMPO_PATH_USD, source: 'fallback'};
+}
+
+/**
+ * Resolve the TIP-20 token Tempo charges `account` for a transaction that names no fee token:
+ * its FeeManager `userTokens` preference, else the first {@link TEMPO_FALLBACK_FEE_TOKENS} entry whose
+ * balance covers `maxFee` (1e18-scaled USD, `gasLimit × maxFeePerGas`). Without `maxFee`, the first
+ * fallback token holding any balance. When no fallback token qualifies, or a read fails, pathUSD —
+ * the token a shortfall is reported against.
+ */
+export async function resolveTempoFeeToken(client: PublicClient, account: Address, maxFee?: bigint): Promise<Address> {
+  return (await selectTempoFeeToken(client, account, maxFee)).token;
+}
+
+/** TIP-1115's maximum fee in a fee token's base units: `ceil(gasLimit × maxFeePerGas / 10^(18 − decimals))`. */
+export function tempoMaxFeeInToken(maxFee: bigint, decimals: number): bigint {
+  if (decimals >= 18) return maxFee * 10n ** BigInt(decimals - 18);
+  const scale = 10n ** BigInt(18 - decimals);
+  return (maxFee + scale - 1n) / scale;
 }
 
 /** Display cost as `gas × gasPrice / 1e18` USD (Tempo's fee pricing convention). */
@@ -72,18 +120,24 @@ export function tempoFeeCostInToken(gas: bigint, gasPrice: bigint, tokenDecimals
   return cost1e18 * 10n ** BigInt(tokenDecimals - 18);
 }
 
-/** TIP-20 `balanceOf` for the resolved fee token. */
+/**
+ * TIP-20 `balanceOf` for `feeToken`, or for the token {@link resolveTempoFeeToken} selects for `maxFee`,
+ * with how that token was chosen.
+ */
 export async function readTempoFeeTokenBalance(
   client: PublicClient,
   account: Address,
   feeToken?: Address,
-): Promise<{token: Address; balance: bigint; decimals: number}> {
-  const token = feeToken ?? (await resolveTempoFeeToken(client, account));
+  maxFee?: bigint,
+): Promise<{token: Address; source: TempoFeeTokenSource; balance: bigint; decimals: number}> {
+  const {token, source} = feeToken
+    ? {token: feeToken, source: 'explicit' as const}
+    : await selectTempoFeeToken(client, account, maxFee);
   const [balance, decimals] = await Promise.all([
     client.readContract({address: token, abi: erc20Abi, functionName: 'balanceOf', args: [account]}),
     client.readContract({address: token, abi: erc20Abi, functionName: 'decimals'}).catch(() => 6),
   ]);
-  return {token, balance, decimals: Number(decimals)};
+  return {token, source, balance, decimals: Number(decimals)};
 }
 
 /**

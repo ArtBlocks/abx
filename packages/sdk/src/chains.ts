@@ -36,7 +36,14 @@ export const CHAINS: Record<string, Chain> = {
       multicall3: {address: '0xcA11bde05977b3631167028862bE2a173976CA11', blockCreated: 0},
     },
   },
-  tempo,
+  tempo: {
+    ...tempo,
+    contracts: {
+      ...tempo.contracts,
+      // Tempo mainnet also has the standard Multicall3 at genesis; viem 2.57.16 omits it.
+      multicall3: {address: '0xcA11bde05977b3631167028862bE2a173976CA11', blockCreated: 0},
+    },
+  },
 };
 
 for (const support of CHAIN_SUPPORT) {

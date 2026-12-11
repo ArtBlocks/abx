@@ -24,7 +24,7 @@ import type {Account, Address, Hex, PublicClient, TransactionReceipt, WalletClie
 import type {PreparedTx} from './ops.js';
 import {GasEstimateBelowFloorError, TxRevertedError} from './errors.js';
 import {waitForTransactionReceiptResilient} from './clients.js';
-import {isTempoChainId, resolveTempoFeeToken} from './tempo-policy.js';
+import {isTempoChainId} from './tempo-policy.js';
 import {gasPolicyForChain} from './gas-policy.js';
 
 /**
@@ -195,14 +195,13 @@ export function makeHotSender(args: {
 
     const chainId = publicClient.chain?.id ?? wallet.chain?.id;
     const value = tx.value && tx.value !== '0x0' ? BigInt(tx.value) : undefined;
-    let feeToken: Address | undefined;
-    if (isTempoChainId(chainId)) {
-      if (value && value > 0n) {
-        throw new Error(
-          'Tempo rejects native-value payments (CALLVALUE is always 0). Use a free mint or an ERC-20 sale.',
-        );
-      }
-      feeToken = await resolveTempoFeeToken(publicClient, account.address);
+    // No feeToken on Tempo: an explicit one is final, so pinning pathUSD would reject an account
+    // that holds only OUSD. Unpinned, the protocol applies the account's FeeManager preference,
+    // else its pathUSD-then-OUSD fallback.
+    if (isTempoChainId(chainId) && value && value > 0n) {
+      throw new Error(
+        'Tempo rejects native-value payments (CALLVALUE is always 0). Use a free mint or an ERC-20 sale.',
+      );
     }
 
     notify({kind: 'sending', tx});
@@ -216,7 +215,6 @@ export function makeHotSender(args: {
         chain: wallet.chain,
         nonce,
         gas,
-        ...(feeToken ? {feeToken} : {}),
       } as Parameters<WalletClient['sendTransaction']>[0]);
     } catch (err) {
       // The broadcast's outcome is unknown (it may have reached the mempool before the error), so the

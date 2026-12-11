@@ -100,7 +100,7 @@ export async function quoteCreatorPayment(
     if (fees.maxFeePerGas <= 0n || fees.maxPriorityFeePerGas < 0n || fees.maxPriorityFeePerGas > fees.maxFeePerGas) {
       throw new Error('Could not obtain valid creator-wallet fee ceilings. Nothing was signed.');
     }
-    const {balance, decimals, token} = await readTempoFeeTokenBalance(client, wallet);
+    const {balance, decimals, token} = await readTempoFeeTokenBalance(client, wallet, undefined, gas * fees.maxFeePerGas);
     const requiredBalance = tempoFeeCostInToken(gas, fees.maxFeePerGas, decimals);
     const feeToken = {address: token, decimals};
     if (balance >= requiredBalance) {
