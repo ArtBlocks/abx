@@ -1,5 +1,15 @@
 # @artblocks/abx-cli
 
+## 0.15.1
+
+### Patch Changes
+
+- c12a0e3: Use flag-neutral sign-in wording when a saved account credential is missing, and name canonical `--embedded` (alias `--sponsor`) in the signing-lane conflict message.
+- Updated dependencies [a6041d6]
+- Updated dependencies [c12a0e3]
+  - @artblocks/abx-token-api@0.3.11
+  - @artblocks/abx-creator-wallet@0.3.3
+
 ## 0.15.0
 
 ### Minor Changes

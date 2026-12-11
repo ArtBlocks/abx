@@ -1,5 +1,11 @@
 # @artblocks/abx-creator-wallet
 
+## 0.3.3
+
+### Patch Changes
+
+- c12a0e3: Use flag-neutral sign-in wording when a saved account credential is missing, and name canonical `--embedded` (alias `--sponsor`) in the signing-lane conflict message.
+
 ## 0.3.2
 
 ### Patch Changes

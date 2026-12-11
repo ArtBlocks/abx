@@ -9,6 +9,7 @@ import {
   isolateProjectContent,
   isProjectContentPath,
   fieldOf,
+  inlineText,
   makePublicClient,
   normalizeAttributes,
   renderArtifactKey,
@@ -34,7 +35,7 @@ import {fallbackImageSvg, IMAGE_MEDIA_TYPE} from './content.js';
 import {buildContractMetadata, buildTokenMetadata, fieldMimeType, tokenArtifacts, type DisplayMeta, type PlaneAccess} from './metadata.js';
 import {currentRenderArtifact, currentSettledInputsHash, isCodeProject, liveViewAvailability, resolveLiveView, resolveLocatorUrl} from './code.js';
 import {depStatusReport} from './deps.js';
-import {resolveFieldBytes, resolveFieldRendered, COLLECTION_TOKEN_ID} from './resolve.js';
+import {resolveFieldBytes, resolveFieldRendered, decodeCollectionArtwork, decodeCollectionArtworkDataUri, isCollectionArtwork, COLLECTION_TOKEN_ID} from './resolve.js';
 import {renderDashboard, renderIndex} from './dashboard.js';
 import {watchIntervalMs} from './watcher.js';
 import {
@@ -769,12 +770,17 @@ async function serveFieldArtifact(
   sendContent: ContentSender,
 ): Promise<void> {
   if (field === 'code') return sendJson(res, 404, {error: '`code` is never served verbatim — the live view serves the program'});
-  const entry = (token ? fieldOf(token.fields, field) : null) ?? fieldOf(state.collectionFields, field);
+  const tokenEntry = token ? fieldOf(token.fields, field) : null;
+  const entry = tokenEntry ?? fieldOf(state.collectionFields, field);
   if (!entry) return sendJson(res, 404, {error: `no '${field}' field set`});
   const tokenId = token?.tokenId ?? '0';
   try {
     const onChain = await resolveFieldBytes(chainClientLazy(), entry);
     if (onChain) {
+      if (!tokenEntry && isCollectionArtwork(field)) {
+        const img = decodeCollectionArtwork(onChain);
+        return sendContent(img.bytes, img.contentType, 'public, max-age=300');
+      }
       return sendContent(onChain, await fieldMimeType(chainClientLazy(), state, entry, field, tokenId, display, storage, token?.fields), 'public, max-age=300');
     }
     // computed on-chain at read — the collection surface passes the sentinel id (no token).
@@ -807,6 +813,10 @@ async function serveFieldArtifact(
         return;
       }
       return sendJson(res, 404, {error: `'${field}' bytes not in this node's custody (on-chain ${entry.representation} anchor only)`});
+    }
+    if (!tokenEntry && isCollectionArtwork(field) && entry.representation === R.url) {
+      const image = decodeCollectionArtworkDataUri(inlineText(entry));
+      if (image) return sendContent(image.bytes, image.contentType, 'public, max-age=300');
     }
     const locator = fieldLocatorUrl(state, entry, tokenId);
     if (locator) {

@@ -3,7 +3,10 @@ import {decodeAbiParameters, hexToBytes, type Hex} from 'viem';
 import {
   decodeReader,
   encodeTag,
+  isDeclarableImageType,
+  METADATA_FIELD as F,
   METADATA_REPRESENTATION as R,
+  parseDataUri,
   type MetadataField,
   type PublicClient,
 } from '@artblocks/abx-sdk';
@@ -61,6 +64,44 @@ export async function resolveFieldBytes(
     }
     default:
       return null; // keccak256 / sha256 (custody) · url / ipfs / arweave (locator)
+  }
+}
+
+export function isCollectionArtwork(field: string): boolean {
+  return field === F.bannerImage || field === F.featuredImage;
+}
+
+/** Interpret the two supplemental collection image fields without guessing a type from bytes. */
+export function decodeCollectionArtwork(bytes: Uint8Array): {
+  bytes: Uint8Array;
+  contentType: string;
+  locator?: string;
+} {
+  const opaque = {bytes, contentType: 'application/octet-stream'};
+  try {
+    const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+    if (/^(?:https?|ipfs|ar|arweave):\/\/\S+$/i.test(text.trim())) return {...opaque, locator: text};
+
+    return decodeCollectionArtworkDataUri(text) ?? opaque;
+  } catch {
+    return opaque;
+  }
+}
+
+/** Decode declared image data for either a byte field or a collection URL field. */
+export function decodeCollectionArtworkDataUri(text: string): {bytes: Uint8Array; contentType: string} | null {
+  const data = parseDataUri(text.replace(/^data:[^,]*/i, (header) => header.toLowerCase()));
+  if (!data || !isDeclarableImageType(data.mime)) return null;
+  try {
+    // Decode valid percent escapes as bytes and leave literal percent signs intact.
+    const payload = Buffer.from(data.body).toString('latin1')
+      .replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    return {
+      bytes: Buffer.from(data.base64 ? atob(payload) : payload, 'latin1'),
+      contentType: data.mime,
+    };
+  } catch {
+    return null;
   }
 }
 
