@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {test, type TestContext} from 'node:test';
 import type {CreatorAccount, CreatorOperation, PreparedTx, PublicClient} from '@artblocks/abx-sdk';
 import {creatorOperationJournal, CreatorOperationRecoveryError} from '../src/creator-recovery.js';
-import {sendCreatorOperation} from '../src/creator-signer.js';
+import {CreatorSponsorshipGasLimitError, sendCreatorOperation, SPONSORED_CALL_GAS_BUDGET} from '../src/creator-signer.js';
 
 const wallet = '0x1111111111111111111111111111111111111111';
 const target = '0x2222222222222222222222222222222222222222';
@@ -166,4 +166,65 @@ test('the recovery journal claims one operation per intent and cannot delete a l
   assert.deepEqual(journal.remember(later), later);
   journal.forget(first.operationId);
   assert.deepEqual(journal.read(), later);
+});
+
+
+function setupSponsored(t: TestContext, network: number, estimate: bigint) {
+  const {context, calls} = setup(t, true);
+  context.chainId = network;
+  context.requireSponsorship = true;
+  Object.assign(context.publicClient, {chain: {id: network}, estimateGas: async () => estimate});
+  context.account.capabilities = {
+    wallet: true, sponsorship: true, sponsoredChains: [network], selfPayment: false,
+  };
+  const tx: PreparedTx = {...withdrawal, op: 'store-content', value: '0x0', chainId: network};
+  return {context, calls, tx};
+}
+
+for (const [network, estimate] of [
+  [8_453, 12_400_000n],
+  [84_532, 12_160_000n],
+  [42_161, 12_400_000n],
+  [421_614, 12_160_000n],
+] as const) {
+  test(`oversized sponsorship stops before preparing or signing on ${network}`, async (t) => {
+    const {context, calls, tx} = setupSponsored(t, network, estimate);
+    // Also cover provider-selected sponsorship when the caller does not require it.
+    context.requireSponsorship = network !== 42_161;
+    await assert.rejects(sendCreatorOperation(tx, context, {recover: true}), (error) => {
+      assert.ok(error instanceof CreatorSponsorshipGasLimitError);
+      assert.equal(error.gas, estimate * 125n / 100n);
+      assert.equal(error.limit, 12_500_000n);
+      return true;
+    });
+    assert.deepEqual(calls.prepared, []);
+    assert.deepEqual(calls.submitted, []);
+    assert.equal(calls.signed, 0);
+    assert.equal(creatorOperationJournal(wallet, tx, context.accountPath).read(), undefined);
+  });
+}
+
+test('a sponsored estimate at the budget reaches prepare with the padded limit intact', async (t) => {
+  const {context, tx} = setupSponsored(t, 84_532, BigInt(SPONSORED_CALL_GAS_BUDGET));
+  const stop = new Error('stop after inspecting prepare');
+  context.api.prepare = async (input) => {
+    assert.equal(input.gasLimit, 12_500_000);
+    assert.equal(input.paymentMode, undefined);
+    throw stop;
+  };
+  await assert.rejects(sendCreatorOperation(tx, context), (error) => error === stop);
+});
+
+test('an eligible but self-paid request on a sponsored chain retains its actual gas estimate', async (t) => {
+  const {context, tx} = setupSponsored(t, 42_161, 12_400_000n);
+  context.requireSponsorship = false;
+  context.account.capabilities.selfPayment = true;
+  context.account.capabilities.walletChains = [42_161];
+  const stop = new Error('stop after inspecting prepare');
+  context.api.prepare = async (input) => {
+    assert.equal(input.paymentMode, 'self-paid');
+    assert.equal(input.gasLimit, 15_500_000);
+    throw stop;
+  };
+  await assert.rejects(sendCreatorOperation(tx, context), (error) => error === stop);
 });

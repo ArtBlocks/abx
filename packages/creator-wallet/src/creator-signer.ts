@@ -36,6 +36,21 @@ import {
 
 export const CREATOR_GRANTS_URL = 'https://services.abx.io/authorize';
 
+// A 10M contract estimate becomes 12.5M after pinGas adds 25%. Reserve the
+// other 1.9M against the working 14.4M bundler ceiling for UserOperation overhead.
+export const SPONSORED_CALL_GAS_BUDGET = 10_000_000;
+export const SPONSORED_TX_GAS_LIMIT = BigInt(SPONSORED_CALL_GAS_BUDGET) * 125n / 100n;
+
+/** A fresh sponsored request exceeded our margin before prepare, signing, or submission. */
+export class CreatorSponsorshipGasLimitError extends Error {
+  readonly limit = SPONSORED_TX_GAS_LIMIT;
+
+  constructor(readonly gas: bigint) {
+    super(`The padded gas estimate (${gas}) exceeds the ${SPONSORED_TX_GAS_LIMIT} sponsored gas limit. Split the work into smaller transactions and retry. Nothing was signed.`);
+    this.name = 'CreatorSponsorshipGasLimitError';
+  }
+}
+
 /** Preserve the exact RPC estimate across the JSON service boundary. This is a serialization
  * guard, not a sponsorship-policy ceiling; real EVM transaction limits are many orders of
  * magnitude below Number.MAX_SAFE_INTEGER. */
@@ -530,6 +545,9 @@ export async function sendCreatorOperation(
     from: walletAddress, to: tx.to, data: tx.data, value: tx.value, gasFloor: tx.gasFloor,
   });
   const payment = await quoteCreatorPayment(publicClient, account, tx, gas, undefined, requireSponsorship);
+  if (payment.mode === 'sponsored' && gas > SPONSORED_TX_GAS_LIMIT) {
+    throw new CreatorSponsorshipGasLimitError(gas);
+  }
   const common = {operationId: `op_${randomUUID().replaceAll('-', '')}`, gasLimit: sponsoredGasLimit(gas)};
   const terms: CreatorOperationTerms = payment.mode === 'self-paid'
     ? {...common, paymentMode: payment.mode, maxFeePerGas: payment.maxFeePerGas, maxPriorityFeePerGas: payment.maxPriorityFeePerGas}

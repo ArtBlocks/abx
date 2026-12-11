@@ -28,7 +28,10 @@ from on-chain gas. The dry run shows the required mode in text and as
 The [network table](/docs/reference/deployments) lists sponsorship availability. Wallet self-payment
 and sponsorship are separate provider capabilities: check `abx remote abx` and account capabilities.
 Self-payment can cover qualified networks without sponsorship, including Ethereum. Sponsorship is
-currently offered on eligible Base and Arbitrum networks and their Sepolia testnets.
+currently offered on eligible Base and Arbitrum networks and their Sepolia testnets. A new sponsored
+request above a padded gas estimate of 12,500,000 stops before it is signed. This leaves room for
+bundler overhead. If a dry run reports this limit, split the operation before sending when using
+sponsorship.
 
 ```bash
 abx auth login

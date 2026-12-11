@@ -474,6 +474,16 @@ test('dry run: sponsored direct CREATE estimates exact initcode without treating
   assert.equal(simulation.balanceWei, undefined);
 });
 
+test('dry run: explains when a padded estimate is too large for sponsorship', async () => {
+  const simulation = await sponsoredDryRunSimulation(
+    preparedTx({chainId: 84_532}),
+    fakeClient({estimateGas: async () => 12_400_000n}),
+  );
+  assert.equal(simulation.status, 'unknown');
+  assert.equal(simulation.estimatedGas, '15500000');
+  assert.match(simulation.reason as string, /15500000.*12500000.*split it into smaller transactions/);
+});
+
 test('dry run: an estimate that never clears the transaction\'s own provable floor is "unknown", never collapsed into would-succeed or would-revert', async () => {
   // A non-zero gasFloor with an estimate that stays under it forever is exactly the refusal a real
   // send makes (GasEstimateBelowFloorError, execute.ts's pinGas) — this proves the preview reports

@@ -34,7 +34,9 @@ Use `--embedded --require-sponsorship` when the creator requires sponsored gas t
 collection deploy, including editions, on-chain staging, and `deploy-code --resume`. Confirm
 `plan.paymentPolicy` is `require-sponsorship` in the JSON preview. Sponsorship needs zero-value
 writes, provider eligibility, and existing shared contracts. `--sponsor` remains an alias for
-`--embedded`. Either spelling alone selects the payer automatically.
+`--embedded`. Either spelling alone selects the payer automatically. A padded estimate above
+12,500,000 gas needs smaller transactions for sponsored sends. Use the dry run and keep confirmed
+steps when resuming an interrupted deployment.
 
 ## Choose custody and resolution
 

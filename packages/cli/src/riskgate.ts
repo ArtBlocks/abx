@@ -1,5 +1,5 @@
 import type {DeployPlan} from './deploy-plan.js';
-import {readCreatorAccountToken} from '@artblocks/abx-creator-wallet';
+import {readCreatorAccountToken, SPONSORED_TX_GAS_LIMIT} from '@artblocks/abx-creator-wallet';
 /**
  * The CLI's one risk gate for a write — the choke point every signing path (owner-op or deploy)
  * routes an already-prepared tx through, so `--dry-run` and `--confirm` behave IDENTICALLY no
@@ -41,6 +41,7 @@ import {
 import {abxCodeLibAbi, abxParamsLibAbi} from '@artblocks/abx-sdk/abi';
 import {signTx, type Lane, type SignResult, type TxProvider} from './signer.js';
 import {isDryRun, type Flags} from './flags.js';
+import {ABX_CAPABILITIES} from './capabilities.js';
 import {ANSI as C, ansiBold as bold, ansiDim as dim} from './ansi.js';
 
 /** Resolve the signing lane from flags: `--unsigned` (cold) · `--sign` (wallet) · `--sponsor`
@@ -303,7 +304,10 @@ async function simulateDryRun(
     try {
       const gasPrice = await client.getGasPrice();
       const value = prepared.value && prepared.value !== '0x0' ? BigInt(prepared.value) : 0n;
-      const reason = 'the transaction executes in simulation; creator-wallet gas payment is selected and checked when it is sent';
+      const couldBeSponsored = value === 0n && ABX_CAPABILITIES.signingLanes.sponsor.sponsoredChainIds.some((chainId) => chainId === prepared.chainId);
+      const reason = couldBeSponsored && gas > SPONSORED_TX_GAS_LIMIT
+        ? `the padded estimate (${gas}) exceeds the ${SPONSORED_TX_GAS_LIMIT} sponsored gas limit. If this write uses sponsorship, split it into smaller transactions before sending`
+        : 'the transaction executes in simulation; creator-wallet gas payment is selected and checked when it is sent';
       if (narrate) console.log(`    ${dim(label)} ${dim(`provider check pending — ${reason}`)}`);
       if (isTempoChainId(client.chain?.id)) {
         return {status: 'unknown', reason: `${reason} (≈${formatTempoFeeCost(gas, gasPrice)} in fees)`, estimatedGas: gas.toString()};
