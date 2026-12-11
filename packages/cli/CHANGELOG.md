@@ -1,5 +1,48 @@
 # @artblocks/abx-cli
 
+## 0.16.0
+
+### Minor Changes
+
+- a9502c3: Enable Tempo mainnet (`4217`) as a production beta network after canonical deployment and
+  qualification on Tempo Moderato; existing networks and callers are unchanged.
+
+  Use `ABX_CHAIN=tempo` for self-funded access with verified canonical contracts at the same addresses
+  as Moderato. Fees and payments use real TIP-20 stablecoins, and the CLI prints the production-beta
+  real-funds warning on every substantive invocation. Creator-wallet sponsorship is not enabled.
+
+### Patch Changes
+
+- 4807af7: Existing sponsored callers get an actionable pre-send refusal for an oversized request. Integrators can use the typed error to split independent batches.
+
+  Apply a conservative gas limit to new sponsored requests on Base, Arbitrum, and their Sepolia testnets. The ABX dry run calls out when the estimate is too high for sponsorship.
+
+- 18916b8: Show the existing `--embedded` creator-wallet option in App Store submission help and usage. The help also names the `--sponsor` alias.
+- a9502c3: Tempo dry runs check fee-token affordability against the maximum fee the send signs (gas limit × max
+  fee per gas), which Tempo reserves before execution, instead of the current gas price. An account
+  whose pathUSD covers the gas price but not that maximum is now priced in OUSD or reported as short,
+  matching what the protocol does. The dry-run simulation reports the amount as `feeToken.maxFee`, and
+  the SDK exports `tempoMaxFeeInToken` for the protocol's rounding of a maximum fee into token units.
+- a9502c3: Drop-in for all consumers: `readTempoFeeTokenBalance` adds a `source` field. Tempo dry runs and
+  funding warnings suggest OUSD only when the signer has no fee-token preference. Tempo charges a
+  stored preference, including pathUSD, without falling back to OUSD, so a short preference is now
+  named as the token to fund. `readTempoFeeTokenBalance` reports how its token was chosen as `source`
+  (`preference`, `fallback`, `explicit`, or `unknown`).
+- a9502c3: Support Tempo accounts that pay network fees in OUSD. Since Tempo's T13 upgrade, a transaction with no
+  fee-token preference pays in pathUSD, or in OUSD when pathUSD cannot cover the whole fee. The hot-lane
+  signer no longer pins pathUSD as the fee token, so OUSD-only accounts can send. Dry-run affordability
+  checks, `abx doctor`, and creator-wallet quotes resolve the same token the protocol will charge.
+- Updated dependencies [4807af7]
+- Updated dependencies [a9502c3]
+- Updated dependencies [a9502c3]
+- Updated dependencies [a9502c3]
+- Updated dependencies [a9502c3]
+  - @artblocks/abx-creator-wallet@0.4.0
+  - @artblocks/abx-sdk@0.14.0
+  - @artblocks/abx-indexer@0.2.11
+  - @artblocks/abx-storage@0.1.23
+  - @artblocks/abx-token-api@0.3.12
+
 ## 0.15.1
 
 ### Patch Changes

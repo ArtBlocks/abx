@@ -1,5 +1,15 @@
 # @artblocks/abx-indexer
 
+## 0.2.11
+
+### Patch Changes
+
+- Updated dependencies [a9502c3]
+- Updated dependencies [a9502c3]
+- Updated dependencies [a9502c3]
+- Updated dependencies [a9502c3]
+  - @artblocks/abx-sdk@0.14.0
+
 ## 0.2.10
 
 ### Patch Changes

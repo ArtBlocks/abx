@@ -1,5 +1,25 @@
 # @artblocks/abx-creator-wallet
 
+## 0.4.0
+
+### Minor Changes
+
+- 4807af7: Existing sponsored callers get an actionable pre-send refusal for an oversized request. Integrators can use the typed error to split independent batches.
+
+  Apply a conservative gas limit to new sponsored requests on Base, Arbitrum, and their Sepolia testnets. The ABX dry run calls out when the estimate is too high for sponsorship.
+
+### Patch Changes
+
+- a9502c3: Support Tempo accounts that pay network fees in OUSD. Since Tempo's T13 upgrade, a transaction with no
+  fee-token preference pays in pathUSD, or in OUSD when pathUSD cannot cover the whole fee. The hot-lane
+  signer no longer pins pathUSD as the fee token, so OUSD-only accounts can send. Dry-run affordability
+  checks, `abx doctor`, and creator-wallet quotes resolve the same token the protocol will charge.
+- Updated dependencies [a9502c3]
+- Updated dependencies [a9502c3]
+- Updated dependencies [a9502c3]
+- Updated dependencies [a9502c3]
+  - @artblocks/abx-sdk@0.14.0
+
 ## 0.3.3
 
 ### Patch Changes
