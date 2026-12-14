@@ -91,7 +91,11 @@ Retry only when you intend to allow access to the expected Node installation.
 
 Once an operation is prepared, its payment mode and fee ceilings are fixed. An uncertain submission
 is reconciled rather than retried with another payer. Preserve the transaction hash and operation ID;
-use `abx auth operation <operation-id>` for read-only recovery.
+use `abx auth operation <operation-id> --json` for read-only recovery. Its `nextAction` field
+identifies the next step. `check_status` keeps the same operation and checks again.
+`verify_receipt` checks the existing transaction. `review_and_retry` means the provider confirmed
+no broadcast. Correct the cause and review the remaining writes before starting a new attempt.
+A new attempt uses a new operation ID. For `review_reverted`, inspect the on-chain failure before reviewing a corrected attempt. Resume from the last verified project state.
 
 ## Withdraw
 

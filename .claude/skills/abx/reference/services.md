@@ -160,10 +160,15 @@ Receipt-dependent staged content uses the same wallet serially, quoting each tra
 is prepared. `deploy-contract` routes exact creation bytecode through the keyless CREATE2 proxy;
 pass ownership explicitly because the constructor caller is the proxy. ABX does not compile or audit it.
 
-Once prepared, payment mode and fee ceilings cannot change. Never retry an uncertain result or
-switch payers after submission. Preserve the operation ID and use `abx auth operation <operation-id>`
-for read-only reconciliation. A provider-confirmed transaction remains submitted even if another
-RPC cannot find its receipt; inspect the hash rather than replaying it.
+Once prepared, payment mode and fee ceilings are fixed. Use the read-only
+`abx auth operation <operation-id> --json` and follow `nextAction`. For `check_status`, keep
+the operation ID and wait for evidence. Keep the reviewed signer, payment lane and batch
+layout while the outcome is uncertain. For `verify_receipt`, inspect the existing transaction
+and verify its effects before continuing from the last confirmed step. For `review_and_retry`,
+the provider confirmed no broadcast. Diagnose the cause, then preview the remaining work
+and obtain approval for the corrected attempt. A new attempt receives a fresh operation ID. For `review_reverted`, inspect the on-chain failure before reviewing a corrected attempt.
+Keep an existing project or deployment target and reuse confirmed content. For ABX FS, use
+`abxfs auth operation <operation-id> --json` and a project-specific resume command when supplied.
 
 `--send`, `--sign`, and `--unsigned` remain first-class alternatives. Funding cannot bypass a disabled
 wallet, revoked authorization, unsupported network or provider policy. Sponsorship eligibility is

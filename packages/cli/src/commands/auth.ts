@@ -70,9 +70,14 @@ export async function cmdAuth(args: string[], flags: Flags): Promise<void> {
     return
   }
   if (subcommand === 'operation') {
-    if (positions.length !== 2) throw new Error('usage: abx auth operation <operation-id>')
+    if (positions.length !== 2) throw new Error('usage: abx auth operation <operation-id> [--json]')
     if (flags.remote !== undefined) throw new Error('`abx auth operation` currently reads the first-party ABX creator service only.')
     const operation = await sponsoredOperationStatus(CHAIN, positions[1])
+    if (flags.json !== undefined) {
+      const {operationId, state, chainId, paymentMode, transactionHash, userOperationHash, errorCode, nextAction} = operation
+      console.log(JSON.stringify({operationId, state, chainId, paymentMode, transactionHash, userOperationHash, errorCode, nextAction}))
+      return
+    }
     console.log(`\n  ${bold('Creator-wallet operation')} ${operation.operationId}`)
     info(`state          ${operation.state}`)
     info(`gas payer      ${operation.paymentMode === 'self-paid' ? 'creator wallet' : 'ABX sponsorship'}`)
@@ -80,6 +85,7 @@ export async function cmdAuth(args: string[], flags: Flags): Promise<void> {
     info(`transaction    ${operation.transactionHash ?? dim('not assigned')}`)
     info(`user operation ${operation.userOperationHash ?? dim('not assigned')}`)
     if (operation.errorCode) info(`error           ${operation.errorCode}`)
+    info(`next action     ${operation.nextAction.replaceAll('_', ' ')}`)
     return
   }
   // `abx auth wallet withdraw` is a subcommand, recognized before the optional remote name.
@@ -424,5 +430,5 @@ export const AUTH_HELP = `
   ${bold('abx auth access')} ${dim('— show where to manage or revoke creator-wallet agent access in the browser')}
     ${g('abx auth access')}            print the Manage agent access URL
 
-  ${bold('abx auth operation')} <operation-id> ${dim('— read durable status after an uncertain local RPC result')}
+  ${bold('abx auth operation')} <operation-id> [--json] ${dim('— check durable status and the next recovery action')}
     ${g('abx auth operation op_…')}    read-only; never submits or retries the transaction`
