@@ -5,6 +5,7 @@ import {
   assertChainId,
   CREATOR_WALLET_INTERFACE,
   CreatorApiClient,
+  CreatorApiError,
   CreatorSponsorshipBudgetError,
   makePublicClient,
   pinGas,
@@ -161,9 +162,8 @@ export interface SponsoredSession {
 }
 
 function recoveryAction(operation: CreatorOperation): NonNullable<CreatorOperationRecovery['nextAction']> {
-  if (operation.state === 'confirmed' || (
-    operation.state === 'failed' && operation.errorCode === 'provider_transaction_execution_reverted' && operation.transactionHash
-  )) return 'verify_receipt';
+  if (operation.state === 'confirmed' && operation.transactionHash) return 'verify_receipt';
+  if (operation.state === 'failed' && operation.errorCode === 'provider_transaction_execution_reverted') return 'review_reverted';
   if (operation.state === 'failed' && operation.errorCode === 'provider_transaction_not_broadcast') return 'review_and_retry';
   return 'check_status';
 }
@@ -450,6 +450,14 @@ export async function sendCreatorOperation(
     );
   }
 
+  function receiptRecoveryError(operationId: string, transactionHash: Hex, cause: unknown) {
+    return new CreatorOperationRecoveryError(
+      `Check the receipt for creator-wallet operation ${operationId} with "${recoveryCommand} ${operationId}" before starting another operation.`,
+      {operationId, recoveryCommand, transactionHash, nextAction: 'verify_receipt'},
+      {cause},
+    );
+  }
+
   function checkedOperation(operation: CreatorOperation, id: string): CreatorOperation {
     if (operation.operationId !== id || operation.chainId !== chainId || operation.walletId !== walletId) {
       throw new Error('The creator-wallet operation does not match the reviewed wallet and network.');
@@ -477,11 +485,11 @@ export async function sendCreatorOperation(
     }
     if (operation.state === 'failed') {
       const nextAction = recoveryAction(operation);
-      if (nextAction === 'verify_receipt' && operation.transactionHash) {
+      if (nextAction === 'review_reverted') {
         journal?.forget(operationId);
         throw new CreatorOperationRecoveryError(
-          `Creator-wallet operation ${operationId} reverted on-chain. Inspect its receipt before reviewing a corrected attempt.`,
-          {operationId, recoveryCommand, transactionHash: operation.transactionHash, nextAction},
+          `Creator-wallet operation ${operationId} reverted on-chain. Check its status and effects before reviewing a corrected attempt.`,
+          {operationId, recoveryCommand, ...(operation.transactionHash ? {transactionHash: operation.transactionHash} : {}), nextAction},
         );
       }
       if (nextAction === 'review_and_retry') {
@@ -509,11 +517,7 @@ export async function sendCreatorOperation(
         throw cause;
       }
       if (!journal) throw cause;
-      throw new CreatorOperationRecoveryError(
-        `Check the receipt for creator-wallet operation ${operationId} with "${recoveryCommand} ${operationId}" before starting another operation.`,
-        {operationId, recoveryCommand, transactionHash: operation.transactionHash, nextAction: 'verify_receipt'},
-        {cause},
-      );
+      throw receiptRecoveryError(operationId, operation.transactionHash, cause);
     }
     journal?.forget(operationId);
     return result;
@@ -570,38 +574,57 @@ export async function sendCreatorOperation(
     return submit(terms, await prepare(terms));
   }
 
-  let previous: CreatorOperationTerms | undefined;
-  try {
-    previous = journal?.read();
-  } catch (cause) {
-    if (!journal || !(cause instanceof CreatorOperationRecoveryError)) throw cause;
-    const {operationId} = cause.recovery;
-    let operation: CreatorOperation;
-    try {
-      operation = checkedOperation(await api.getOperation(operationId), operationId);
-    } catch {
-      throw cause;
-    }
+  async function reconcileDifferentWrite(operation: CreatorOperation, forget: () => void): Promise<never> {
+    const {operationId, transactionHash} = operation;
     const nextAction = recoveryAction(operation);
-    if (nextAction === 'check_status') throw cause;
-    if (operation.state === 'confirmed') {
-      if (!operation.transactionHash) throw cause;
+    if (nextAction === 'check_status') throw recoveryError(operationId, new Error('The earlier outcome is still unresolved.'), transactionHash ?? undefined);
+    if (nextAction === 'verify_receipt' && transactionHash) {
       // A content planner may have skipped a bundle that confirmed during an interruption.
-      // Reconcile the previous receipt and stop here so the creator can review the new plan.
       try {
         await confirmedSponsoredReceipt(
-          publicClient, {...operation, transactionHash: operation.transactionHash}, 'previous creator-wallet write',
-          console.log, recoveryCommand,
+          publicClient, {...operation, transactionHash}, 'previous creator-wallet write', console.log, recoveryCommand,
         );
       } catch (error) {
-        if (!(error instanceof TxRevertedError)) throw error;
+        if (!(error instanceof TxRevertedError)) throw receiptRecoveryError(operationId, transactionHash, error);
       }
     }
-    journal.forget(operationId);
+    forget();
     throw new CreatorOperationRecoveryError(
       `Previous creator-wallet operation ${operationId} was reconciled. Check its status and review the remaining steps before sending a different call.`,
-      {...cause.recovery, nextAction, ...(operation.transactionHash ? {transactionHash: operation.transactionHash} : {})},
+      {operationId, recoveryCommand, nextAction, ...(transactionHash ? {transactionHash} : {})},
     );
+  }
+
+  let previous: CreatorOperationTerms | undefined;
+  if (journal) {
+    try {
+      previous = journal.read();
+    } catch (cause) {
+      if (!(cause instanceof CreatorOperationRecoveryError)) throw cause;
+      const {operationId} = cause.recovery;
+      let operation: CreatorOperation;
+      try {
+        operation = checkedOperation(await api.getOperation(operationId), operationId);
+      } catch {
+        throw cause;
+      }
+      return reconcileDifferentWrite(operation, () => journal.forget(operationId));
+    }
+    if (!previous) {
+      // Older journals were keyed by exact calldata without wallet or chain metadata.
+      // Qualify those entries by the account-scoped status before allowing a changed call.
+      for (const {operationId, forget} of journal.otherLegacyOperations()) {
+        let operation: CreatorOperation;
+        try {
+          operation = await api.getOperation(operationId);
+        } catch (cause) {
+          if (cause instanceof CreatorApiError && cause.status === 404 && cause.code === 'operation_not_found') continue;
+          throw recoveryError(operationId, cause);
+        }
+        if (operation.walletId !== walletId || operation.chainId !== chainId) continue;
+        return reconcileDifferentWrite(checkedOperation(operation, operationId), forget);
+      }
+    }
   }
   if (typeof sendOptions.recover === 'object' && previous?.operationId !== sendOptions.recover.operationId) {
     throw recoveryError(sendOptions.recover.operationId, new Error('The saved operation changed before recovery.'));

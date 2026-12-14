@@ -8,7 +8,7 @@ export interface CreatorOperationRecovery {
   operationId: string;
   recoveryCommand: string;
   transactionHash?: Hex;
-  nextAction?: 'check_status' | 'review_and_retry' | 'verify_receipt';
+  nextAction?: 'check_status' | 'review_and_retry' | 'review_reverted' | 'verify_receipt';
 }
 
 export class CreatorOperationRecoveryError extends Error {
@@ -109,23 +109,50 @@ export function creatorOperationJournal(
     }
   }
 
-  function forget(operationId: string): void {
-    // Delete only the entry for this operation. Another caller's later claim has a different ID.
-    for (const path of [slot, legacySlot]) {
-      try { unlinkSync(join(path, operationId)); } catch (error) { if (!missing(error)) throw error; }
-      try {
-        rmdirSync(path);
-      } catch (error) {
-        if (!missing(error) && (error as NodeJS.ErrnoException).code !== 'ENOTEMPTY') throw error;
-      }
+  function forgetSlot(path: string, operationId: string): void {
+    // Another caller's later claim has a different operation ID.
+    try { unlinkSync(join(path, operationId)); } catch (error) { if (!missing(error)) throw error; }
+    try {
+      rmdirSync(path);
+    } catch (error) {
+      if (!missing(error) && (error as NodeJS.ErrnoException).code !== 'ENOTEMPTY') throw error;
     }
   }
 
-  return {read, remember, forget};
+  function forget(operationId: string): void {
+    forgetSlot(slot, operationId);
+    forgetSlot(legacySlot, operationId);
+  }
+
+  function otherLegacyOperations(): {operationId: string; forget: () => void}[] {
+    let entries;
+    try {
+      entries = readdirSync(root, {withFileTypes: true});
+    } catch (error) {
+      if (missing(error)) return [];
+      throw error;
+    }
+    return entries.flatMap((entry) => {
+      if (!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name) || entry.name === intent) return [];
+      const path = join(root, entry.name);
+      const terms = readSlot(path);
+      if (!terms) return [];
+      return [{operationId: terms.operationId, forget: () => forgetSlot(path, terms.operationId)}];
+    });
+  }
+
+  return {read, remember, forget, otherLegacyOperations};
 }
 
 export function pendingCreatorOperationId(wallet: Address, tx: PreparedTx, recoveryCommand?: string): string | undefined {
-  return creatorOperationJournal(wallet, tx, undefined, recoveryCommand).read()?.operationId;
+  try {
+    return creatorOperationJournal(wallet, tx, undefined, recoveryCommand).read()?.operationId;
+  } catch (error) {
+    // This is an exact-intent probe. The shared send path reconciles a different
+    // wallet write and returns its durable recovery details when necessary.
+    if (!(error instanceof CreatorOperationRecoveryError)) throw error;
+    return undefined;
+  }
 }
 
 export function assertCreatorFeeCeiling(terms: CreatorOperationTerms, ceiling?: CreatorFeeCeiling): void {

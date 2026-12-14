@@ -166,7 +166,7 @@ the operation ID and wait for evidence. Keep the reviewed signer, payment lane a
 layout while the outcome is uncertain. For `verify_receipt`, inspect the existing transaction
 and verify its effects before continuing from the last confirmed step. For `review_and_retry`,
 the provider confirmed no broadcast. Diagnose the cause, then preview the remaining work
-and obtain approval for the corrected attempt. A new attempt receives a fresh operation ID.
+and obtain approval for the corrected attempt. A new attempt receives a fresh operation ID. For `review_reverted`, inspect the on-chain failure before reviewing a corrected attempt.
 Keep an existing project or deployment target and reuse confirmed content. For ABX FS, use
 `abxfs auth operation <operation-id> --json` and a project-specific resume command when supplied.
 

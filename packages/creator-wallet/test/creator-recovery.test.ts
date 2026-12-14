@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import {test, type TestContext} from 'node:test';
 import type {CreatorAccount, CreatorOperation, PreparedTx, PublicClient} from '@artblocks/abx-sdk';
 import {creatorOperationJournal, CreatorOperationRecoveryError} from '../src/creator-recovery.js';
-import {CreatorSponsorshipGasLimitError, sendCreatorOperation, SPONSORED_CALL_GAS_BUDGET} from '../src/creator-signer.js';
+import {CreatorSponsorshipGasLimitError, sendCreatorOperation, sponsoredOperationStatus, SPONSORED_CALL_GAS_BUDGET} from '../src/creator-signer.js';
 
 const wallet = '0x1111111111111111111111111111111111111111';
 const target = '0x2222222222222222222222222222222222222222';
@@ -218,6 +218,58 @@ test('changing calldata cannot bypass a pending wallet operation', async (t) => 
   await assert.rejects(sendCreatorOperation({...tx, data: '0x1234'}, context, {recover: true}), expectHold);
   assert.equal(calls.prepared.length, 1);
   assert.equal(calls.signed, 1);
+});
+
+test('a legacy journal on the same wallet and chain blocks a regrouped call', async (t) => {
+  const {context, calls, tx} = setupSponsored(t, 84_532, 100_000n);
+  const legacyIntent = createHash('sha256').update(JSON.stringify([
+    wallet, tx.chainId, tx.to, '0', tx.data,
+  ])).digest('hex');
+  const legacySlot = join(dirname(context.accountPath!), 'pending-creator-operations', legacyIntent);
+  const oldId = `op_${'f'.repeat(32)}`;
+  mkdirSync(legacySlot, {recursive: true});
+  writeFileSync(join(legacySlot, oldId), JSON.stringify({operationId: oldId, gasLimit: 125_000, paymentMode: 'sponsored'}));
+  context.api.getOperation = async (id) => ({...failedOperation(id, 'provider_submission_unknown'), state: 'unknown'});
+  await assert.rejects(sendCreatorOperation({...tx, data: '0x1234'}, context, {recover: true}), (error) => {
+    assert.ok(error instanceof CreatorOperationRecoveryError, String(error));
+    assert.equal(error.recovery.operationId, oldId);
+    assert.equal(error.recovery.nextAction, 'check_status');
+    return true;
+  });
+  assert.equal(calls.prepared.length, 0);
+  assert.equal(calls.signed, 0);
+});
+
+test('a changed-call receipt miss retains the earlier ID and hash', async (t) => {
+  const {context, calls, tx} = setupSponsored(t, 84_532, 100_000n);
+  const earlier = {operationId: `op_${'f'.repeat(32)}`, gasLimit: 125_000, paymentMode: 'sponsored'} as const;
+  creatorOperationJournal(wallet, tx, context.accountPath).remember(earlier);
+  context.api.getOperation = async (id) => ({...failedOperation(id, 'unused'), state: 'confirmed', transactionHash: hash});
+  context.publicClient.waitForTransactionReceipt = async () => { throw new Error('fixture RPC miss'); };
+  await assert.rejects(sendCreatorOperation({...tx, data: '0x1234'}, context, {recover: true}), (error) => {
+    assert.ok(error instanceof CreatorOperationRecoveryError, String(error));
+    assert.equal(error.recovery.operationId, earlier.operationId);
+    assert.equal(error.recovery.transactionHash, hash);
+    assert.equal(error.recovery.nextAction, 'verify_receipt');
+    return true;
+  });
+  assert.equal(calls.prepared.length, 0);
+  assert.equal(calls.signed, 0);
+});
+
+test('read-only status distinguishes confirmed without a hash from a documented revert', async () => {
+  const id = 'op_status';
+  const env = {ABX_SERVICES_API_KEY: 'fixture', ABX_CREATORS_API_URL: 'https://fixture.example'};
+  const reverted = failedOperation(id, 'provider_transaction_execution_reverted');
+  for (const [operation, nextAction] of [
+    [{...reverted, state: 'confirmed', errorCode: null}, 'check_status'],
+    [reverted, 'review_reverted'],
+  ] as const) {
+    const status = await sponsoredOperationStatus('base-sepolia', id, {
+      env, fetchImpl: async () => Response.json({operation}),
+    });
+    assert.equal(status.nextAction, nextAction);
+  }
 });
 
 for (const [network, estimate] of [
