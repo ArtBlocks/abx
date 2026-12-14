@@ -1,5 +1,12 @@
 # @artblocks/abx-creator-wallet
 
+## 0.4.1
+
+### Patch Changes
+
+- 807baed: Add JSON recovery status for CLI integrations and preserve creator-wallet operation identity across
+  interrupted writes. Distinguish proven pre-broadcast rejection from uncertain submission.
+
 ## 0.4.0
 
 ### Minor Changes
