@@ -53,17 +53,18 @@ function setup(t: TestContext, initiallyConfirmed: boolean) {
       async prepare(input) {
         calls.prepared.push(input.operationId);
         const idempotencyKey = 'abx_' + createHash('sha256').update(`account:${input.operationId}`).digest('hex').slice(0, 60);
+        const sponsored = input.paymentMode !== 'self-paid';
         return {
-          operation: operation(input.operationId, 'prepared'),
+          operation: {...operation(input.operationId, 'prepared'), chainId: input.chainId, paymentMode: sponsored ? 'sponsored' : 'self-paid'},
           signingRequest: {
             idempotencyKey, walletId: 'wallet', requestExpiry: '100',
             body: {
-              method: 'eth_sendTransaction', chain_type: 'ethereum', caip2: `eip155:${chainId}`,
-              sponsor: false, reference_id: idempotencyKey,
+              method: 'eth_sendTransaction', chain_type: 'ethereum', caip2: `eip155:${input.chainId}`,
+              sponsor: sponsored, reference_id: idempotencyKey,
               params: {transaction: {
-                from: wallet, chain_id: chainId, to: input.to, value: input.value, data: input.data,
+                from: wallet, chain_id: input.chainId, to: input.to, value: input.value, data: input.data,
                 gas_limit: `0x${input.gasLimit.toString(16)}`,
-                max_fee_per_gas: input.maxFeePerGas, max_priority_fee_per_gas: input.maxPriorityFeePerGas,
+                ...(!sponsored ? {max_fee_per_gas: input.maxFeePerGas, max_priority_fee_per_gas: input.maxPriorityFeePerGas} : {}),
               }},
             },
           },
@@ -92,7 +93,7 @@ function setup(t: TestContext, initiallyConfirmed: boolean) {
 test('lost submit response recovers the confirmed operation without preparing or signing a second transfer', async (t) => {
   const {context, calls} = setup(t, true);
   await assert.rejects(sendCreatorOperation(withdrawal, context, {recover: true}), (error) => {
-    assert.ok(error instanceof CreatorOperationRecoveryError);
+    assert.ok(error instanceof CreatorOperationRecoveryError, String(error));
     assert.match(error.recovery.operationId, /^op_[a-f0-9]{32}$/);
     assert.equal(error.recovery.operationId, calls.submitted[0]);
     return true;
@@ -180,6 +181,44 @@ function setupSponsored(t: TestContext, network: number, estimate: bigint) {
   const tx: PreparedTx = {...withdrawal, op: 'store-content', value: '0x0', chainId: network};
   return {context, calls, tx};
 }
+
+function failedOperation(operationId: string, errorCode: string): CreatorOperation {
+  return {
+    operationId, state: 'failed', chainId: 84_532, walletId: 'wallet', paymentMode: 'sponsored',
+    transactionHash: null, providerTransactionId: null, userOperationHash: null, errorCode,
+    updatedAt: '2026-01-01T00:00:00Z',
+  };
+}
+
+test('a proven no-broadcast permits a new reviewed operation with a new ID', async (t) => {
+  const {context, calls, tx} = setupSponsored(t, 84_532, 100_000n);
+  context.api.submit = async (id) => failedOperation(id, 'provider_transaction_not_broadcast');
+  for (const candidate of [tx, {...tx, data: '0x1234' as const}]) {
+    await assert.rejects(sendCreatorOperation(candidate, context, {recover: true}), (error) => {
+      assert.ok(error instanceof CreatorOperationRecoveryError, String(error));
+      assert.equal(error.recovery.nextAction, 'review_and_retry');
+      return true;
+    });
+  }
+  assert.equal(calls.signed, 2);
+  assert.notEqual(calls.prepared[0], calls.prepared[1]);
+});
+
+test('changing calldata cannot bypass a pending wallet operation', async (t) => {
+  const {context, calls, tx} = setupSponsored(t, 84_532, 100_000n);
+  context.api.submit = async (id) => failedOperation(id, 'provider_transaction_failed');
+  context.api.getOperation = async (id) => failedOperation(id, 'provider_transaction_failed');
+  const expectHold = (error: unknown) => {
+    assert.ok(error instanceof CreatorOperationRecoveryError, String(error));
+    assert.equal(error.recovery.nextAction, 'check_status');
+    assert.equal(error.recovery.operationId, calls.prepared[0]);
+    return true;
+  };
+  await assert.rejects(sendCreatorOperation(tx, context, {recover: true}), expectHold);
+  await assert.rejects(sendCreatorOperation({...tx, data: '0x1234'}, context, {recover: true}), expectHold);
+  assert.equal(calls.prepared.length, 1);
+  assert.equal(calls.signed, 1);
+});
 
 for (const [network, estimate] of [
   [8_453, 12_400_000n],

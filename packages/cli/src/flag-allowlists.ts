@@ -139,7 +139,7 @@ export const COMMAND_FLAGS: Record<string, ReadonlySet<string>> = {
   // Rows are keyed by two words, so `auth wallet withdraw` is checked under this row; withdraw itself
   // also refuses anything outside AUTH_WALLET_WITHDRAW_FLAGS because it moves funds.
   'auth wallet': AUTH_WALLET_WITHDRAW_FLAGS,
-  'auth operation': set([]),
+  'auth operation': set(['json']),
   'auth access': set([]),
 
   // ── rendering / effects ──

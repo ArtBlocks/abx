@@ -31,7 +31,7 @@ import {ABX_SERVICES_URL} from './service.js';
 import {readCreatorAccountToken} from './device-login.js';
 import {
   assertCreatorFeeCeiling, creatorOperationJournal, CreatorOperationRecoveryError,
-  type CreatorFeeCeiling, type CreatorOperationTerms,
+  type CreatorFeeCeiling, type CreatorOperationRecovery, type CreatorOperationTerms,
 } from './creator-recovery.js';
 
 export const CREATOR_GRANTS_URL = 'https://services.abx.io/authorize';
@@ -160,22 +160,32 @@ export interface SponsoredSession {
   close(): void;
 }
 
+function recoveryAction(operation: CreatorOperation): NonNullable<CreatorOperationRecovery['nextAction']> {
+  if (operation.state === 'confirmed' || (
+    operation.state === 'failed' && operation.errorCode === 'provider_transaction_execution_reverted' && operation.transactionHash
+  )) return 'verify_receipt';
+  if (operation.state === 'failed' && operation.errorCode === 'provider_transaction_not_broadcast') return 'review_and_retry';
+  return 'check_status';
+}
+
 /** Read the durable provider-side state of one account-scoped sponsored operation. This is the
  * recovery path for an RPC that disappears after submission: status reads never submit or replay. */
 export async function sponsoredOperationStatus(
   chainKey: string,
   operationId: string,
   options: {env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch} = {},
-): Promise<CreatorOperation> {
+) {
   const env = options.env ?? process.env;
   assertSponsorConfiguredWithEnv(chainKey, env);
   if (!/^op_[a-zA-Z0-9]+$/.test(operationId)) throw new Error('Invalid sponsored operation id.');
   const chain = resolveChain(chainKey);
-  return new CreatorApiClient({
+  const operation = await new CreatorApiClient({
     baseUrl: await creatorApiUrl(chain.id, env, false),
     token: readCreatorAccountToken(env)!,
     fetchImpl: options.fetchImpl,
   }).getOperation(operationId);
+  if (operation.operationId !== operationId) throw new Error('Creator-wallet status returned a different operation.');
+  return {...operation, nextAction: recoveryAction(operation)};
 }
 
 /** A provider-confirmed operation is monotonic: a local RPC miss cannot turn it back into a failed
@@ -393,7 +403,7 @@ export async function openSponsoredSession(
           chainId: chain.id, walletAddress: wallet.address, walletId: authorized.id,
           api, authorization, account, publicClient, requireSponsorship,
           recoveryCommand: options.recoveryCommand ?? 'abx auth operation',
-        }, sendOptions);
+        }, {recover: true, ...sendOptions});
       },
       close() {
         closed = true;
@@ -429,13 +439,13 @@ export async function sendCreatorOperation(
   const {chainId, walletAddress, walletId, api, authorization, account, publicClient, requireSponsorship, recoveryCommand} = context;
   assertCreatorPreparedTx(request, chainId);
   const tx = request;
-  const journal = sendOptions.recover ? creatorOperationJournal(walletAddress, tx, context.accountPath) : undefined;
+  const journal = sendOptions.recover ? creatorOperationJournal(walletAddress, tx, context.accountPath, recoveryCommand) : undefined;
   type OperationReader = () => Promise<CreatorOperation>;
 
   function recoveryError(operationId: string, cause: unknown, transactionHash?: Hex) {
     return new CreatorOperationRecoveryError(
       `Check creator-wallet operation ${operationId} with \`${recoveryCommand} ${operationId}\` before starting a new operation.`,
-      {operationId, recoveryCommand, ...(transactionHash ? {transactionHash} : {})},
+      {operationId, recoveryCommand, nextAction: 'check_status', ...(transactionHash ? {transactionHash} : {})},
       {cause},
     );
   }
@@ -452,20 +462,38 @@ export async function sendCreatorOperation(
     try {
       operation = checkedOperation(await initial(), operationId);
       const deadline = Date.now() + 180_000;
+      let statusDelay = 1_500;
       while (['prepared', 'submitting', 'pending', 'unknown'].includes(operation.state)) {
         if (Date.now() >= deadline) {
           throw recoveryError(operationId, new Error('The submission outcome is still unknown.'), operation.transactionHash ?? undefined);
         }
-        await sleep(1_500);
+        await sleep(Math.min(statusDelay, deadline - Date.now()));
         operation = checkedOperation(await api.getOperation(operationId), operationId);
+        statusDelay = Math.min(statusDelay * 2, 12_000);
       }
     } catch (cause) {
       if (!journal || cause instanceof CreatorSponsorshipBudgetError || cause instanceof CreatorOperationRecoveryError) throw cause;
       throw recoveryError(operationId, cause, operation?.transactionHash ?? undefined);
     }
     if (operation.state === 'failed') {
-      journal?.forget(operationId);
-      throw new Error(`Creator-wallet operation ${operationId} failed${operation.errorCode ? ` (${operation.errorCode})` : ''}.`);
+      const nextAction = recoveryAction(operation);
+      if (nextAction === 'verify_receipt' && operation.transactionHash) {
+        journal?.forget(operationId);
+        throw new CreatorOperationRecoveryError(
+          `Creator-wallet operation ${operationId} reverted on-chain. Inspect its receipt before reviewing a corrected attempt.`,
+          {operationId, recoveryCommand, transactionHash: operation.transactionHash, nextAction},
+        );
+      }
+      if (nextAction === 'review_and_retry') {
+        journal?.forget(operationId);
+        throw new CreatorOperationRecoveryError(
+          `Creator-wallet operation ${operationId} was rejected before broadcast. Review the cause and the remaining steps before starting a new attempt. A new attempt uses a new operation ID.`,
+          {operationId, recoveryCommand, nextAction: 'review_and_retry'},
+        );
+      }
+      // Older services reported some unresolved replacements and provider
+      // errors as failed. Only a proven no-broadcast permits starting over.
+      throw recoveryError(operationId, new Error(operation.errorCode ?? 'Creator-wallet operation failed.'), operation.transactionHash ?? undefined);
     }
     if (operation.state !== 'confirmed' || !operation.transactionHash) {
       throw recoveryError(operationId, new Error('The service did not provide a confirmed transaction.'));
@@ -476,8 +504,16 @@ export async function sendCreatorOperation(
         publicClient, {...operation, transactionHash: operation.transactionHash}, tx.op, console.log, recoveryCommand,
       );
     } catch (cause) {
+      if (cause instanceof TxRevertedError) {
+        journal?.forget(operationId);
+        throw cause;
+      }
       if (!journal) throw cause;
-      throw recoveryError(operationId, cause, operation.transactionHash);
+      throw new CreatorOperationRecoveryError(
+        `Check the receipt for creator-wallet operation ${operationId} with "${recoveryCommand} ${operationId}" before starting another operation.`,
+        {operationId, recoveryCommand, transactionHash: operation.transactionHash, nextAction: 'verify_receipt'},
+        {cause},
+      );
     }
     journal?.forget(operationId);
     return result;
@@ -534,7 +570,39 @@ export async function sendCreatorOperation(
     return submit(terms, await prepare(terms));
   }
 
-  const previous = journal?.read();
+  let previous: CreatorOperationTerms | undefined;
+  try {
+    previous = journal?.read();
+  } catch (cause) {
+    if (!journal || !(cause instanceof CreatorOperationRecoveryError)) throw cause;
+    const {operationId} = cause.recovery;
+    let operation: CreatorOperation;
+    try {
+      operation = checkedOperation(await api.getOperation(operationId), operationId);
+    } catch {
+      throw cause;
+    }
+    const nextAction = recoveryAction(operation);
+    if (nextAction === 'check_status') throw cause;
+    if (operation.state === 'confirmed') {
+      if (!operation.transactionHash) throw cause;
+      // A content planner may have skipped a bundle that confirmed during an interruption.
+      // Reconcile the previous receipt and stop here so the creator can review the new plan.
+      try {
+        await confirmedSponsoredReceipt(
+          publicClient, {...operation, transactionHash: operation.transactionHash}, 'previous creator-wallet write',
+          console.log, recoveryCommand,
+        );
+      } catch (error) {
+        if (!(error instanceof TxRevertedError)) throw error;
+      }
+    }
+    journal.forget(operationId);
+    throw new CreatorOperationRecoveryError(
+      `Previous creator-wallet operation ${operationId} was reconciled. Check its status and review the remaining steps before sending a different call.`,
+      {...cause.recovery, nextAction, ...(operation.transactionHash ? {transactionHash: operation.transactionHash} : {})},
+    );
+  }
   if (typeof sendOptions.recover === 'object' && previous?.operationId !== sendOptions.recover.operationId) {
     throw recoveryError(sendOptions.recover.operationId, new Error('The saved operation changed before recovery.'));
   }
