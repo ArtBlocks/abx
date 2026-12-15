@@ -7,5 +7,9 @@ export async function GET() {
   const pages = source.getPages().toSorted((a, b) => Number(b.url === QUICKSTART_PATH) - Number(a.url === QUICKSTART_PATH));
   const scanned = await Promise.all(pages.map(getLLMText));
 
-  return new Response(scanned.join('\n\n'));
+  return new Response(scanned.join('\n\n'), {
+    headers: {
+      'Content-Type': 'text/markdown; charset=utf-8',
+    },
+  });
 }

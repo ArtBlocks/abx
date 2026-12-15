@@ -18,6 +18,10 @@ export default function proxy(request: NextRequest) {
   }
 
   if (isMarkdownPreferred(request)) {
+    if (request.nextUrl.pathname === '/') {
+      return NextResponse.rewrite(new URL('/llms.txt', request.nextUrl));
+    }
+
     const result = rewriteDocs(request.nextUrl.pathname);
 
     if (result) {
