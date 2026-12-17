@@ -18,6 +18,12 @@ Consider FS for a static dapp or collector website, project/NFT assets, document
 It serves static files; a live database, secret, payment processor, or mutable API still needs its
 own deliberate design. A content hash alone does not preserve the bytes stored elsewhere.
 
+Before helping a creator link an ENS name to a wallet app, surface the
+[ABX FS ENS hosting guidance](https://docs.fs.abx.io/docs/using-abxfs/short-links). A repointable ENS
+hostname keeps its browser origin when the project changes. Require fresh confirmation enforced
+by the wallet for actions that can move assets. Keep signing keys out of page storage and avoid
+sessions that can sign or spend without fresh confirmation.
+
 Choose from the creator's reliability and mutability needs:
 
 - For suitable self-contained media or HTML, use the FS tooling's Auto preview to select
