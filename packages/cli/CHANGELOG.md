@@ -1,5 +1,11 @@
 # @artblocks/abx-cli
 
+## 0.17.1
+
+### Patch Changes
+
+- a145911: Guide creators toward fresh wallet confirmation when using a repointable ABX FS ENS hostname.
+
 ## 0.17.0
 
 ### Minor Changes
