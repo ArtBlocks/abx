@@ -17,7 +17,7 @@
     "@phosphor-icons/react": "^2.1.10",
     "cnfast": "^0.2.0",
     "fumadocs-core": "^16.17.10",
-    "fumadocs-mdx": "^15.4.10",
+    "fumadocs-mdx": "^16.1.2",
     "fumadocs-ui": "npm:@fumadocs/base-ui@16.15.7",
     "lucide-react": "file:./phosphor-lucide",
     "mermaid": "^11.16.1",
