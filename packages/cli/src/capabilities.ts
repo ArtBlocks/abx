@@ -1,4 +1,4 @@
-import {CHAIN_SUPPORT, DEFAULT_CHAIN_KEY, KNOWN_CHAIN_KEYS} from '@artblocks/abx-sdk';
+import {AGENT_NFT_DEPLOYMENTS, CHAIN_SUPPORT, DEFAULT_CHAIN_KEY, KNOWN_CHAIN_KEYS} from '@artblocks/abx-sdk';
 import type {Flags} from './flags.js';
 import {ABX_UTILITIES} from './utilities.js';
 
@@ -32,6 +32,14 @@ export const ABX_CAPABILITIES = {
       limits: ['wallet covers value plus fees when self-paid', 'zero native value when sponsored', 'network and provider gas policy'],
     },
     unsigned: {flag: '--unsigned', summary: 'print for an external signer', supportLevel: 'supported'},
+  },
+  agentNfts: {
+    command: 'abx agent',
+    operations: ['profile', 'target', 'register', 'update', 'inspect'],
+    deployments: AGENT_NFT_DEPLOYMENTS,
+    standard: 'minted ERC-721',
+    identity: 'ERC-8004 via ERC-8217 Adapter',
+    native721T: false,
   },
   deploymentCommands: {
     deploy: {

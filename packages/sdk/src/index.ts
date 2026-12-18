@@ -17,6 +17,7 @@ export * from './chain-support.js';
 export * from './chains.js';
 export * from './clients.js';
 export * from './ops.js';
+export * from './agent-nft.js';
 export * from './execute.js';
 export * from './errors.js';
 export * from './deploy.js';

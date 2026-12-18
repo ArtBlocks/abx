@@ -130,6 +130,26 @@ Use precise language:
   is immutable or that every output input is frozen.
 - Marketplace refresh re-fetches a projection; it does not mutate canonical state.
 
+## Launch or awaken an Agent NFT
+
+For “create an Agent NFT collection” or “make my existing NFT an agent,” read
+[Agent NFTs](https://docs.abx.io/docs/using-abx/guides/agent-nfts) and run
+`abx help agent` plus `abx capabilities --json`. Use the Agent NFT deployment list to pick the
+chain. Sepolia is the supported test path for this integration.
+
+1. For a new collection, plan a normal ABX ERC-721 deploy and mint to the intended holder. For an
+   existing token, get the chain, collection address and token ID. `abx agent target` resolves the
+   current holder and shows where to check for an existing Adapter identity.
+2. Create the public ERC-8004 profile with `abx agent profile`. Ask what the agent actually runs
+   and which public endpoints to expose. Link an ABX FS project for public releases when useful.
+3. Preview `abx agent register` with the intended signer and obtain approval before signing.
+   Register only when creating a new identity. Use `abx agent update` when the holder wants to
+   edit a known identity. Keep the receipt and verify with `abx agent inspect`. Recover from the
+   transaction hash before retrying a registration.
+4. Treat identity, wallet, runtime, metadata and ABX FS publish authority as separate. The current
+   workflow binds ERC-8004 via Adapter. ERC-721T relies on an ERC-8048 getter or a compatible
+   metadata contract. ABX PostParams alone do not expose that interface.
+
 ## Choose the native deployment family
 
 Run `abx capabilities --json` for the current matrix, then load [deploy.md](reference/deploy.md).
