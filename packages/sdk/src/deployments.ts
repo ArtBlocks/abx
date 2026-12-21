@@ -217,6 +217,14 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
     ...CANONICAL,
     generator: '0xC62388491a46e28AE1e69B47Fd09ab99d35d6CA1',
   },
+  // Monad Testnet (experimental). All 22 canonical contracts are exact matches on Sourcify.
+  // No default dependency registry. Generator assets are shared at the nonce-zero deployment pins:
+  // abxJsPointer 0xbeD5a9dec0c94fF39F7874df979eBdC3Adab568D,
+  // gunzipScriptPointer 0x686CE62bdE8FE4Fc3de70c8fC65b574A05a23D52.
+  10143: {
+    ...CANONICAL,
+    generator: '0x18A448b652b0910A159fbb82Ac0DE946E2578A3f',
+  },
   // Base (production beta). Contracts are deployed and source-verified. Base has no configured Art
   // Blocks DependencyRegistry. SSTORE2 asset pointers:
   // abxJsPointer 0xbeD5a9dec0c94fF39F7874df979eBdC3Adab568D,

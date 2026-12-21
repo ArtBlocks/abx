@@ -227,10 +227,12 @@ export function faucetHint(chainKey: string): string {
   const url: Record<string, string> = {
     'base-sepolia': 'https://portal.cdp.coinbase.com/products/faucet',
     sepolia: 'https://www.alchemy.com/faucets/ethereum-sepolia',
+    'monad-testnet': 'https://faucet.monad.xyz',
   };
+  const symbol = chainKey === 'monad-testnet' ? 'MON' : 'ETH';
   return url[chainKey]
-    ? `get free test ETH from a ${chainKey} faucet (${url[chainKey]} — or search "${chainKey} faucet"), usually ≤1 min`
-    : `get test ETH from a "${chainKey}" faucet`;
+    ? `get free test ${symbol} from a ${chainKey} faucet (${url[chainKey]} — or search "${chainKey} faucet"), usually ≤1 min`
+    : `get test ${symbol} from a "${chainKey}" faucet`;
 }
 
 // ── canonical infrastructure (shipped manifest → env → flag) ─────────────────

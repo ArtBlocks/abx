@@ -17,7 +17,7 @@ import {readCreatorAccountToken, SPONSORED_TX_GAS_LIMIT} from '@artblocks/abx-cr
  * free just by routing through here — there is no owner-op-specific reason they lacked it; it was
  * simply never wired.
  */
-import {decodeErrorResult, formatEther, zeroAddress, type PublicClient} from 'viem';
+import {decodeErrorResult, formatUnits, zeroAddress, type PublicClient} from 'viem';
 import {privateKeyToAccount} from 'viem/accounts';
 import {prepareTransactionRequest} from 'viem/actions';
 import {createInterface} from 'node:readline';
@@ -413,11 +413,13 @@ async function simulateDryRun(
   const cost = gas * gasPrice + value;
   const priced = {estimatedGas: gas.toString(), estimatedCostWei: cost.toString(), balanceWei: balance.toString()};
 
+  const {symbol, decimals} = client.chain?.nativeCurrency ?? {symbol: 'ETH', decimals: 18};
+  const native = (amount: bigint) => `${formatUnits(amount, decimals)} ${symbol}`;
   if (balance < cost) {
     const reason =
-      `insufficient funds — this send needs ≈${formatEther(cost)} ETH (${gas} gas × ${formatEther(gasPrice)} ` +
-      `ETH/gas${value > 0n ? ` + ${formatEther(value)} ETH value` : ''}) but ${expectedSigner} has only ` +
-      `${formatEther(balance)} ETH — short by ${formatEther(cost - balance)} ETH.`;
+      `insufficient funds — this send needs ≈${native(cost)} (${gas} gas × ${native(gasPrice)}/gas` +
+      `${value > 0n ? ` + ${native(value)} value` : ''}) but ${expectedSigner} has only ` +
+      `${native(balance)} — short by ${native(cost - balance)}.`;
     if (narrate) {
       console.log(`    ${dim(label)} ${C.orange}✗ would FAIL${C.reset} — ${reason}`);
       console.log(`    ${dim(''.padEnd(12))} ${dim('sending this now would run out of funds before it lands.')}`);
@@ -426,7 +428,7 @@ async function simulateDryRun(
   }
   if (narrate) {
     console.log(
-      `    ${dim(label)} ${C.green}✓${C.reset} would succeed ${dim(`(≈${gas} gas, ≈${formatEther(cost)} ETH — signer holds ${formatEther(balance)} ETH)`)}`,
+      `    ${dim(label)} ${C.green}✓${C.reset} would succeed ${dim(`(≈${gas} gas, ≈${native(cost)} — signer holds ${native(balance)})`)}`,
     );
   }
   return {status: 'would-succeed', ...priced};

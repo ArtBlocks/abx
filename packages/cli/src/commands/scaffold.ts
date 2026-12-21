@@ -28,7 +28,7 @@ import {
   runtimeRpcHeaders,
 } from '@artblocks/abx-sdk';
 import {arweaveAddress, probeStorageBackend, resolveBackend} from '@artblocks/abx-storage';
-import {formatEther, formatUnits} from 'viem';
+import {formatUnits} from 'viem';
 import {
   CHAIN,
   activeBackendId,
@@ -134,10 +134,11 @@ export async function describeBalance(publicClient: PublicClient, address: Addre
   if (bal === 0n) return `empty — fund it (${faucetHint(CHAIN)})`;
   // Trimmed to 6 decimals: a wei-precise figure is unreadable at a glance and this line exists to
   // be glanced at. The exact number is one `cast balance` away for anyone who needs it.
-  const eth = formatEther(bal);
-  const short = eth.includes('.') ? `${eth.split('.')[0]}.${eth.split('.')[1].slice(0, 6).replace(/0+$/, '') || '0'}` : eth;
-  if (bal < DUST_FLOOR) return `${short} ETH — too little to deploy; top it up (${faucetHint(CHAIN)})`;
-  return `funded ${short} ETH`;
+  const currency = publicClient.chain?.nativeCurrency ?? resolveChain(CHAIN).nativeCurrency;
+  const units = formatUnits(bal, currency.decimals);
+  const short = units.includes('.') ? `${units.split('.')[0]}.${units.split('.')[1].slice(0, 6).replace(/0+$/, '') || '0'}` : units;
+  if (bal < DUST_FLOOR) return `${short} ${currency.symbol} — too little to deploy; top it up (${faucetHint(CHAIN)})`;
+  return `funded ${short} ${currency.symbol}`;
 }
 
 /** Display the effective order and source without printing endpoint credentials. */
@@ -547,6 +548,7 @@ export async function cmdMintPage(address: string | undefined, flags: Flags) {
     minter,
     chainId: chain.id,
     chainName: chain.name,
+    nativeCurrency: chain.nativeCurrency,
     rpcUrl,
     collectionName,
     explorer: chain.blockExplorers?.default?.url,
@@ -572,7 +574,7 @@ export async function cmdMintPage(address: string | undefined, flags: Flags) {
   art.steps.forEach((s, i) => console.log(`    ${g(`${i + 1}.`)} ${s}`));
 
   step('Customize — this is a starting point');
-  info('Plain React + one CSS file; ask the agent for a bespoke layout per drop. ETH sales + injected wallet by default;');
+  info('Plain React + one CSS file; ask the agent for a bespoke layout per drop. Native-currency sales + injected wallet by default;');
   info('the README covers RainbowKit (multi-wallet), ERC-20 (add an approve step), and RPC/gallery notes.');
   warn('The RPC in .env.local is PUBLIC (may rate-limit). Never put a secret-keyed RPC in a NEXT_PUBLIC_ var — it ships to the browser.');
   console.log('');

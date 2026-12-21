@@ -4,6 +4,8 @@ import {
   base,
   baseSepolia,
   mainnet,
+  monad,
+  monadTestnet,
   robinhood,
   robinhoodTestnet,
   sepolia,
@@ -28,6 +30,8 @@ export const CHAINS: Record<string, Chain> = {
   robinhood,
   ethereum: mainnet,
   arbitrum,
+  'monad-testnet': monadTestnet,
+  monad,
   'tempo-moderato': {
     ...tempoModerato,
     contracts: {
@@ -85,6 +89,7 @@ const DEFAULT_RPC_URLS: Record<string, readonly string[]> = {
   arbitrum: ['https://arb1.arbitrum.io/rpc', 'https://arbitrum-one-rpc.publicnode.com'],
   'tempo-moderato': ['https://rpc.moderato.tempo.xyz'],
   tempo: ['https://rpc.tempo.xyz'],
+  'monad-testnet': ['https://testnet-rpc.monad.xyz'],
 };
 
 export interface RuntimeRpcEndpoint {

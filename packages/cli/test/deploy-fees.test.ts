@@ -57,3 +57,12 @@ test('legacy non-Base deploy fee previews retain their ETH fields and display', 
   assert.equal(quote?.status, 'available');
   assert.match(deployFeeLines(estimate).join('\n'), /0\.10000 ETH/);
 });
+
+test('Monad Testnet estimates use MON and preserve the meaning of ethApprox', async () => {
+  const estimate = await estimateDeployFees(client(async () => 100_000_000_000n), {
+    chainId: 10_143, account: null, roughGas: 200_000n,
+  });
+  assert.equal(estimate.ethApprox, null);
+  assert.deepEqual(estimate.nativeFee, {symbol: 'MON', amount: '0.02'});
+  assert.match(deployFeeLines(estimate).join('\n'), /~0\.02 MON/);
+});

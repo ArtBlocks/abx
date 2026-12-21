@@ -31,6 +31,7 @@ const ARBITRUM_SEPOLIA = 421614;
 const ARBITRUM = 42161;
 const MODERATO = 42431;
 const TEMPO = 4217;
+const MONAD_TESTNET = 10143;
 const ETHEREUM = 1;
 const BASE = 8453;
 const UNDEPLOYED = 10;
@@ -117,6 +118,7 @@ test('lazy-deploy CREATE2 predictions equal the manifest addresses (all shipped 
   assert.equal(DEPLOYMENTS[ROBINHOOD].generator, BASE_GENERATOR);
   assert.equal(DEPLOYMENTS[ARBITRUM].generator, ARBITRUM_SEPOLIA_GENERATOR);
   assert.equal(DEPLOYMENTS[ETHEREUM].generator, ETHEREUM_GENERATOR);
+  assert.deepEqual(DEPLOYMENTS[MONAD_TESTNET], DEPLOYMENTS[BASE]);
 });
 
 // Precedence is override → env → manifest — identical to every other resolver (resolveRenderer
@@ -303,7 +305,7 @@ test('generations: a prior generation never leaks into the live record (provenan
 test('prior canonical generators are recorded only where deployed, never equal the current one, and have valid checksums', () => {
   for (const chain of Object.keys(DEPLOYMENTS).map(Number)) {
     const prior = PRIOR_CANONICAL_GENERATORS[chain];
-    if (chain === MODERATO || chain === TEMPO) {
+    if (chain === MODERATO || chain === TEMPO || chain === MONAD_TESTNET) {
       assert.equal(prior, undefined, `chain ${chain} started with the current generation`);
       continue;
     }

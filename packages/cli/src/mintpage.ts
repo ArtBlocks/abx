@@ -13,13 +13,14 @@
  *     `NEXT_PUBLIC_` var); the mint tx uses the wallet's own RPC. Config rides `NEXT_PUBLIC_*` env vars,
  *     prefilled by the CLI into `.env.local`.
  *
- * V1 scope (deliberately minimal — customize from here): ETH sales, one mint per click, a paginated
+ * V1 scope (deliberately minimal — customize from here): native-currency sales, one mint per click, a paginated
  * gallery of minted tokens. ERC-20 sales (need an `approve` step) are flagged as a customization.
  *
  * Pure module: returns the artifact files + the exact next-step commands. The CLI writes the files and
  * prints the steps; `vercel` / `next dev` run in the creator's own account/machine — they own that step.
  */
 
+import type {Chain} from 'viem';
 import {readSdkVersion} from './update-check.js';
 
 export interface MintPageOptions {
@@ -30,6 +31,7 @@ export interface MintPageOptions {
   minter: string;
   chainId: number;
   chainName: string;
+  nativeCurrency?: Chain['nativeCurrency'];
   /** A PUBLIC read RPC (no API key — it is embedded in a NEXT_PUBLIC_ var / a public site). */
   rpcUrl: string;
   /** Display name for the collection (defaults from the token's on-chain name). */
@@ -67,6 +69,7 @@ export const PUBLIC_RPC: Record<number, string> = {
   84532: 'https://sepolia.base.org',
   42161: 'https://arb1.arbitrum.io/rpc',
   421614: 'https://sepolia-rollup.arbitrum.io/rpc',
+  10143: 'https://testnet-rpc.monad.xyz',
 };
 
 const slug = (s: string): string =>
@@ -158,11 +161,15 @@ const GITIGNORE = `/node_modules
 `;
 
 function envFile(o: MintPageOptions): string {
+  const currency = o.nativeCurrency ?? {name: 'Ether', symbol: 'ETH', decimals: 18};
   return (
     'NEXT_PUBLIC_CHAIN_ID=' +
     o.chainId +
     '\nNEXT_PUBLIC_CHAIN_NAME=' +
     o.chainName +
+    '\nNEXT_PUBLIC_NATIVE_CURRENCY_NAME=' + currency.name +
+    '\nNEXT_PUBLIC_NATIVE_CURRENCY_SYMBOL=' + currency.symbol +
+    '\nNEXT_PUBLIC_NATIVE_CURRENCY_DECIMALS=' + currency.decimals +
     '\n# PUBLIC, keyless RPC (embedded in the public site — never put a keyed endpoint here).\n' +
     'NEXT_PUBLIC_RPC_URL=' +
     o.rpcUrl +
@@ -181,6 +188,11 @@ function envFile(o: MintPageOptions): string {
 const LIB_CONFIG = `// Config from NEXT_PUBLIC_* env (prefilled by \`abx mint-page\` into .env.local; set the same in Vercel).
 export const CHAIN_ID = Number(process.env.NEXT_PUBLIC_CHAIN_ID || '11155111');
 export const CHAIN_NAME = process.env.NEXT_PUBLIC_CHAIN_NAME || 'Sepolia';
+export const NATIVE_CURRENCY = {
+  name: process.env.NEXT_PUBLIC_NATIVE_CURRENCY_NAME || 'Ether',
+  symbol: process.env.NEXT_PUBLIC_NATIVE_CURRENCY_SYMBOL || 'ETH',
+  decimals: Number(process.env.NEXT_PUBLIC_NATIVE_CURRENCY_DECIMALS || '18'),
+};
 export const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com';
 export const TOKEN = (process.env.NEXT_PUBLIC_TOKEN || '') as \`0x\${string}\`;
 export const MINTER = (process.env.NEXT_PUBLIC_MINTER || '') as \`0x\${string}\`;
@@ -189,16 +201,20 @@ export const EXPLORER = process.env.NEXT_PUBLIC_EXPLORER || '';
 export const PAGE_SIZE = 12;
 `;
 
-const LIB_CHAIN = `import {defineChain} from 'viem';
-import {CHAIN_ID, CHAIN_NAME, RPC_URL} from './config';
+const LIB_CHAIN = `import {defineChain, formatUnits} from 'viem';
+import {CHAIN_ID, CHAIN_NAME, NATIVE_CURRENCY, RPC_URL} from './config';
 
 // A minimal viem chain built from config — no dependency on viem/chains matching the id.
 export const chain = defineChain({
   id: CHAIN_ID,
   name: CHAIN_NAME,
-  nativeCurrency: {name: 'Ether', symbol: 'ETH', decimals: 18},
+  nativeCurrency: NATIVE_CURRENCY,
   rpcUrls: {default: {http: [RPC_URL]}},
 });
+
+export function formatNativePrice(amount: bigint) {
+  return formatUnits(amount, NATIVE_CURRENCY.decimals) + ' ' + NATIVE_CURRENCY.symbol;
+}
 `;
 
 const LIB_ABI = `// Minter + token ABIs, sourced from the shared SDK instead of hand-typed here — one definition
@@ -335,8 +351,8 @@ export default function Page() {
 // The whole UI in one client component: live sale state + paginated gallery + connect/mint.
 const APP_MINT_CLIENT = `'use client';
 import {useCallback, useEffect, useState} from 'react';
-import {createWalletClient, custom, formatEther} from 'viem';
-import {chain} from '../lib/chain';
+import {createWalletClient, custom} from 'viem';
+import {chain, formatNativePrice} from '../lib/chain';
 import {readSaleConfig, type SaleConfig} from '@artblocks/abx-sdk';
 import {CHAIN_ID, CHAIN_NAME, COLLECTION_NAME, EXPLORER, MINTER, PAGE_SIZE, TOKEN} from '../lib/config';
 import {minterAbi, tokenAbi} from '../lib/abi';
@@ -425,7 +441,7 @@ export default function Mint() {
     } catch (e: any) {
       const text = e && e.shortMessage ? e.shortMessage : String(e && e.message ? e.message : e);
       // Refresh on EITHER stale-terms signal. SaleTermsChanged is the guard firing (the price rose,
-      // or the payment token changed). WrongPayment is the ETH lane's exact-value check firing, which
+      // or the payment token changed). WrongPayment is the native payment's exact-value check firing, which
       // is what a price CUT looks like: the guard is a ceiling so it passes, then the exact-value
       // equality fails because V1 has no refunds. Matching only the first left this page wedged after
       // a price cut — every retry failed until the buyer reloaded.
@@ -440,10 +456,10 @@ export default function Mint() {
     }
   }
 
-  const isEth = !sale || sale.paymentToken === ZERO;
+  const isNative = !sale || sale.paymentToken === ZERO;
   const soldOut = !!sale && (sale.sold >= sale.allocation || (maxInv > 0 && supply >= maxInv));
   const pages = Math.max(1, Math.ceil(supply / PAGE_SIZE));
-  const canMint = !!sale && sale.configured && !paused && !soldOut && isEth && !busy;
+  const canMint = !!sale && sale.configured && !paused && !soldOut && isNative && !busy;
 
   return (
     <main className="wrap">
@@ -462,14 +478,14 @@ export default function Mint() {
       <div className="card">
         <div className="row">
           <div className="stat">
-            {sale ? <>Price <b>{isEth ? formatEther(sale.price) + ' ETH' : sale.price.toString() + ' units'}</b></> : 'Loading…'}
+            {sale ? <>Price <b>{isNative ? formatNativePrice(sale.price) : sale.price.toString() + ' units'}</b></> : 'Loading…'}
             {sale ? <> &nbsp;·&nbsp; Sold <b>{sale.sold.toString()}/{sale.allocation.toString()}</b></> : null}
             {maxInv > 0 ? <> &nbsp;·&nbsp; Supply <b>{supply}/{maxInv}</b></> : null}
             {' '}
             <span className={'pill ' + (paused || soldOut ? 'closed' : 'open')}>{soldOut ? 'sold out' : paused ? 'paused' : 'open'}</span>
           </div>
           <button onClick={mint} disabled={!canMint}>
-            {busy ? 'Minting…' : soldOut ? 'Sold out' : paused ? 'Paused' : !isEth ? 'ERC-20 — see README' : account ? 'Mint' : 'Connect & mint'}
+            {busy ? 'Minting…' : soldOut ? 'Sold out' : paused ? 'Paused' : !isNative ? 'ERC-20 — see README' : account ? 'Mint' : 'Connect & mint'}
           </button>
         </div>
         {msg ? <div className="muted" style={{marginTop: 12}}>{msg}</div> : null}
@@ -503,8 +519,8 @@ export default function Mint() {
 // MintPageOptions.isEdition's own scope note) — the purchase controls are the whole page.
 const APP_MINT_CLIENT_EDITION = `'use client';
 import {useCallback, useEffect, useState} from 'react';
-import {createWalletClient, custom, formatEther} from 'viem';
-import {chain} from '../lib/chain';
+import {createWalletClient, custom} from 'viem';
+import {chain, formatNativePrice} from '../lib/chain';
 import {readSaleConfig1155, type SaleConfig1155} from '@artblocks/abx-sdk';
 import {CHAIN_ID, CHAIN_NAME, COLLECTION_NAME, EXPLORER, MINTER, TOKEN} from '../lib/config';
 import {minterAbi, tokenAbi} from '../lib/abi';
@@ -565,7 +581,7 @@ export default function Mint() {
       const wallet = createWalletClient({account: account as any, chain, transport: custom(eth)});
       const value = sale.price * BigInt(quantity);
       // The buyer's terms guard, edition-shaped: the tx commits to the terms this page is SHOWING
-      // and bounds the TOTAL (price × quantity, the same number attached as ETH), so an owner who
+      // and bounds the TOTAL (price × quantity, the same number attached as transaction value), so an owner who
       // re-configures the sale mid-click gets SaleTermsChanged instead of charging more.
       const hash = await wallet.writeContract({
         address: MINTER,
@@ -594,10 +610,10 @@ export default function Mint() {
     }
   }
 
-  const isEth = !sale || sale.paymentToken === ZERO;
+  const isNative = !sale || sale.paymentToken === ZERO;
   const remaining = maxSupply > 0 ? Math.max(0, maxSupply - supply) : null;
   const soldOut = !!sale && (sale.sold >= sale.allocation || (remaining !== null && remaining <= 0));
-  const canMint = !!sale && sale.configured && !paused && !soldOut && isEth && !busy && quantity > 0;
+  const canMint = !!sale && sale.configured && !paused && !soldOut && isNative && !busy && quantity > 0;
   const totalPrice = sale ? sale.price * BigInt(quantity) : 0n;
 
   return (
@@ -640,15 +656,15 @@ export default function Mint() {
         </div>
         <div className="row">
           <div className="stat">
-            {sale ? <>Price <b>{isEth ? formatEther(sale.price) + ' ETH' : sale.price.toString() + ' units'}</b> / copy</> : 'Loading…'}
-            {sale ? <> &nbsp;·&nbsp; Total <b>{isEth ? formatEther(totalPrice) + ' ETH' : totalPrice.toString() + ' units'}</b></> : null}
+            {sale ? <>Price <b>{isNative ? formatNativePrice(sale.price) : sale.price.toString() + ' units'}</b> / copy</> : 'Loading…'}
+            {sale ? <> &nbsp;·&nbsp; Total <b>{isNative ? formatNativePrice(totalPrice) : totalPrice.toString() + ' units'}</b></> : null}
             {sale ? <> &nbsp;·&nbsp; Sold <b>{sale.sold.toString()}/{sale.allocation.toString()}</b></> : null}
             {maxSupply > 0 ? <> &nbsp;·&nbsp; Copies <b>{supply}/{maxSupply}</b></> : <> &nbsp;·&nbsp; Copies <b>{supply}</b> (open)</>}
             {' '}
             <span className={'pill ' + (paused || soldOut ? 'closed' : 'open')}>{soldOut ? 'sold out' : paused ? 'paused' : 'open'}</span>
           </div>
           <button onClick={mint} disabled={!canMint}>
-            {busy ? 'Minting…' : soldOut ? 'Sold out' : paused ? 'Paused' : !isEth ? 'ERC-20 — see README' : account ? 'Mint' : 'Connect & mint'}
+            {busy ? 'Minting…' : soldOut ? 'Sold out' : paused ? 'Paused' : !isNative ? 'ERC-20 — see README' : account ? 'Mint' : 'Connect & mint'}
           </button>
         </div>
         {msg ? <div className="muted" style={{marginTop: 12}}>{msg}</div> : null}
@@ -681,7 +697,7 @@ function readme(o: MintPageOptions): string {
     '- **Design** — it is plain React + one `app/globals.css`. Restyle freely; ask your agent for a bespoke layout per drop.\n' +
     '- **Multi-wallet** — V1 uses the injected wallet (`window.ethereum`) with zero config. For WalletConnect/Coinbase/etc., swap in [RainbowKit](https://rainbowkit.com) + wagmi (needs a WalletConnect projectId).\n' +
     '- **Email login** — for collectors without a browser wallet, add email sign-in and an embedded wallet through a Privy app you own. See https://docs.abx.io/docs/using-abx/guides/collector-email-login.\n' +
-    '- **ERC-20 sales** — the mint button handles ETH. For an ERC-20-priced sale, add an `approve(minter, price)` step before `purchase` (see `lib/abi.ts`).\n' +
+    '- **ERC-20 sales** — the mint button handles native currency. For an ERC-20-priced sale, add an `approve(minter, price)` step before `purchase` (see `lib/abi.ts`).\n' +
     '- **Sale terms are part of the purchase** — `purchase` takes the payment token and a max price, and the page passes the terms it just read from chain. If the owner re-prices mid-click the mint reverts `SaleTermsChanged` (nothing is charged) and the page tells the buyer to review the new price. Keep that: an unbounded price is how a re-priced sale could reach a buyer\'s ERC-20 allowance.\n' +
     '- **RPC** — `NEXT_PUBLIC_RPC_URL` is a public endpoint (may rate-limit). Use your own **keyless** endpoint if you like; never put a secret-keyed URL in a `NEXT_PUBLIC_` var — it ships to the browser.\n' +
     (o.isEdition

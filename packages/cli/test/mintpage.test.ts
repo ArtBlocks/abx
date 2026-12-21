@@ -75,6 +75,22 @@ test('mintPageArtifact: bakes token/minter/chain/name into .env.local, not into 
   assert.match(files['lib/config.ts'], /process\.env\.NEXT_PUBLIC_TOKEN/);
 });
 
+test('Monad mint pages use MON for wallet configuration and both purchase layouts', () => {
+  const opts = {
+    ...OPTS,
+    chainId: 10143,
+    chainName: 'Monad Testnet',
+    nativeCurrency: {name: 'Testnet MON Token', symbol: 'MON', decimals: 18},
+    rpcUrl: PUBLIC_RPC[10143],
+  };
+  for (const isEdition of [false, true]) {
+    const files = fileMap({...opts, isEdition});
+    assert.match(files['.env.local'], /NEXT_PUBLIC_NATIVE_CURRENCY_SYMBOL=MON/);
+    assert.match(files['lib/chain.ts'], /nativeCurrency: NATIVE_CURRENCY/);
+    assert.match(files['app/mint-client.tsx'], /formatNativePrice\(sale\.price\)/);
+  }
+});
+
 test('mintPageArtifact: the example env never leaks a secret-keyed RPC (public endpoint only)', () => {
   const env = fileMap()['.env.example'];
   // the RPC is the shared public endpoint — no api-key path segment

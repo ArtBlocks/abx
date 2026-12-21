@@ -438,7 +438,7 @@ export async function warnUnfunded(publicClient: PublicClient, address: Address,
       return;
     }
     const bal = await publicClient.getBalance({address});
-    if (bal === 0n) warn(`signer ${address} has 0 ${CHAIN} ETH — ${faucetHint(CHAIN)}, then sign.`);
+    if (bal === 0n) warn(`signer ${address} has 0 ${CHAIN} ${(publicClient.chain ?? resolveChain(CHAIN)).nativeCurrency.symbol} — ${faucetHint(CHAIN)}, then sign.`);
   } catch {
     /* RPC hiccup — skip the advisory preflight, the real send still validates */
   }

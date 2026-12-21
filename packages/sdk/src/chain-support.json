@@ -91,6 +91,24 @@
       "pairedChain": "tempo-moderato",
       "contractStatus": "deployed",
       "supportLevel": "beta"
+    },
+    {
+      "key": "monad-testnet",
+      "chainId": 10143,
+      "name": "Monad Testnet",
+      "environment": "testnet",
+      "pairedChain": "monad",
+      "contractStatus": "deployed",
+      "supportLevel": "experimental"
+    },
+    {
+      "key": "monad",
+      "chainId": 143,
+      "name": "Monad",
+      "environment": "production",
+      "pairedChain": "monad-testnet",
+      "contractStatus": "not-deployed",
+      "supportLevel": "disabled"
     }
   ]
 }

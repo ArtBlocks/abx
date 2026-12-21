@@ -67,7 +67,7 @@ contract DeployAbxGenerator is Script {
         if (chainId == 421614 || chainId == 42161 || chainId == 42431 || chainId == 4217) {
             return (0x3B5DE3BC8952a4ee2c6c8a593f5185e134942696, 0xfD621D47b26c6674d446d63B883539090e316918);
         }
-        if (chainId == 46630 || chainId == 8453 || chainId == 4663 || chainId == 1) {
+        if (chainId == 46630 || chainId == 8453 || chainId == 4663 || chainId == 1 || chainId == 10143) {
             return (0xbeD5a9dec0c94fF39F7874df979eBdC3Adab568D, 0x686CE62bdE8FE4Fc3de70c8fC65b574A05a23D52);
         }
         return (address(0), address(0));
@@ -90,8 +90,8 @@ contract DeployAbxGenerator is Script {
 
     /// @notice Print this build's generator address on every shipped chain (no RPC needed).
     function predictAll() external pure {
-        uint256[10] memory chains =
-            [uint256(11155111), 84532, 46630, 421614, 8453, 4663, 1, 42161, 42431, 4217];
+        uint256[11] memory chains =
+            [uint256(11155111), 84532, 46630, 421614, 8453, 4663, 1, 42161, 42431, 4217, 10143];
         for (uint256 i; i < chains.length; ++i) {
             console2.log(chains[i], predictFor(chains[i]));
         }

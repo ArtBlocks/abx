@@ -1,4 +1,4 @@
-import {isTempoChainId, type Address, type PreparedTx, type PublicClient} from '@artblocks/abx-sdk';
+import {chainById, isTempoChainId, type Address, type PreparedTx, type PublicClient} from '@artblocks/abx-sdk';
 import {formatEther, formatUnits, parseAbi} from 'viem';
 import {base, baseSepolia} from 'viem/chains';
 import {estimateL1Fee} from 'viem/op-stack';
@@ -40,7 +40,9 @@ export async function estimateDeployFees(client: PublicClient, options: {
   const {chainId, account, transactions, factoryGasFallback, setupGas = [], roughGas} = options;
   const showBreakdown = usesBaseFeeBreakdown(chainId);
   const tempo = isTempoChainId(chainId);
-  if (!tempo && !showBreakdown && roughGas === undefined) {
+  const currency = chainById(chainId)?.nativeCurrency;
+  const nonEtherCurrency = currency && currency.symbol !== 'ETH' ? currency : undefined;
+  if (!tempo && !nonEtherCurrency && !showBreakdown && roughGas === undefined) {
     return unquotedDeployFees(options.unavailableCode, options.unavailableReason);
   }
 
@@ -66,6 +68,17 @@ export async function estimateDeployFees(client: PublicClient, options: {
     // Tempo gas prices are fixed-point USD, not wei or fee-token base units.
     return {
       ethApprox: null, gasApprox, usdApprox: execution === null ? null : formatUnits(execution, 18),
+      quote: executionQuote,
+    };
+  }
+  if (nonEtherCurrency) {
+    return {
+      ethApprox: null,
+      gasApprox,
+      nativeFee: {
+        symbol: nonEtherCurrency.symbol,
+        amount: execution === null ? null : formatUnits(execution, nonEtherCurrency.decimals),
+      },
       quote: executionQuote,
     };
   }
@@ -119,13 +132,20 @@ export async function estimateDeployFees(client: PublicClient, options: {
 export function deployFeeLines(estimate: DeployPlanEstimate): string[] {
   const {feeBreakdown: fees} = estimate;
   if (!fees) {
-    if (estimate.quote?.message && estimate.usdApprox == null && estimate.ethApprox === null) {
+    if (estimate.quote?.message && estimate.usdApprox == null && estimate.ethApprox === null && estimate.nativeFee?.amount == null) {
       return [`Fee estimate unavailable. ${estimate.quote.message}`];
     }
     if (estimate.usdApprox != null) {
       return [
         `Est. execution cost: ~${estimate.usdApprox} USD (roughly ${BigInt(estimate.gasApprox!).toLocaleString()} gas at the RPC gas price; paid in a TIP-20 fee token).`,
         'Your wallet may quote a different gas price or priority fee.',
+      ];
+    }
+    if (estimate.nativeFee?.amount != null) {
+      const {amount, symbol} = estimate.nativeFee;
+      return [
+        `Est. execution cost: ~${amount} ${symbol} (roughly ${BigInt(estimate.gasApprox!).toLocaleString()} gas at the RPC gas price)`,
+        'Your wallet may quote a different gas limit or gas price.',
       ];
     }
     return estimate.ethApprox === null ? [] : [
