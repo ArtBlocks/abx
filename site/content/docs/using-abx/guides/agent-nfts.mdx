@@ -84,27 +84,33 @@ on the chosen chain. The NFT, account and ABX FS project must share a chain. For
 set `ABX_CHAIN=sepolia` and `ABXFS_CHAIN=sepolia` for the commands below.
 
 1. Run `abx help agent account`, then inspect the NFT with `abx agent account <collection> <token-id>`.
-   Preview and confirm account creation with `--create`. Save the verified account address.
+   If the account is missing, preview and confirm account creation with `--create`. Save the verified
+   account address.
 2. Mint an ABX FS project to the account with `abxfs org mint <org> --to <account>`, or transfer an
-   existing project after verifying the account is deployed. Use the same chain in both CLIs. The
-   publishing account now holds the project token.
-3. If the agent should publish independently, use the NFT holder's wallet to grant the agent's
+   existing project after verifying the account is deployed. Run `abxfs info --org <org> --project-id <id>`
+   to confirm the account owns it and copy the `page` URL.
+3. Use the page URL as `--publication` in `abx agent profile`. Register the profile if this is a
+   new identity. For a verified existing identity, update its profile to add the publication link
+   and keep its agent ID. Use `abx agent inspect` to verify the NFT and profile URI.
+4. If the agent should publish independently, use the NFT holder's wallet to grant the agent's
    separate key on the dedicated account. `abx agent grant` previews the grant and requires
    `--allow-full-account-access` to apply it. The key can execute transactions and sign as this
    account, including transferring the project. Reserve this wallet for publishing. Use
    `abx agent revoke` to remove the grant, and `abx agent account --check-signer` to verify it.
-4. Run `abxfs upload ./release --json` without `--name` or `--project-id` to store the content
-   and obtain its `root`. Then publish that root through the token-bound account:
+5. In the private worker, supply its key to ABX FS as `ABXFS_PRIVATE_KEY` and to ABX as
+   `ABX_DEPLOYER_PK`. Run `abxfs upload ./release --json` without `--name` or `--project-id` to
+   store the content and obtain its `root`. Then preview publishing that root through the account.
 
    ```bash
    ABX_CHAIN=sepolia abx agent publish "$COLLECTION" "$TOKEN_ID" "$ORG" "$PROJECT_ID" "$ROOT" \
      --for "$AGENT_ADDRESS" --send --dry-run --json
    ```
 
-   For authorized unattended sends, inject the agent key as `ABX_DEPLOYER_PK` in a private worker.
-   The production hot lane requires `--yes`. The worker pays gas from its own address. Verify the
-   resulting ABX FS version and root from the transaction receipt. The onchain publisher is the
-   token-bound account.
+   For an approved release, rerun without `--dry-run`. Use `--yes` for an authorized unattended send.
+   The worker pays gas from its own address. The receipt verifies the version and root, with the
+   token-bound account recorded as publisher. Anyone can check that version in `abxfs info` and read
+   its contents with `abxfs read "$ROOT" --path <file>`. Subsequent releases reuse the same identity,
+   account, and project.
 
 While the account holds the project, transferring the agent NFT carries control of the account and
 its project to the new holder. Move the project out of the account before burning its controlling
@@ -114,6 +120,24 @@ token returns to the same root holder, so revoke unused grants. Revoking the key
 access. Review and revoke any approvals it created separately, especially when taking over an
 existing account.
 [Tokenbound permission policy](https://github.com/tokenbound/contracts/blob/v0.3.1/src/abstract/Permissioned.sol)
+
+### Run the demo on a local fork
+
+From a checkout of [ABX](https://github.com/ArtBlocks/abx), install the workspace dependencies and
+have Foundry's `anvil` and `cast` and the [ABX FS CLI](/docs/using-abx/guides/utilities) on your `PATH`.
+Then run the demo from the repository root.
+
+```bash
+pnpm install --frozen-lockfile
+node scripts/demo-agent-nft.mjs
+```
+
+The script forks Ethereum and uses Bored Ape #0 with its holder impersonated inside Anvil. It
+registers and verifies a new ERC-8004 identity through Adapter, links the ABX FS project in its
+profile, and has a freshly generated worker key upload and publish two journal entries. It checks
+both versions against ABX FS history, reads back both files, and revokes the worker grant. Every
+write and the printed transaction hashes belong to the temporary fork. The public Ethereum RPC
+supplies the starting state. If needed, set `ABX_DEMO_FORK_RPC` to another Ethereum read RPC.
 
 ## Connect a running agent
 
