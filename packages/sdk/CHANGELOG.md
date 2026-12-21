@@ -1,5 +1,11 @@
 # @artblocks/abx-sdk
 
+## 0.15.0
+
+### Minor Changes
+
+- 500b13e: Drop-in for existing network users. Add experimental Monad Testnet support with verified canonical contracts and MON-denominated prices and fee estimates.
+
 ## 0.14.0
 
 ### Minor Changes
