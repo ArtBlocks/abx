@@ -1,13 +1,19 @@
 import {readFileSync} from 'node:fs';
-import {getAddress, isAddress, isAddressEqual, maxUint256, zeroAddress, type Address, type Hex} from 'viem';
+import {getAddress, isAddress, isAddressEqual, maxUint256, zeroAddress, zeroHash, type Address, type Hex} from 'viem';
 import {
   agentNftDeployment,
   assertChainId,
   makePublicClient,
   parseDataUri,
+  prepareAgentPublication,
+  prepareAgentPublishingPermission,
+  prepareCreateAgentPublishingAccount,
   prepareRegisterBoundAgent,
   prepareUpdateBoundAgent,
   readAgentNftTarget,
+  readAgentPublicationRoot,
+  readAgentPublishingAccount,
+  readAgentPublishingSigner,
   readBoundAgent,
   readBoundAgentFromTransaction,
   type PreparedTx,
@@ -49,6 +55,23 @@ export const AGENT_HELP_TOPICS = {
   'agent inspect': [
     'abx agent inspect (<agent-id> | --tx <registration-tx-hash>) [--json]',
     '  Verify the registry binding and recover an assigned ID from a registration receipt.',
+  ].join('\n'),
+  'agent account': [
+    'abx agent account <collection> <token-id> [--check-signer <address>] [--json]',
+    'abx agent account <collection> <token-id> --create ' + SIGNING,
+    '  Inspect or create a dedicated ERC-6551 publishing account on the token’s chain.',
+  ].join('\n'),
+  'agent grant': [
+    'abx agent grant <collection> <token-id> <agent-key-address> [--allow-full-account-access] ' + SIGNING,
+    '  Grant full execution and signing access to the dedicated account. Use a separate agent key.',
+  ].join('\n'),
+  'agent revoke': [
+    'abx agent revoke <collection> <token-id> <agent-key-address> ' + SIGNING,
+    '  Revoke the current holder’s grant to an agent key.',
+  ].join('\n'),
+  'agent publish': [
+    'abx agent publish <collection> <token-id> <org> <project-id> <root> ' + SIGNING,
+    '  Use the account to publish a stored ABX FS root. Name the agent key with --for.',
   ].join('\n'),
 };
 
@@ -153,9 +176,9 @@ function emitProfile(flags: Flags): void {
   }, null, 2));
 }
 
-function hash(value: string | undefined): Hex {
-  const raw = required(value, '--tx');
-  if (!/^0x[0-9a-fA-F]{64}$/.test(raw)) throw new Error('--tx must be a 32-byte transaction hash.');
+function hash(value: string | undefined, label = '--tx'): Hex {
+  const raw = required(value, label);
+  if (!/^0x[0-9a-fA-F]{64}$/.test(raw)) throw new Error(label + ' must be a 32-byte hexadecimal value.');
   return raw as Hex;
 }
 
@@ -188,6 +211,9 @@ export async function cmdAgent(rest: string[], flags: Flags): Promise<void> {
   const allowed = allowlistFor('agent', sub);
   if (!allowed || !sub) throw new Error(AGENT_HELP);
   refuseStrayFlags(flags, allowed, 'agent ' + sub);
+  if (sub === 'account' || sub === 'grant' || sub === 'revoke' || sub === 'publish') {
+    return cmdAgentPublishing(sub, args, flags);
+  }
   if (sub === 'profile') {
     if (args.length) throw new Error(AGENT_HELP);
     return emitProfile(flags);
@@ -248,5 +274,90 @@ export async function cmdAgent(rest: string[], flags: Flags): Promise<void> {
     }
     ok('Verified ERC-8004 agent #' + verified.agentId + ' · ' + scanUrl(verified.bindingHash));
     return jsonSafe({...context, ...verified, txHash: result.txHash, sent: true, verified: true, adapterScanUrl: scanUrl(verified.bindingHash)});
+  });
+}
+
+async function cmdAgentPublishing(sub: 'account' | 'grant' | 'revoke' | 'publish', args: string[], flags: Flags): Promise<void> {
+  const expectedArgs = sub === 'account' ? 2 : sub === 'publish' ? 5 : 3;
+  if (args.length !== expectedArgs) throw new Error(AGENT_HELP_TOPICS[`agent ${sub}`]);
+  const collection = address(args[0], 'Collection');
+  const tokenId = decimal(args[1], 'Token ID');
+  const id = chainId();
+  const create = sub === 'account' && flags.create === 'true';
+  if (sub === 'grant' && !isDryRun(flags) && flags['allow-full-account-access'] !== 'true') {
+    throw new Error('Granting a key includes execution and signing for the entire account. Pass --allow-full-account-access to approve it.');
+  }
+  const delegate = sub === 'grant' || sub === 'revoke' ? address(args[2], 'Agent key address') : undefined;
+  const checkSigner = flags['check-signer'] === undefined ? undefined : address(flags['check-signer'], '--check-signer');
+  const org = sub === 'publish' ? address(args[2], 'ABX FS org') : undefined;
+  const projectId = sub === 'publish' ? decimal(args[3], 'ABX FS project ID') : undefined;
+  const root = sub === 'publish' ? hash(args[4], 'ABX FS root') : undefined;
+  const signer = flags.for === undefined ? undefined : address(flags.for, '--for');
+  if (sub === 'publish' && !signer) throw new Error('Pass --for <agent-key-address> to select the publishing signer.');
+  if (root === zeroHash) throw new Error('Use a nonzero root returned by ABX FS upload.');
+  await assertChainId(CHAIN);
+  const client = makePublicClient({chainKey: CHAIN});
+  const readAccount = () => readAgentPublishingAccount(client, id, collection, tokenId);
+
+  await withJson(flags, async (emit) => {
+    const target = await readAccount();
+    const context = {command: 'agent ' + sub, chain: CHAIN, ...target};
+    if (sub === 'account') {
+      info(`${target.account} (${target.deployed ? 'deployed' : 'predicted'}) · ERC-721 holder ${target.owner}`);
+      const report = async (state = target) => ({...context, ...state,
+        ...(checkSigner ? {signer: checkSigner, authorized: state.deployed && await readAgentPublishingSigner(client, state.account, checkSigner)} : {}),
+      });
+      if (!create || target.deployed) return jsonSafe(await report());
+      const prepared = prepareCreateAgentPublishingAccount(target);
+      const result = await sendAgentWrite(prepared, target.owner, flags, client, (plan) => emit(jsonSafe({...context, ...plan})));
+      if (!result) return isDryRun(flags) ? undefined : jsonSafe(context);
+      emit(jsonSafe({...context, sent: true, txHash: result.txHash}));
+      const created = await readAccount();
+      if (!created.deployed) throw new Error('The account is still missing after the transaction. Check the receipt.');
+      ok(`Verified account ${created.account}`);
+      return jsonSafe({...await report(created), sent: true, txHash: result.txHash});
+    }
+    if (!target.deployed) throw new Error('Create the dedicated account with abx agent account --create first.');
+
+    if (delegate) {
+      const authorizer = signer ?? target.owner;
+      if (isAddressEqual(delegate, target.owner) || isAddressEqual(delegate, authorizer)) {
+        throw new Error('Use an agent key distinct from the NFT holder and authorizer.');
+      }
+      const grant = sub === 'grant';
+      const authorized = await readAgentPublishingSigner(client, target.account, delegate);
+      const preview = {...context, delegate, authorized};
+      if (authorized === grant) {
+        info(`Account authorization is already ${grant ? 'granted' : 'revoked'} for ${delegate}.`);
+        return jsonSafe({...preview, sent: false, unchanged: true});
+      }
+      const prepared = prepareAgentPublishingPermission(target, delegate, grant);
+      const result = await sendAgentWrite(prepared, authorizer, flags, client, (plan) => emit(jsonSafe({...preview, ...plan})));
+      if (!result) return isDryRun(flags) ? undefined : jsonSafe(preview);
+      emit(jsonSafe({...preview, sent: true, txHash: result.txHash}));
+      const confirmed = await readAgentPublishingSigner(client, target.account, delegate);
+      if (confirmed !== grant) throw new Error('Account authorization readback differed from the request. Check the receipt and current holder.');
+      ok(`Verified account authorization ${grant ? 'granted' : 'revoked'} for ${delegate}`);
+      return jsonSafe({...preview, authorized: confirmed, sent: true, txHash: result.txHash});
+    }
+
+    if (!org || projectId === undefined || !root || !signer) throw new Error(AGENT_HELP_TOPICS['agent publish']);
+    if (!(await readAgentPublishingSigner(client, target.account, signer))) {
+      throw new Error('The requested signer has no access to the ERC-6551 publishing account.');
+    }
+    const prepared = await prepareAgentPublication(client, target, org, projectId, root);
+    const preview = {...context, org, projectId, root, signer};
+    if (await readAgentPublicationRoot(client, org, projectId) === root.toLowerCase()) {
+      info('This root is already the project head.');
+      return jsonSafe({...preview, verified: true, sent: false, unchanged: true});
+    }
+    const result = await sendAgentWrite(prepared, signer, flags, client, (plan) => emit(jsonSafe({...preview, ...plan})));
+    if (!result) return isDryRun(flags) ? undefined : jsonSafe(preview);
+    emit(jsonSafe({...preview, verified: false, sent: true, txHash: result.txHash}));
+    if (await readAgentPublicationRoot(client, org, projectId) !== root.toLowerCase()) {
+      throw new Error('The project head does not match the requested root. Check the transaction receipt before retrying.');
+    }
+    ok(`Verified ABX FS project #${projectId} head ${root}`);
+    return jsonSafe({...preview, verified: true, sent: true, txHash: result.txHash});
   });
 }

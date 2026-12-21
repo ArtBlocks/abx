@@ -35,6 +35,11 @@ test('agent profile prints standalone JSON with an optional ABX FS publication l
   assert.deepEqual(result.registrations, [{agentId: 17, agentRegistry: 'eip155:11155111:' + registry}]);
 });
 
+test('agent key grants require explicit approval for full account access', async () => {
+  await assert.rejects(abx(['grant', collection, '7', owner, '--unsigned', '--json']),
+    /Pass --allow-full-account-access/);
+});
+
 test('agent command simulates, prepares, and verifies a bound identity for a foreign ERC-721', async (t) => {
   const calls: string[] = [];
   const server = createServer(async (request, response) => {
