@@ -1,6 +1,7 @@
 # ABX
 
-ABX is an open protocol and toolkit for programmable, durable digital objects on the blockchain.
+ABX is an open protocol and toolkit to launch NFTs, host static sites, timestamp records, and build wallet-owned objects that follow public rules.
+
 An ABX project can be artwork, a shared resource, a record, or a financial or community mechanism:
 anything whose data, state, permissions, and behavior matter as much as how it looks. ABX objects can
 also act: a mint, transfer, or setting change can launch a token, trade, or call any other contract.

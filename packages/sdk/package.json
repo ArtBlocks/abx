@@ -2,7 +2,7 @@
   "name": "@artblocks/abx-sdk",
   "version": "0.15.0",
   "license": "MIT",
-  "description": "Typed SDK for ABX protocol reads, deployments, operations, reconstruction, and verification.",
+  "description": "TypeScript SDK for reading, deploying, operating, and verifying ABX projects. ABX is an open protocol and toolkit to launch NFTs, host static sites, timestamp records, and build wallet-owned objects that follow public rules.",
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
@@ -34,7 +34,15 @@
     "ethereum",
     "viem",
     "art-blocks",
-    "sdk"
+    "sdk",
+    "ai-agent",
+    "agent-skill",
+    "claude-code",
+    "codex",
+    "cursor",
+    "base",
+    "erc1155",
+    "onchain"
   ],
   "publishConfig": {
     "access": "public",
