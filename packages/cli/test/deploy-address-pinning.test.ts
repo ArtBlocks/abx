@@ -79,6 +79,26 @@ test('deploy --dry-run WITHOUT --salt: no predicted address anywhere, salt is pr
   assert.doesNotMatch(out, /freshly-reserved/);
 });
 
+test('an inline Monad image deployment dry-run quotes gas in MON', async () => {
+  const image = resolve(tmpImagesDir(), '1.svg');
+  const {code, out, stdout} = await run(process.execPath, [
+    '--import', 'tsx', '--import', MOCK_RPC, MAIN,
+    'deploy', '--image', image, '--onchain-uri', '--unsigned', '--for', FOR, '--dry-run', '--json',
+  ], {
+    ...NO_KEY,
+    ...MOCK_ENV,
+    ABX_CHAIN: 'monad-testnet',
+    ABX_RPC_URLS_MONAD_TESTNET: 'http://rpc.mock.invalid',
+    ABX_TEST_RPC_CHAIN_ID: '0x279f',
+  });
+  assert.equal(code, 0, out);
+  const preview = JSON.parse(stdout);
+  assert.equal(preview.sent, false);
+  assert.equal(preview.plan.estimate.quote.status, 'available');
+  assert.equal(preview.plan.estimate.gasApprox, '300000');
+  assert.deepEqual(preview.plan.estimate.nativeFee, {symbol: 'MON', amount: '0.0000000000006'});
+});
+
 test('deploy exact-replay command preserves every authorship field', async () => {
   const {code, out} = await runCli(
     [
