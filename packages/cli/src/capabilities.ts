@@ -40,6 +40,13 @@ export const ABX_CAPABILITIES = {
     standard: 'minted ERC-721',
     identity: 'ERC-8004 via ERC-8217 Adapter',
     native721T: false,
+    publishingAccount: {
+      standard: 'ERC-6551',
+      implementation: 'Tokenbound v0.3.1',
+      operations: ['account', 'grant', 'revoke', 'publish'],
+      delegatePermission: 'full account execution and signing',
+      sameChain: true,
+    },
   },
   deploymentCommands: {
     deploy: {

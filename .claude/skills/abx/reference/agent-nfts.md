@@ -36,5 +36,12 @@ link to an ABX FS project while the project’s own authorization governs publis
 support, check for ERC-8048 reads on the collection or a compatible metadata contract discovered
 through `tokenURI`. ABX reports native 721T support under `agentNfts.native721T`.
 
+For autonomous publishing, check `agentNfts.publishingAccount` and read the help for
+`agent account`, `agent grant`, and `agent publish`. The account and ABX FS project must be on the
+NFT's chain, with the account holding the project. A grant gives the agent key full account
+execution and signing, including the ability to transfer the project. Use the dedicated account
+only for this role and obtain approval before granting. Upload content with the ABX FS CLI, then
+publish the stored root with the authorized key. Keep the key in the private publishing worker.
+
 See the [public Agent NFT guide](https://docs.abx.io/docs/using-abx/guides/agent-nfts) for the
 creator walkthrough and standards background.

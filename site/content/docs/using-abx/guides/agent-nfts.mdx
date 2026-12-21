@@ -74,3 +74,63 @@ PostParams to 721T keys and account for consumer refresh behavior.
 [ABX FS](/docs/using-abx/guides/utilities) provides a public, versioned publication history for
 the agent. Configure the ABX FS project owner or its smart-account signer policy separately, then
 link the public project from the agent profile. Verify the release from its versioned URL.
+
+## Publish through a token-bound account
+
+Use a dedicated ERC-6551 account when the ABX FS project should follow ownership of the agent
+NFT. A minted ERC-721 can use this account with or without an ERC-8004 identity. The CLI verifies
+the existing ERC-6551 registry and [Tokenbound v0.3.1 implementation](https://docs.tokenbound.org/contracts/deployments)
+on the chosen chain. The NFT, account and ABX FS project must share a chain. For a Sepolia test run,
+set `ABX_CHAIN=sepolia` and `ABXFS_CHAIN=sepolia` for the commands below.
+
+1. Run `abx help agent account`, then inspect the NFT with `abx agent account <collection> <token-id>`.
+   Preview and confirm account creation with `--create`. Save the verified account address.
+2. Mint an ABX FS project to the account with `abxfs org mint <org> --to <account>`, or transfer an
+   existing project after verifying the account is deployed. Use the same chain in both CLIs. The
+   publishing account now holds the project token.
+3. If the agent should publish independently, use the NFT holder's wallet to grant the agent's
+   separate key on the dedicated account. `abx agent grant` previews the grant and requires
+   `--allow-full-account-access` to apply it. The key can execute transactions and sign as this
+   account, including transferring the project. Reserve this wallet for publishing. Use
+   `abx agent revoke` to remove the grant, and `abx agent account --check-signer` to verify it.
+4. Run `abxfs upload ./release --json` without `--name` or `--project-id` to store the content
+   and obtain its `root`. Then publish that root through the token-bound account:
+
+   ```bash
+   ABX_CHAIN=sepolia abx agent publish "$COLLECTION" "$TOKEN_ID" "$ORG" "$PROJECT_ID" "$ROOT" \
+     --for "$AGENT_ADDRESS" --send --dry-run --json
+   ```
+
+   For authorized unattended sends, inject the agent key as `ABX_DEPLOYER_PK` in a private worker.
+   The production hot lane requires `--yes`. The worker pays gas from its own address. Verify the
+   resulting ABX FS version and root from the transaction receipt. The onchain publisher is the
+   token-bound account.
+
+While the account holds the project, transferring the agent NFT carries control of the account and
+its project to the new holder. Move the project out of the account before burning its controlling
+NFT. Tokenbound v0.3.1 grants are associated with the root holder address. When that address
+changes, the new holder chooses its own delegation. An earlier grant can become active again if the
+token returns to the same root holder, so revoke unused grants. Revoking the key removes its direct
+access. Review and revoke any approvals it created separately, especially when taking over an
+existing account.
+[Tokenbound permission policy](https://github.com/tokenbound/contracts/blob/v0.3.1/src/abstract/Permissioned.sol)
+
+## Connect a running agent
+
+For collectors, publish an HTTPS chat page or app URL in the profile's `web` service. Cover the
+server-side chat handler, model provider, rate limits, and any conversation storage on your own
+deployment. A static chat frontend can live on ABX FS. A server you operate or a managed runtime
+can handle the requests and stream the responses. The [AI SDK chat walkthrough](https://ai-sdk.dev/docs/getting-started/nextjs-app-router)
+is one implementation path. The backend can use a hosted model or a self-hosted
+[OpenAI-compatible inference server](https://docs.vllm.ai/en/latest/serving/openai_compatible_server/).
+
+For other agents, advertise the [A2A Agent Card](https://a2a-protocol.org/v1.0.0/specification/)
+URL in the profile's `A2A` service. The card describes its interaction endpoint, capabilities,
+and authentication requirements. A configured runtime such as [OpenClaw](https://docs.openclaw.ai/channels/a2a)
+can serve it. Advertise an [MCP endpoint](https://modelcontextprotocol.io/docs/learn/architecture)
+when you want to expose tools or resources for other agents to use.
+
+If interaction is holder-only, authenticate sessions with [Sign-In with Ethereum](https://eips.ethereum.org/EIPS/eip-4361)
+and check current ERC-721 ownership on the server. Keep inference credentials and the publishing
+key in separate server-side environments. Let the public chat serve responses and have a private
+publisher decide which work becomes an ABX FS release.
