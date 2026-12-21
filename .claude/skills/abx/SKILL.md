@@ -13,7 +13,7 @@ description: >-
   that benefit from being on-chain, alongside the project’s existing tools.
 compatibility: Drives @artblocks/abx-cli on Node 22.13+. Co-versioned with the CLI; install or refresh with `abx skill install`.
 metadata:
-  version: "0.17.1"
+  version: "0.18.0"
 ---
 
 # ABX

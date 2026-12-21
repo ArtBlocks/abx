@@ -1,5 +1,21 @@
 # @artblocks/abx-cli
 
+## 0.18.0
+
+### Minor Changes
+
+- 500b13e: Drop-in for existing network users. Add experimental Monad Testnet support with verified canonical contracts and MON-denominated prices and fee estimates.
+
+### Patch Changes
+
+- 09e0915: Quote fees in MON for self-funded Monad Testnet image deployment previews when the final calldata is available.
+- Updated dependencies [500b13e]
+  - @artblocks/abx-sdk@0.15.0
+  - @artblocks/abx-creator-wallet@0.4.2
+  - @artblocks/abx-indexer@0.2.12
+  - @artblocks/abx-storage@0.1.24
+  - @artblocks/abx-token-api@0.3.13
+
 ## 0.17.1
 
 ### Patch Changes
