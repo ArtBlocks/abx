@@ -224,6 +224,7 @@ export function faucetHint(chainKey: string): string {
       ? 'fund TIP-20 pathUSD or OUSD (or your FeeManager fee token) on Tempo Moderato — native ETH balance is not used for gas'
       : 'fund TIP-20 pathUSD or OUSD (or your FeeManager fee token) on Tempo — native ETH balance is not used for gas';
   }
+  if (chainKey === 'monad') return 'fund the wallet with MON on Monad mainnet';
   const url: Record<string, string> = {
     'base-sepolia': 'https://portal.cdp.coinbase.com/products/faucet',
     sepolia: 'https://www.alchemy.com/faucets/ethereum-sepolia',
