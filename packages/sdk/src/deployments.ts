@@ -225,7 +225,8 @@ export const DEPLOYMENTS: Record<number, ChainDeployment> = {
     ...CANONICAL,
     generator: '0x18A448b652b0910A159fbb82Ac0DE946E2578A3f',
   },
-  // Monad (production beta). No default dependency registry. The nonce-zero asset writes use
+  // Monad (production beta). All 22 canonical contracts have exact creation and runtime matches
+  // on Sourcify. No default dependency registry. The nonce-zero asset writes use
   // abxJsPointer 0x3B5DE3BC8952a4ee2c6c8a593f5185e134942696 and
   // gunzipScriptPointer 0xfD621D47b26c6674d446d63B883539090e316918.
   143: {
