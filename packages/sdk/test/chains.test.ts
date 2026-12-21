@@ -25,6 +25,8 @@ test('chain registry separates recognized networks from selectable networks', ()
     'arbitrum',
     'tempo-moderato',
     'tempo',
+    'monad-testnet',
+    'monad',
   ]);
   assert.deepEqual(KNOWN_CHAIN_KEYS, [
     'base-sepolia',
@@ -37,8 +39,9 @@ test('chain registry separates recognized networks from selectable networks', ()
     'arbitrum',
     'tempo-moderato',
     'tempo',
+    'monad-testnet',
   ]);
-  assert.equal(CHAIN_SUPPORT.filter(isChainSelectable).length, 10);
+  assert.equal(CHAIN_SUPPORT.filter(isChainSelectable).length, 11);
   assert.equal(chainSupportByKey('tempo-moderato')?.supportLevel, 'experimental');
   assert.equal(chainSupportByKey('tempo')?.supportLevel, 'beta');
   assert.equal(chainSupportByKey('tempo-moderato')?.contractStatus, 'deployed');
@@ -100,6 +103,20 @@ test('Robinhood Chain has a keyless default RPC for beta access', () => {
     'https://rpc.mainnet.chain.robinhood.com',
     'https://robinhood-rpc.publicnode.com',
   ]);
+});
+
+test('Monad Testnet is experimental and Monad mainnet is gated', () => {
+  const testnet = chainSupportByKey('monad-testnet')!;
+  const mainnet = chainSupportByKey('monad')!;
+  assert.equal(testnet.pairedChain, mainnet.key);
+  assert.equal(mainnet.pairedChain, testnet.key);
+  assert.equal(testnet.contractStatus, 'deployed');
+  assert.equal(testnet.supportLevel, 'experimental');
+  assert.equal(mainnet.contractStatus, 'not-deployed');
+  assert.equal(isChainSelectable(testnet), true);
+  assert.equal(isChainSelectable(mainnet), false);
+  assert.equal(resolveChain(testnet.key).nativeCurrency.symbol, 'MON');
+  assert.deepEqual(resolveRpcUrls(testnet.key), ['https://testnet-rpc.monad.xyz']);
 });
 
 test('Tempo networks have keyless default RPCs and are both selectable', () => {

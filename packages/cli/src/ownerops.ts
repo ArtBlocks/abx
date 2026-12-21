@@ -152,7 +152,7 @@ import {toHex as toHexSdk} from 'viem';
 import {existsSync, readFileSync} from 'node:fs';
 import {basename, resolve as resolvePath} from 'node:path';
 import {gzipSync, gunzipSync} from 'node:zlib';
-import {formatEther, getAddress, hexToBytes, isAddress, parseEther, toHex, zeroAddress} from 'viem';
+import {formatUnits, getAddress, hexToBytes, isAddress, parseEther, toHex, zeroAddress} from 'viem';
 import {backendResolution, CHAIN, chainId, chunkStoreAddress, fixedPriceMinterAddress, fixedPriceMinter1155Address, localIndexer} from './config.js';
 import {CliError} from './errors.js';
 import {detectTokenKind, describeKind, isEditionContract, assertHasParamsSurface, hasParamsSurface} from './kind.js';
@@ -3509,6 +3509,11 @@ function parseSalePrice(flags: Flags, usage: string): bigint {
   throw new CliError('', 1, true); // already printed above — see CliError's alreadyPrinted doc
 }
 
+function displayNativePrice(amount: bigint): string {
+  const {symbol, decimals} = resolveChain(CHAIN).nativeCurrency;
+  return `${formatUnits(amount, decimals)} ${symbol}`;
+}
+
 /**
  * `abx minter configure <token> --price <eth> --allocation <n> [--erc20 0x…]` — set the fixed-price
  * sale for a project on the shared minter. Defers to the token owner. Resolves (or deploys) the
@@ -3539,7 +3544,7 @@ async function minterConfigureBody(
   const erc20 = flags.erc20 && flags.erc20 !== 'true' ? (flags.erc20 as Address) : zeroAddress;
   const allocation = BigInt(requireFlag(flags, 'allocation', usage));
   const price = parseSalePrice(flags, usage);
-  const isEth = erc20 === zeroAddress;
+  const isNative = erc20 === zeroAddress;
   if (isTempoChainId(chainId()) && isTempoNativeSale(erc20, price)) {
     throw new Error(
       'Tempo has no native gas/sale currency (CALLVALUE is always 0). Configure a free mint (--price 0) or pass --erc20 <TIP-20/ERC-20>.',
@@ -3583,7 +3588,7 @@ async function minterConfigureBody(
 
     console.log(dim(`  configuring sale on ${minter}`));
     console.log(dim(`    token      ${token}  ·  id #${tokenId}`));
-    console.log(dim(`    price      ${isEth ? `${formatEther(price)} ETH` : `${price} units of ${erc20}`} / copy`));
+    console.log(dim(`    price      ${isNative ? `${displayNativePrice(price)}` : `${price} units of ${erc20}`} / copy`));
     console.log(dim(`    allocation ${allocation}`));
     const write = await runMinterWrite(
       prepareConfigureSale1155({minter, token, tokenId, paymentToken: erc20, price, allocation, chainId: chainId()}),
@@ -3641,7 +3646,7 @@ async function minterConfigureBody(
 
   console.log(dim(`  configuring sale on ${minter}`));
   console.log(dim(`    token      ${token}`));
-  console.log(dim(`    price      ${isEth ? `${formatEther(price)} ETH` : `${price} units of ${erc20}`} / token`));
+  console.log(dim(`    price      ${isNative ? `${displayNativePrice(price)}` : `${price} units of ${erc20}`} / token`));
   console.log(dim(`    allocation ${allocation}`));
   const write = await runMinterWrite(
     prepareConfigureSale({minter, token, paymentToken: erc20, price, allocation, chainId: chainId()}),
@@ -3703,7 +3708,7 @@ export async function cmdMinterShow(address: string | undefined, flags: Flags): 
       readEdition<bigint>(token, 'maxSupply', [tokenId]),
       readEdition<bigint>(token, 'totalSupply', [tokenId]),
     ]);
-    const isEth = sale.paymentToken === zeroAddress;
+    const isNative = sale.paymentToken === zeroAddress;
     const assigned = assignedMinter.toLowerCase() === minter.toLowerCase();
 
     console.log(bold(`\n  minter sale — ${token} #${tokenId}`));
@@ -3711,7 +3716,7 @@ export async function cmdMinterShow(address: string | undefined, flags: Flags): 
     if (!sale.configured) {
       console.log(yellow(`    not configured     — abx minter configure ${token} --token-id ${tokenId} --price <eth> --allocation <n>`));
     } else {
-      console.log(`    price:             ${isEth ? `${formatEther(sale.price)} ETH` : `${sale.price} units of ${sale.paymentToken}`}`);
+      console.log(`    price:             ${isNative ? `${displayNativePrice(sale.price)}` : `${sale.price} units of ${sale.paymentToken}`}`);
       console.log(`    allocation:        ${sale.sold}/${sale.allocation} sold`);
     }
     console.log(`    assigned on token: ${assigned ? green('yes') : yellow(`no — abx set-minter ${token} --minter ${minter}`)}`);
@@ -3743,7 +3748,7 @@ export async function cmdMinterShow(address: string | undefined, flags: Flags): 
     readSeries<bigint>(token, 'maxInvocations'),
     readSeries<bigint>(token, 'totalSupply'),
   ]);
-  const isEth = sale.paymentToken === zeroAddress;
+  const isNative = sale.paymentToken === zeroAddress;
   const assigned = assignedMinter.toLowerCase() === minter.toLowerCase();
 
   console.log(bold(`\n  minter sale — ${token}`));
@@ -3751,7 +3756,7 @@ export async function cmdMinterShow(address: string | undefined, flags: Flags): 
   if (!sale.configured) {
     console.log(yellow(`    not configured     — abx minter configure ${token} --price <eth> --allocation <n>`));
   } else {
-    console.log(`    price:             ${isEth ? `${formatEther(sale.price)} ETH` : `${sale.price} units of ${sale.paymentToken}`}`);
+    console.log(`    price:             ${isNative ? `${displayNativePrice(sale.price)}` : `${sale.price} units of ${sale.paymentToken}`}`);
     console.log(`    allocation:        ${sale.sold}/${sale.allocation} sold`);
   }
   console.log(`    assigned on token: ${assigned ? green('yes') : yellow(`no — abx set-minter ${token} --minter ${minter}`)}`);
@@ -3792,7 +3797,7 @@ async function minterBuyBody(address: string | undefined, flags: Flags): Promise
     if (!minter) throw new Error(`no shared edition minter known for ${CHAIN} — configure a sale first, or set ABX_FIXED_PRICE_MINTER_1155`);
     const sale = await readSaleConfig1155(publicClient, minter, token, tokenId);
     if (!sale.configured) throw new Error(`no sale configured for ${token} #${tokenId} — run: abx minter configure ${token} --token-id ${tokenId} …`);
-    const isEth = sale.paymentToken === zeroAddress;
+    const isNative = sale.paymentToken === zeroAddress;
     if (isTempoChainId(chainId()) && isTempoNativeSale(sale.paymentToken, sale.price * quantity)) {
       throw new Error(
         'Tempo rejects native-currency purchases (CALLVALUE is always 0). Reconfigure the sale as free or --erc20.',
@@ -3804,13 +3809,13 @@ async function minterBuyBody(address: string | undefined, flags: Flags): Promise
     // just read are the terms the tx commits to, so a mid-flight `configure` reverts instead of
     // spending more. Shown in the confirm/dry-run readout below (runMinterWrite → gatedSend).
     const total = sale.price * quantity;
-    if (!isEth) {
+    if (!isNative) {
       console.log(yellow(`  ERC-20 sale: the buyer must have approved ${minter} to spend ${total} units of ${sale.paymentToken} first (else the tx reverts).`));
     }
     console.log(
       dim(
         `  buying ${quantity} cop${quantity === 1n ? 'y' : 'ies'} of #${tokenId}${to ? ` → ${to}` : ' → signer'} for ` +
-          `${isEth ? `${formatEther(total)} ETH (${formatEther(sale.price)} × ${quantity})` : `${total} units (${sale.price} × ${quantity})`}`,
+          `${isNative ? `${displayNativePrice(total)} (${formatUnits(sale.price, resolveChain(CHAIN).nativeCurrency.decimals)} × ${quantity})` : `${total} units (${sale.price} × ${quantity})`}`,
       ),
     );
     const write = await runMinterWrite(preparePurchase1155({minter, token, tokenId, quantity, sale, to, chainId: chainId()}), flags);
@@ -3825,17 +3830,17 @@ async function minterBuyBody(address: string | undefined, flags: Flags): Promise
   if (!minter) throw new Error(`no shared minter known for ${CHAIN} — configure a sale first, or set ABX_FIXED_PRICE_MINTER`);
   const sale = await readSaleConfig(publicClient, minter, token);
   if (!sale.configured) throw new Error(`no sale configured for ${token} — run: abx minter configure ${token} …`);
-  const isEth = sale.paymentToken === zeroAddress;
+  const isNative = sale.paymentToken === zeroAddress;
   if (isTempoChainId(chainId()) && isTempoNativeSale(sale.paymentToken, sale.price)) {
     throw new Error(
       'Tempo rejects native-currency purchases (CALLVALUE is always 0). Reconfigure the sale as free or --erc20.',
     );
   }
   const to = flags.to && flags.to !== 'true' ? (flags.to as Address) : undefined;
-  if (!isEth) {
+  if (!isNative) {
     console.log(yellow(`  ERC-20 sale: the buyer must have approved ${minter} to spend ${sale.price} units of ${sale.paymentToken} first (else the tx reverts).`));
   }
-  console.log(dim(`  buying 1 token${to ? ` → ${to}` : ' → signer'} for ${isEth ? `${formatEther(sale.price)} ETH` : `${sale.price} units`}`));
+  console.log(dim(`  buying 1 token${to ? ` → ${to}` : ' → signer'} for ${isNative ? `${displayNativePrice(sale.price)}` : `${sale.price} units`}`));
   // The terms just read go into the tx as the buyer's bound (SDK op derives value + maxPrice from
   // `sale`), so an owner who re-`configure`s mid-flight gets a revert, not the buyer's allowance.
   const write = await runMinterWrite(preparePurchase({minter, token, sale, to, chainId: chainId()}), flags);

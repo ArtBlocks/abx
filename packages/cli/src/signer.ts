@@ -120,12 +120,12 @@ export function walletFundingGuidance(chainKey: string): string[] {
   }
   if (chainSupportByKey(chainKey)?.environment === 'testnet') {
     return [
-      `Use a wallet holding a little ${chain.name} ETH for gas — this is free test ETH, not real money.`,
+      `Use a wallet holding a little ${chain.name} ${chain.nativeCurrency.symbol} for gas — this is free test ${chain.nativeCurrency.symbol}, not real money.`,
       `None yet? ${faucetHint(chainKey)}.`,
     ];
   }
   return [
-    `Use a wallet holding enough ${chain.name} ETH for gas. This spends real funds.`,
+    `Use a wallet holding enough ${chain.name} ${chain.nativeCurrency.symbol} for gas. This spends real funds.`,
     'Review the transaction group and estimated cost in your terminal before approving.',
   ];
 }

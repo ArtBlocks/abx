@@ -45,6 +45,7 @@ providers are described once; chain notes add local context rather than copying 
 | Robinhood Chain Testnet (`46630`) | [Robinhood testnet context](ecosystem/chains/robinhood-testnet.md) |
 | Tempo (`4217`) | [Tempo context](ecosystem/chains/tempo.md) |
 | Tempo Moderato (`42431`) | [Moderato context](ecosystem/chains/tempo-moderato.md) |
+| Monad Testnet (`10143`) | [Monad Testnet context](ecosystem/chains/monad-testnet.md) |
 
 Topic routes: [multichain integrations](ecosystem/multichain.md) cover marketplaces, liquidity, and
 existing generative art; [ERC-20s and token creation](ecosystem/tokens.md) cover specific tokens and

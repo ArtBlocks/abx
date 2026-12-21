@@ -17,6 +17,8 @@ ABX is adding EVM networks. This table is the central human-readable list.
 | Arbitrum | `42161` | Production | Supported | Deployed | Available |
 | Tempo Moderato | `42431` | Testnet | Experimental | Deployed | No |
 | Tempo | `4217` | Production | Beta | Deployed | No |
+| Monad Testnet | `10143` | Testnet | Experimental | Deployed | Restricted pilot |
+| Monad | `143` | Production | Disabled | Not deployed | No |
 
 Sponsorship is available to eligible accounts and may be limited or paused. Check the live service
 descriptor and your account capabilities before relying on sponsored gas in the `--embedded` lane. Wallet self-payment is a separate live
@@ -44,6 +46,15 @@ Run the flow on Moderato first.
 Before a production transaction, run the same flow on the paired testnet. Review the network, signer,
 transaction group, value, and locks. ABX has not had a comprehensive independent security audit.
 See [Third-party audits](/docs/reference/audits) for limited-scope reports and the maintainer response.
+
+Select Monad Testnet with `ABX_CHAIN=monad-testnet`. Self-funded wallets pay fees in test MON,
+available from the [Monad faucet](https://faucet.monad.xyz/). The canonical contracts and
+factory-created implementations have [exact-match source verification](https://repo.sourcify.dev/10143/0x2ff8828a9150401225bB217CAA8b9b5e666a1c97).
+Sponsored gas on Monad Testnet is limited to enrolled pilot accounts and eligible zero-value
+1/1 deployments. Check the account's live sponsorship capability, then use
+`--embedded --require-sponsorship` to require sponsored gas for the entire deployment. The
+pilot can pause new operations while preserving read-only status through
+`abx auth operation <operation-id>`.
 
 The machine-readable sources of truth are
 [`chain-support.json`](https://github.com/ArtBlocks/abx/blob/main/packages/sdk/src/chain-support.json)
@@ -83,6 +94,7 @@ Address resolution follows this order: explicit option, environment override, SD
 
 | Chain | Chain ID | Address |
 | --- | --- | --- |
+| Monad Testnet | `10143` | <CopyAddress>0x18A448b652b0910A159fbb82Ac0DE946E2578A3f</CopyAddress> |
 | Base Sepolia | `84532` | <CopyAddress>0x7579462D2f33142a7CfB06479C69E2FD5cfdae6D</CopyAddress> |
 | Sepolia | `11155111` | <CopyAddress>0x137511D777519E73109090884e7bC16731FA5f1c</CopyAddress> |
 | Robinhood Chain Testnet | `46630` | <CopyAddress>0x18A448b652b0910A159fbb82Ac0DE946E2578A3f</CopyAddress> |
