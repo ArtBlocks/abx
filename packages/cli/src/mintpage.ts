@@ -70,6 +70,7 @@ export const PUBLIC_RPC: Record<number, string> = {
   42161: 'https://arb1.arbitrum.io/rpc',
   421614: 'https://sepolia-rollup.arbitrum.io/rpc',
   10143: 'https://testnet-rpc.monad.xyz',
+  143: 'https://rpc.monad.xyz',
 };
 
 const slug = (s: string): string =>

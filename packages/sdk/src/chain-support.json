@@ -107,8 +107,8 @@
       "name": "Monad",
       "environment": "production",
       "pairedChain": "monad-testnet",
-      "contractStatus": "not-deployed",
-      "supportLevel": "disabled"
+      "contractStatus": "deployed",
+      "supportLevel": "beta"
     }
   ]
 }
