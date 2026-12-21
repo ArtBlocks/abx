@@ -1,6 +1,6 @@
 /** One-line description shared by docs metadata and introductory copy. */
 export const ABX_DESCRIPTION =
-  'ABX is an open protocol and toolkit to launch NFTs, host static sites, timestamp records, and build wallet-owned objects that follow public rules.';
+  'ABX is an open protocol and toolkit for programmable digital objects on the blockchain, including digital editions, static sites, and timestamped records.';
 
 /** Product summary for the docs landing page and llms.txt. */
 export const ABX_SUMMARY =

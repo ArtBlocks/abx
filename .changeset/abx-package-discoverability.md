@@ -5,5 +5,5 @@
 
 Drop-in for CLI and SDK consumers.
 
-Update the npm descriptions and search keywords to surface NFT launches, static hosting, record
-timestamping, and programmable wallet-owned objects.
+Update the npm descriptions and search keywords to surface digital editions, static hosting,
+record timestamping, and programmable wallet-owned objects.

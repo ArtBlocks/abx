@@ -2,7 +2,7 @@
   "name": "@artblocks/abx-cli",
   "version": "0.18.0",
   "license": "MIT",
-  "description": "ABX CLI and bundled agent skill. ABX is an open protocol and toolkit to launch NFTs, host static sites, timestamp records, and build wallet-owned objects that follow public rules.",
+  "description": "ABX CLI and bundled agent skill. ABX is an open protocol and toolkit for programmable digital objects on the blockchain, including digital editions, static sites, and timestamped records.",
   "type": "module",
   "main": "./src/main.ts",
   "exports": {

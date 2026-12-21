@@ -1,6 +1,6 @@
 # ABX
 
-ABX is an open protocol and toolkit to launch NFTs, host static sites, timestamp records, and build wallet-owned objects that follow public rules.
+ABX is an open protocol and toolkit for programmable digital objects on the blockchain, including digital editions, static sites, and timestamped records.
 
 An ABX project can be artwork, a shared resource, a record, or a financial or community mechanism:
 anything whose data, state, permissions, and behavior matter as much as how it looks. ABX objects can
