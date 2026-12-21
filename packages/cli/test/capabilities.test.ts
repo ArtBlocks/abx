@@ -23,6 +23,19 @@ test('capabilities --json emits the typed capability contract exactly', () => {
   assert.deepEqual(ABX_CAPABILITIES.signingLanes.sponsor.limits, ['wallet covers value plus fees when self-paid', 'zero native value when sponsored', 'network and provider gas policy']);
 });
 
+test('Agent NFT help lists the same networks as the CLI capability contract', () => {
+  const help = run(['help', 'agent']);
+  const networks = [...help.matchAll(/^  (.+): ABX_CHAIN=([a-z0-9-]+) \((production|testnet)\)$/gm)];
+  const deployments = ABX_CAPABILITIES.agentNfts.deployments;
+  assert.equal(networks.length, deployments.length);
+  assert.deepEqual(new Set(networks.map(([, , key]) => key)), new Set(deployments.map(({chain}) => chain)));
+  for (const [, name, key, environment] of networks) {
+    const chain = ABX_CAPABILITIES.chains.find((entry) => entry.key === key);
+    assert.equal(name, chain?.name);
+    assert.equal(environment, chain?.environment);
+  }
+});
+
 test('EditionCode supported capability flags reach its exhaustive allowlist', () => {
   for (const documented of ABX_CAPABILITIES.deploymentCommands.deployCode.edition.supported) {
     const flag = documented.split(/[\s(]/)[0].replace(/^--/, '');
