@@ -20,9 +20,10 @@ If buyers should receive tokens with identities already attached, mint them to t
 register each identity, then distribute the tokens. For a public mint from an existing ABX
 contract, the holder can authorize registration after mint.
 
-The ABX Adapter workflow is available on Ethereum, Base, Robinhood Chain and Sepolia. Start on
-Sepolia. The default ABX network, Base Sepolia, does not have a supported Adapter deployment.
-Use `abx capabilities --json` for the network matrix and `abx help agent` for command syntax.
+Run `abx capabilities --json` and check `agentNfts.deployments` for the Adapter networks your
+installed CLI supports. `abx help agent` lists their `ABX_CHAIN` keys and identifies the testnets.
+Set `ABX_CHAIN` explicitly if your default network is outside that list. The examples below use
+Sepolia.
 Adapter is an external, upgradeable protocol. [Adapter upstream deployments](https://github.com/unruggable-labs/adapter#deployments)
 
 ```bash

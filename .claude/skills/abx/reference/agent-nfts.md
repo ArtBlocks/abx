@@ -5,7 +5,7 @@ Use this flow to bind an ERC-8004 agent identity to a minted ERC-721 through Ada
 ## Choose the token and chain
 
 - Run `abx help agent` and `abx capabilities --json`. Choose a chain from `agentNfts.deployments`
-  and check its status in `chains`. Use Sepolia for a test run when it is listed.
+  and check its status in `chains`. For a test run, choose a listed chain marked `testnet`.
 - For a new ABX collection, follow [the deployment reference](deploy.md), choose an ERC-721 family,
   and mint to the intended holder. To distribute tokens with identities already attached, mint to
   the creator, bind each identity, then distribute the tokens.

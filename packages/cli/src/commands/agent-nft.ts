@@ -12,6 +12,7 @@ import {
   readBoundAgentFromTransaction,
   type PreparedTx,
 } from '@artblocks/abx-sdk';
+import {ABX_CAPABILITIES} from '../capabilities.js';
 import {CHAIN, chainId} from '../config.js';
 import {allowlistFor} from '../flag-allowlists.js';
 import {isDryRun, positionalArgs, refuseStrayFlags, type Flags} from '../flags.js';
@@ -51,9 +52,13 @@ export const AGENT_HELP_TOPICS = {
   ].join('\n'),
 };
 
+const adapterNetworks = ABX_CAPABILITIES.chains
+  .filter(({key}) => ABX_CAPABILITIES.agentNfts.deployments.some(({chain}) => chain === key))
+  .map(({name, key, environment}) => `  ${name}: ABX_CHAIN=${key} (${environment})`);
+
 export const AGENT_HELP = [
   ...Object.values(AGENT_HELP_TOPICS),
-  'Adapter networks: Ethereum, Base, Robinhood Chain and Sepolia. Use ABX_CHAIN=sepolia for test runs.',
+  ['Adapter networks:', ...adapterNetworks].join('\n'),
 ].join('\n\n');
 
 const PROFILE_TYPE = 'https://eips.ethereum.org/EIPS/eip-8004#registration-v1';

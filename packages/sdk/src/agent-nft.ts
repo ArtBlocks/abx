@@ -26,7 +26,8 @@ export type AgentNftDeployment = (typeof AGENT_NFT_DEPLOYMENTS)[number];
 export function agentNftDeployment(chainId: number): AgentNftDeployment {
   const deployment = AGENT_NFT_DEPLOYMENTS.find((entry) => entry.chainId === chainId);
   if (!deployment) {
-    throw new Error('Adapter is unavailable on chain ' + chainId + '. Use ABX_CHAIN=sepolia, ethereum, base, or robinhood.');
+    const networks = AGENT_NFT_DEPLOYMENTS.map(({chain}) => chain).join(', ');
+    throw new Error(`Adapter is unavailable on chain ${chainId}. Bundled Adapter deployments: ${networks}.`);
   }
   return deployment;
 }

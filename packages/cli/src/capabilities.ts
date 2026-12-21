@@ -36,7 +36,7 @@ export const ABX_CAPABILITIES = {
   agentNfts: {
     command: 'abx agent',
     operations: ['profile', 'target', 'register', 'update', 'inspect'],
-    deployments: AGENT_NFT_DEPLOYMENTS,
+    deployments: AGENT_NFT_DEPLOYMENTS.filter(({chain}) => KNOWN_CHAIN_KEYS.includes(chain)),
     standard: 'minted ERC-721',
     identity: 'ERC-8004 via ERC-8217 Adapter',
     native721T: false,
