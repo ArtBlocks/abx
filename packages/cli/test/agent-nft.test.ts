@@ -75,8 +75,8 @@ test('agent command simulates, prepares, and verifies a bound identity for a for
       response.end(JSON.stringify({jsonrpc: '2.0', id, ...(result !== undefined ? {result} : {
         error: {code: -32601, message: 'Unhandled test RPC method ' + method},
       })}));
-    } catch (err) {
-      response.end(JSON.stringify({jsonrpc: '2.0', id, error: {code: -32603, message: String(err)}}));
+    } catch {
+      response.end(JSON.stringify({jsonrpc: '2.0', id, error: {code: -32603, message: 'Mock RPC handler failed'}}));
     }
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
