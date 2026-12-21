@@ -98,6 +98,7 @@ import {
 } from './commands/project.js';
 import {cmdDeploy, cmdDeployCode, cmdDeploySeries} from './commands/deploy.js';
 import {cmdDeployContract} from './commands/contract.js';
+import {AGENT_HELP, AGENT_HELP_TOPICS, cmdAgent} from './commands/agent-nft.js';
 import {
   cmdArtifacts,
   cmdContractUri,
@@ -410,7 +411,7 @@ async function main() {
   const run = async () => {
     await configureAdvertisedCreatorRpc();
     warnActiveChainRisk(cmd);
-    if (cmd && allowed) warnStrayFlags(flags, allowed, cmd);
+    if (cmd && cmd !== 'agent' && allowed) warnStrayFlags(flags, allowed, cmd);
     return dispatchCommand(cmd, rest, flags);
   };
 
@@ -435,6 +436,7 @@ async function dispatchCommand(cmd: string | undefined, rest: string[], flags: F
     case 'deploy-series': return cmdDeploySeries(flags);
     case 'deploy-code': return cmdDeployCode(flags);
     case 'deploy-contract': return cmdDeployContract(flags);
+    case 'agent': return cmdAgent(rest, flags);
     case 'capabilities': return cmdCapabilities(flags);
     case 'inspect': return cmdInspect(rest[0], flags);
     case 'preview': return cmdPreview(flags);
@@ -557,6 +559,8 @@ async function cmdMinter(rest: string[]) {
 
 // ── per-command usage (printed by `<cmd> --help` / `abx help <cmd>`; read-only) ──
 const COMMAND_HELP: Record<string, string> = {
+  agent: AGENT_HELP,
+  ...AGENT_HELP_TOPICS,
   auth: AUTH_HELP,
   utils: `
   ${bold('abx utils [utility]')} ${dim('— discover optional ABX utilities; read-only, no installation')}
@@ -1434,6 +1438,7 @@ function help() {
                               --public-base-url <url> (hosted resolver)
                             --minter 0x.. · --primary-payee 0x.. · --unpaused · ${g('--dry-run')}   ·   see ${g('abx help deploy-series')}
                             ${bold(g('--copies <n|open>'))}  N ids from the folder × copies each (EditionImage) instead of N unique tokens
+    ${g('abx agent')}               prepare, bind and verify ERC-8004 identities for minted ERC-721s
     ${g('abx predict')}             pre-compute a deploy address   flags: [--salt 0x..] [--for 0x..] [--factory 0x..]
     ${g('abx add')} <address>       register + index a project this node didn't deploy
                             flags: --from-block --factory --label   ·   ${g('--remote <name|url>')} registers on a REMOTE resolver instead

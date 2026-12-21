@@ -16,7 +16,7 @@ const CLI = join(import.meta.dirname, '..', 'src', 'main.ts');
 
 /** `abx help <cmd>` text, with colour stripped. `--help` never executes, so this is always safe. */
 function helpFor(cmd: string): string {
-  const out = execFileSync('node', ['--import', 'tsx', CLI, 'help', cmd.split(' ')[0]], {
+  const out = execFileSync('node', ['--import', 'tsx', CLI, 'help', ...cmd.split(' ')], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {...process.env, ABX_NO_UPDATE_CHECK: '1'},
