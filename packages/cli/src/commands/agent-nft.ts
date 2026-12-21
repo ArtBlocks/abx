@@ -11,6 +11,7 @@ import {
   prepareRegisterBoundAgent,
   prepareUpdateBoundAgent,
   readAgentNftTarget,
+  readAgentPublicationFromTransaction,
   readAgentPublicationRoot,
   readAgentPublishingAccount,
   readAgentPublishingSigner,
@@ -354,10 +355,10 @@ async function cmdAgentPublishing(sub: 'account' | 'grant' | 'revoke' | 'publish
     const result = await sendAgentWrite(prepared, signer, flags, client, (plan) => emit(jsonSafe({...preview, ...plan})));
     if (!result) return isDryRun(flags) ? undefined : jsonSafe(preview);
     emit(jsonSafe({...preview, verified: false, sent: true, txHash: result.txHash}));
-    if (await readAgentPublicationRoot(client, org, projectId) !== root.toLowerCase()) {
-      throw new Error('The project head does not match the requested root. Check the transaction receipt before retrying.');
-    }
-    ok(`Verified ABX FS project #${projectId} head ${root}`);
-    return jsonSafe({...preview, verified: true, sent: true, txHash: result.txHash});
+    const version = await readAgentPublicationFromTransaction(client, {
+      chainId: id, org, projectId, root, account: target.account, txHash: result.txHash,
+    });
+    ok(`Verified ABX FS project #${projectId} version ${version} · ${root}`);
+    return jsonSafe({...preview, version, verified: true, sent: true, txHash: result.txHash});
   });
 }

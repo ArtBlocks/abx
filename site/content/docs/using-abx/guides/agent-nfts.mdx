@@ -80,7 +80,8 @@ link the public project from the agent profile. Verify the release from its vers
 Use a dedicated ERC-6551 account when the ABX FS project should follow ownership of the agent
 NFT. A minted ERC-721 can use this account with or without an ERC-8004 identity. The CLI verifies
 the existing ERC-6551 registry and [Tokenbound v0.3.1 implementation](https://docs.tokenbound.org/contracts/deployments)
-on the chosen chain. The NFT, account and ABX FS project must share a chain. Sepolia is a test path.
+on the chosen chain. The NFT, account and ABX FS project must share a chain. For a Sepolia test run,
+set `ABX_CHAIN=sepolia` and `ABXFS_CHAIN=sepolia` for the commands below.
 
 1. Run `abx help agent account`, then inspect the NFT with `abx agent account <collection> <token-id>`.
    Preview and confirm account creation with `--create`. Save the verified account address.
@@ -102,12 +103,17 @@ on the chosen chain. The NFT, account and ABX FS project must share a chain. Sep
 
    For authorized unattended sends, inject the agent key as `ABX_DEPLOYER_PK` in a private worker.
    The production hot lane requires `--yes`. The worker pays gas from its own address. Verify the
-   resulting ABX FS version and root. The onchain publisher is the token-bound account.
+   resulting ABX FS version and root from the transaction receipt. The onchain publisher is the
+   token-bound account.
 
-The same account address and project carry over on transfer of the agent NFT. Tokenbound v0.3.1
-grants are associated with the root holder address. When that address changes, the new holder
-chooses its own delegation. An earlier grant can become active again if the token returns to the
-same root holder, so revoke unused grants. [Tokenbound permission policy](https://github.com/tokenbound/contracts/blob/v0.3.1/src/abstract/Permissioned.sol)
+While the account holds the project, transferring the agent NFT carries control of the account and
+its project to the new holder. Move the project out of the account before burning its controlling
+NFT. Tokenbound v0.3.1 grants are associated with the root holder address. When that address
+changes, the new holder chooses its own delegation. An earlier grant can become active again if the
+token returns to the same root holder, so revoke unused grants. Revoking the key removes its direct
+access. Review and revoke any approvals it created separately, especially when taking over an
+existing account.
+[Tokenbound permission policy](https://github.com/tokenbound/contracts/blob/v0.3.1/src/abstract/Permissioned.sol)
 
 ## Connect a running agent
 

@@ -1,6 +1,6 @@
 import {
-  encodeFunctionData, isAddressEqual, keccak256, parseAbi, stringToHex, toFunctionSelector,
-  zeroAddress, type Address, type Hex, type PublicClient,
+  encodeFunctionData, isAddressEqual, keccak256, parseAbi, parseEventLogs, stringToHex, toFunctionSelector,
+  zeroAddress, zeroHash, type Address, type Hex, type PublicClient,
 } from 'viem';
 import {prepareConfigureTokenParam, type PreparedTx} from './ops.js';
 
@@ -34,8 +34,14 @@ const nftAbi = parseAbi([
   'function supportsInterface(bytes4 interfaceId) view returns (bool)',
   'function ownerOf(uint256 tokenId) view returns (address)',
 ]);
-const factoryAbi = parseAbi(['function isOrg(address org) view returns (bool)']);
+const factoryAbi = parseAbi([
+  'function isOrg(address org) view returns (bool)',
+  'function hook() view returns (address)',
+]);
 const projectAbi = parseAbi(['function tokenParam(uint256 tokenId, bytes32 key) view returns (bytes32 value, bool valueIsHash, bool isSet)']);
+const publishEventAbi = parseAbi([
+  'event ProjectVersionPublished(address indexed token, uint256 indexed tokenId, uint256 version, bytes32 indexed cid, uint8 kind, address publisher)',
+]);
 
 export interface AgentPublishingAccount {
   chainId: number;
@@ -46,9 +52,19 @@ export interface AgentPublishingAccount {
   deployed: boolean;
 }
 
+async function assertPublishingChain(client: PublicClient, chainId: number): Promise<void> {
+  const actual = await client.getChainId();
+  if (actual !== chainId) throw new Error(`Publishing account requires chain ${chainId}; the RPC reports chain ${actual}.`);
+}
+
+function requireDeployedAccount(target: AgentPublishingAccount): void {
+  if (!target.deployed) throw new Error('Create the ERC-6551 publishing account before granting access or publishing.');
+}
+
 export async function readAgentPublishingAccount(
   client: PublicClient, chainId: number, collection: Address, tokenId: bigint,
 ): Promise<AgentPublishingAccount> {
+  await assertPublishingChain(client, chainId);
   const [registryCode, implementationCode, supported] = await Promise.all([
     client.getBytecode({address: REGISTRY}),
     client.getBytecode({address: IMPLEMENTATION}),
@@ -92,6 +108,7 @@ export async function readAgentPublishingSigner(client: PublicClient, account: A
 }
 
 export function prepareAgentPublishingPermission(target: AgentPublishingAccount, signer: Address, grant: boolean): PreparedTx {
+  requireDeployedAccount(target);
   return {
     op: grant ? 'agent-account-grant' : 'agent-account-revoke', chainId: target.chainId, to: target.account, value: '0x0',
     data: encodeFunctionData({abi: accountAbi, functionName: 'setPermissions', args: [[signer], [grant]]}),
@@ -107,14 +124,25 @@ export async function readAgentPublicationRoot(client: PublicClient, org: Addres
   return isSet ? value : null;
 }
 
+async function findOrgFactory(client: PublicClient, org: Address): Promise<Address> {
+  const recognized = await Promise.all(ORG_FACTORIES.map(async (factory) => {
+    const code = await client.getBytecode({address: factory});
+    if (code && code !== '0x' && await client.readContract({address: factory, abi: factoryAbi, functionName: 'isOrg', args: [org]})) {
+      return factory;
+    }
+  }));
+  const factory = recognized.find((address) => address !== undefined);
+  if (!factory) throw new Error('This collection is not registered with an ABX FS org factory on this chain.');
+  return factory;
+}
+
 export async function prepareAgentPublication(
   client: PublicClient, target: AgentPublishingAccount, org: Address, projectId: bigint, root: Hex,
 ): Promise<PreparedTx> {
-  const recognized = await Promise.all(ORG_FACTORIES.map(async (factory) => {
-    const code = await client.getBytecode({address: factory});
-    return !!code && code !== '0x' && client.readContract({address: factory, abi: factoryAbi, functionName: 'isOrg', args: [org]});
-  }));
-  if (!recognized.some(Boolean)) throw new Error('This collection is not registered with an ABX FS org factory on this chain.');
+  requireDeployedAccount(target);
+  if (!/^0x[0-9a-fA-F]{64}$/.test(root) || root === zeroHash) throw new Error('Use a nonzero 32-byte ABX FS root.');
+  await assertPublishingChain(client, target.chainId);
+  await findOrgFactory(client, org);
   const owner = await client.readContract({address: org, abi: nftAbi, functionName: 'ownerOf', args: [projectId]});
   if (!isAddressEqual(owner, target.account)) throw new Error('The ERC-6551 account must own this ABX FS project before it can publish.');
   const publish = prepareConfigureTokenParam({contract: org, tokenId: projectId, key: ROOT_KEY,
@@ -125,4 +153,26 @@ export async function prepareAgentPublication(
     summary: 'Publish the stored ABX FS root through the ERC-6551 account',
     fields: {...publish.fields, account: target.account},
   };
+}
+
+/** Recover the published version from its receipt even if another release has moved the project head. */
+export async function readAgentPublicationFromTransaction(client: PublicClient, args: {
+  chainId: number; org: Address; projectId: bigint; root: Hex; account: Address; txHash: Hex;
+}): Promise<bigint> {
+  await assertPublishingChain(client, args.chainId);
+  const factory = await findOrgFactory(client, args.org);
+  const [hook, receipt] = await Promise.all([
+    client.readContract({address: factory, abi: factoryAbi, functionName: 'hook'}),
+    client.getTransactionReceipt({hash: args.txHash}),
+  ]);
+  if (receipt.status !== 'success') throw new Error('The ABX FS publication reverted: ' + args.txHash);
+  const events = parseEventLogs({
+    abi: publishEventAbi, eventName: 'ProjectVersionPublished',
+    logs: receipt.logs.filter((log) => isAddressEqual(hook, log.address)),
+  }).filter(({args: event}) => isAddressEqual(event.token, args.org) && event.tokenId === args.projectId &&
+    event.cid.toLowerCase() === args.root.toLowerCase() && isAddressEqual(event.publisher, args.account));
+  if (events.length !== 1) {
+    throw new Error('Expected one matching ABX FS publication in ' + args.txHash + '. Check the receipt before retrying.');
+  }
+  return events[0].args.version;
 }
