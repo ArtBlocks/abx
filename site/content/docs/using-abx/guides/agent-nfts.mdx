@@ -1,0 +1,76 @@
+---
+title: "Agent NFTs"
+description: "Register an agent for a new ABX collection or an ERC-721 you already own."
+---
+
+ABX can deploy the NFT and guide you through registering its agent with ERC-8004 through Adapter.
+The same identity workflow works for minted ERC-721s from other collections. For example, a Bored
+Ape holder can give their existing token an agent profile. The NFT holder or an Adapter-authorized
+delegate authorizes the registration. Under Adapter's ERC-721 policy, profile control follows the
+holder when the NFT transfers.
+
+## Start with a token and a profile
+
+For a new collection, use [the normal ABX deploy flow](/docs/using-abx/guides/deploy-a-digital-asset).
+Choose an ERC-721 family and mint the first token to the wallet that will authorize the binding.
+For an existing NFT, identify its chain, collection contract and token ID. The same command
+handles both paths once the token is minted.
+
+If buyers should receive tokens with identities already attached, mint them to the creator,
+register each identity, then distribute the tokens. For a public mint from an existing ABX
+contract, the holder can authorize registration after mint.
+
+Run `abx capabilities --json` and check `agentNfts.deployments` for the Adapter networks your
+installed CLI supports. `abx help agent` lists their `ABX_CHAIN` keys and identifies the testnets.
+Set `ABX_CHAIN` explicitly if your default network is outside that list. The examples below use
+Sepolia.
+Adapter is an external, upgradeable protocol. [Adapter upstream deployments](https://github.com/unruggable-labs/adapter#deployments)
+
+```bash
+abx agent profile --name "Studio Guide" --description "A guide to the studio's public work" \
+  --image https://example.com/guide.png --web https://example.com/guide > agent.json
+```
+
+Use endpoints you control. Add `--mcp` or `--a2a` if the agent already runs those services. Add
+`--publication <public-project-url>` to link its ABX FS project as a custom service entry.
+The profile is public. Keep credentials and private memory out of it. The commands bind the
+identity and profile, while the creator supplies the running service and its account policy.
+
+## Register and verify
+
+```bash
+ABX_CHAIN=sepolia abx agent target "$COLLECTION" "$TOKEN_ID" --json
+ABX_CHAIN=sepolia abx agent register "$COLLECTION" "$TOKEN_ID" --profile agent.json --sign --dry-run --json
+```
+
+The target command shows the current NFT holder and the AdapterScan page to check for existing
+identities. Each successful registration creates a new ERC-8004 ID. If the token already has the
+identity you want, use `abx agent inspect <agent-id>` and `abx agent update <agent-id>` to keep that
+ID. AdapterScan is an indexed discovery aid. The CLI verifies a known ID or transaction from chain.
+
+Review the signer, chain, fees, and profile before rerunning without `--dry-run`. The signer
+defaults to the NFT holder. Use `--for <address>` for a delegate already authorized in Adapter.
+`--profile` embeds the registration JSON as a data URI. For a larger profile, publish the JSON
+with [`abx storage upload`](/docs/using-abx/guides/storage) or your own host, then pass its public
+locator with `--uri`.
+
+Inspect the resulting ID with `abx agent inspect <agent-id> --json`. To recover after an external
+signature or a post-send read failure, use `abx agent inspect --tx <hash> --json`. Recover a prior
+transaction before submitting another registration. Readback verifies the ERC-8004 registry binding,
+the NFT coordinates and the profile URI. It reports the payment wallet when one is set separately.
+If you want the profile to include its own registry reference, regenerate it with `--agent-id <id>`
+on the same chain and use `abx agent update <id> --profile agent.json`.
+
+## Metadata and publishing
+
+[ERC-8217](https://eips.ethereum.org/EIPS/eip-8217) is the discoverable binding used by Adapter.
+[721T](https://eips.ethereum.org/EIPS/eip-8048#agent-metadata-profile-erc-721t) is an ERC-8048
+metadata profile. A collection needs ERC-8048 getters or a compatible same-chain metadata contract
+and a published `metadata_contract` pointer to expose those keys. Ordinary ERC-8004 profiles and
+ABX PostParams use their own interfaces. A read-through sidecar would need to map the intended
+PostParams to 721T keys and account for consumer refresh behavior.
+[OpenSea metadata storage](https://docs.opensea.io/docs/metadata-storage)
+
+[ABX FS](/docs/using-abx/guides/utilities) provides a public, versioned publication history for
+the agent. Configure the ABX FS project owner or its smart-account signer policy separately, then
+link the public project from the agent profile. Verify the release from its versioned URL.

@@ -90,6 +90,7 @@ const DEFAULT_RPC_URLS: Record<string, readonly string[]> = {
   'tempo-moderato': ['https://rpc.moderato.tempo.xyz'],
   tempo: ['https://rpc.tempo.xyz'],
   'monad-testnet': ['https://testnet-rpc.monad.xyz'],
+  monad: ['https://rpc.monad.xyz'],
 };
 
 export interface RuntimeRpcEndpoint {

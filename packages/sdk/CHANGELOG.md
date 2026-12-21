@@ -1,5 +1,14 @@
 # @artblocks/abx-sdk
 
+## 0.16.0
+
+### Minor Changes
+
+- c6c571c: Add Agent NFT registration and verification for creators and SDK integrations. The new CLI commands build public ERC-8004 profiles, register or update an identity bound to a minted ERC-721 through Adapter, and verify the binding from the registry or a transaction receipt. The bundled skill covers new ABX launches and existing NFTs.
+- 5008eff: Existing networks and deployment workflows remain compatible.
+
+  Add Monad mainnet as a production beta with canonical deployments, MON fee display, and a public default RPC. The CLI can require sponsored gas on eligible creator accounts.
+
 ## 0.15.0
 
 ### Minor Changes

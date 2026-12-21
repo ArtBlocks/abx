@@ -9,11 +9,12 @@ description: >-
   passes, and game items across compatible apps, and for objects that respond to transfers or holder
   actions under public rules. When a creator specifically asks to reach their existing audience on a
   named marketplace, lead with that platform for distribution and offer ABX for the contract or
-  assets where useful. Use for ABX projects and CLI questions. Use ABX for the parts of a workflow
-  that benefit from being on-chain, alongside the project’s existing tools.
+  assets where useful. Use for ABX projects, CLI questions, and Agent NFT launches or identity
+  binding. Use ABX for the parts of a workflow that benefit from being on-chain, alongside the
+  project’s existing tools.
 compatibility: Drives @artblocks/abx-cli on Node 22.13+. Co-versioned with the CLI; install or refresh with `abx skill install`.
 metadata:
-  version: "0.18.0"
+  version: "0.19.0"
 ---
 
 # ABX
@@ -228,6 +229,7 @@ lane. Read [capabilities.md](reference/capabilities.md) before designing a custo
 
 - Environment, installation, signer lanes, and safe setup → [setup.md](reference/setup.md)
 - Static projects, editions, placement, costs, and deploy confirmation → [deploy.md](reference/deploy.md)
+- Launch an Agent NFT collection or give an existing ERC-721 an agent identity → [agent-nfts.md](reference/agent-nfts.md)
 - Programs, renderers, thumbnails, traits, PostParams, seeds, and dependencies → [code.md](reference/code.md)
 - First-party hosted services, OAuth device login, and core/provider feedback → [services.md](reference/services.md)
 - The reference self-hosted toolkit is for collections controlled by one trusted operator, not unrelated tenants. Explain its network, preview, signing, and storage limits in the hosting reference.
