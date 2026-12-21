@@ -50,6 +50,8 @@ See [Third-party audits](/docs/reference/audits) for limited-scope reports and t
 Select Monad Testnet with `ABX_CHAIN=monad-testnet`. Self-funded wallets pay fees in test MON,
 available from the [Monad faucet](https://faucet.monad.xyz/). The canonical contracts and
 factory-created implementations have [exact-match source verification](https://repo.sourcify.dev/10143/0x2ff8828a9150401225bB217CAA8b9b5e666a1c97).
+For self-funded image deployments, `--dry-run` estimates fees in test MON when the final
+transaction data is available.
 Sponsored gas on Monad Testnet is limited to enrolled pilot accounts and eligible zero-value
 1/1 deployments. Check the account's live sponsorship capability, then use
 `--embedded --require-sponsorship` to require sponsored gas for the entire deployment. The

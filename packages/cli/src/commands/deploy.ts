@@ -987,7 +987,8 @@ async function previewImageDeployFees(
   missingCalldata: boolean,
   prepare: () => PreparedTx,
 ) {
-  const chainId = resolveChain(CHAIN).id;
+  const {id: chainId, nativeCurrency} = resolveChain(CHAIN);
+  const estimatesFromCalldata = usesBaseFeeBreakdown(chainId) || isTempoChainId(chainId) || nativeCurrency.symbol !== 'ETH';
   const unavailableReason = lane === 'sponsor'
     ? 'The creator-wallet provider prices this operation at signing time.'
     : missingCalldata
@@ -996,7 +997,7 @@ async function previewImageDeployFees(
   const unavailableCode = lane === 'sponsor' ? 'deferred-provider-pricing' as const : missingCalldata ? 'missing-prerequisite' as const : undefined;
   const estimate = await estimateDeployFees(client, {
     chainId, account, unavailableReason, unavailableCode,
-    transactions: !unavailableReason && (usesBaseFeeBreakdown(chainId) || isTempoChainId(chainId)) ? [prepare()] : undefined,
+    transactions: !unavailableReason && estimatesFromCalldata ? [prepare()] : undefined,
   });
   deployFeeLines(estimate).forEach(info);
   return estimate;

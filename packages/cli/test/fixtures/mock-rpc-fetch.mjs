@@ -20,7 +20,7 @@ if (process.env.ABX_TEST_CONFIRM === '1') {
 function answer(req) {
   const {id, method, params} = req;
   let result;
-  if (method === 'eth_chainId') result = '0xaa36a7'; // sepolia
+  if (method === 'eth_chainId') result = process.env.ABX_TEST_RPC_CHAIN_ID ?? '0xaa36a7'; // sepolia by default
   else if (method === 'eth_getCode') {
     if (imageBytes && params[0] === chunk) result = '0x00' + imageBytes.slice(2);
     else if (manifest && params[0] === manifest) result = '0x0012';
