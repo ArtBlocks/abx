@@ -18,14 +18,14 @@ export function CopyAddress({ children }: { children: string }) {
         setCopied(true);
         setTimeout(() => setCopied(false), 1400);
       }}
-      className="not-prose inline-flex items-center gap-1.5 rounded-md border border-fd-border bg-fd-secondary px-2 py-0.5 font-mono text-[0.85em] text-fd-secondary-foreground transition-colors hover:bg-fd-accent"
+      className="copy-address not-prose"
       title="Copy address"
     >
       <span>{children}</span>
       {copied ? (
-        <Check size={12} className="shrink-0" style={{ color: 'var(--abx-ok)' }} />
+        <Check size={12} data-copied="" />
       ) : (
-        <Copy size={12} className="shrink-0 opacity-50" />
+        <Copy size={12} data-idle="" />
       )}
     </button>
   );

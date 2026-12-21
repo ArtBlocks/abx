@@ -1,24 +1,27 @@
 import type { Metadata } from 'next';
 import { GoogleAnalytics } from '@next/third-parties/google';
 import { RootProvider } from 'fumadocs-ui/provider/next';
-import { Manrope, Red_Hat_Mono } from 'next/font/google';
+import { Roboto_Mono } from 'next/font/google';
+import localFont from 'next/font/local';
 import { docsOrigin } from '@/lib/shared';
 import './global.css';
 
 const gaMeasurementId = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID?.trim();
 
-const manrope = Manrope({
-  subsets: ['latin'],
-  variable: '--font-manrope',
+const founders = localFont({
+  src: [
+    { path: './fonts/FoundersGrotesk-Regular.ttf', weight: '400', style: 'normal' },
+    { path: './fonts/FoundersGrotesk-Medium.ttf', weight: '500', style: 'normal' },
+  ],
+  variable: '--font-founders',
   display: 'swap',
-  weight: ['400', '500', '600'],
 });
 
-const redHatMono = Red_Hat_Mono({
+const robotoMono = Roboto_Mono({
   subsets: ['latin'],
-  variable: '--font-red-hat-mono',
+  weight: ['400', '500'],
+  variable: '--font-roboto-mono',
   display: 'swap',
-  weight: ['400', '500', '600'],
 });
 
 export const metadata: Metadata = {
@@ -39,7 +42,7 @@ export default function Layout({ children }: LayoutProps<'/'>) {
   return (
     <html
       lang="en"
-      className={`${manrope.variable} ${redHatMono.variable}`}
+      className={`${founders.variable} ${robotoMono.variable}`}
       suppressHydrationWarning
     >
       <body className="flex flex-col min-h-screen">
