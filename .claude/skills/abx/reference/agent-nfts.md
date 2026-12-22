@@ -29,6 +29,27 @@ Use this flow to bind an ERC-8004 agent identity to a minted ERC-721 through Ada
    original transaction hash on the same chain. Resolve the first transaction before preparing
    another registration.
 
+## Give a worker publish-only access
+
+When the creator wants a worker to publish to one ABX FS project while keeping ownership control,
+look for `agentNfts.publishOnly` in `abx capabilities --json`. The project must be held by the
+creator-controlled Safe. Read `abx help agent grant-publish`, `abx help agent publish-scoped`, and
+`abx help agent revoke-publish` before generating calls. Keep the NFT identity and project custody
+explicit. An ERC-8004 profile can link to a Safe-owned project.
+
+1. Confirm the Safe, chain, org, project ID, and separate worker address. Use a worker with no
+   other grants on the Safe or project. Use `abxfs info` to confirm the Safe owns the project.
+2. Export `agent grant-publish` as a Safe Transaction Builder batch. The Safe owners review and
+   execute it as a batch. The worker has a role limited to publishing roots to that project.
+3. Store the release via `abxfs upload` without `--name` or `--project-id`. The private worker signs
+   `agent publish-scoped --for <worker>` with the stored root. Verify the version and Safe publisher
+   with `abxfs info`. Name the org, project, and policy nonce in the worker’s configuration.
+4. Use `agent revoke-publish` to export the Safe batch that disables the module. A replacement grant
+   needs a new `--policy-nonce` shared with the worker. Review the old policy before transferring the
+   project or the NFT.
+
+See the [publish-only walkthrough](https://docs.abx.io/docs/using-abx/guides/agent-nfts#grant-publish-only-access-to-one-project).
+
 ## Check what the creator needs beyond identity
 
 Confirm the creator’s runtime, wallet, and ABX FS publishing authority separately. The profile can

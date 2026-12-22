@@ -19,6 +19,7 @@ export * from './clients.js';
 export * from './ops.js';
 export * from './agent-nft.js';
 export * from './agent-account.js';
+export * from './project-publishing-policy.js';
 export * from './execute.js';
 export * from './errors.js';
 export * from './deploy.js';

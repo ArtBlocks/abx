@@ -13,7 +13,7 @@ const REGISTRY_HASH = '0xda1d5b06e579f9e42e59b00fbc22939896ecb38dc8830d40de0a250
 const IMPLEMENTATION_HASH = '0xdf5eeb80b53e48dfd667fff5264976de4004fdd27eef4f6b954d182109f0f85b';
 export const AGENT_PUBLISHING_SALT = stringToHex('abxfs-agent-publisher-v1', {size: 32});
 const SIGNER_MAGIC = toFunctionSelector('isValidSigner(address,bytes)');
-const ROOT_KEY = 'abxfs.cid';
+export const ABXFS_ROOT_KEY = 'abxfs.cid';
 // Current and original ABX FS org factories authenticate the same project publishing ABI.
 const ORG_FACTORIES: readonly Address[] = [
   '0xb057b5b6641717EB85E9D8b3Ba23988E0A6d147A',
@@ -119,7 +119,7 @@ export function prepareAgentPublishingPermission(target: AgentPublishingAccount,
 
 export async function readAgentPublicationRoot(client: PublicClient, org: Address, tokenId: bigint): Promise<Hex | null> {
   const [value, valueIsHash, isSet] = await client.readContract({address: org, abi: projectAbi,
-    functionName: 'tokenParam', args: [tokenId, stringToHex(ROOT_KEY, {size: 32})]});
+    functionName: 'tokenParam', args: [tokenId, stringToHex(ABXFS_ROOT_KEY, {size: 32})]});
   if (isSet && valueIsHash) throw new Error('The project returned a hash instead of an ABX FS root.');
   return isSet ? value : null;
 }
@@ -140,19 +140,31 @@ export async function prepareAgentPublication(
   client: PublicClient, target: AgentPublishingAccount, org: Address, projectId: bigint, root: Hex,
 ): Promise<PreparedTx> {
   requireDeployedAccount(target);
-  if (!/^0x[0-9a-fA-F]{64}$/.test(root) || root === zeroHash) throw new Error('Use a nonzero 32-byte ABX FS root.');
-  await assertPublishingChain(client, target.chainId);
-  await findOrgFactory(client, org);
-  const owner = await client.readContract({address: org, abi: nftAbi, functionName: 'ownerOf', args: [projectId]});
-  if (!isAddressEqual(owner, target.account)) throw new Error('The ERC-6551 account must own this ABX FS project before it can publish.');
-  const publish = prepareConfigureTokenParam({contract: org, tokenId: projectId, key: ROOT_KEY,
-    value: root, display: root, chainId: target.chainId});
+  const publish = await prepareAbxfsRootWrite(client, {chainId: target.chainId, org, projectId, publisher: target.account, root});
   return {
     ...publish, op: 'agent-publish', to: target.account,
     data: encodeFunctionData({abi: accountAbi, functionName: 'execute', args: [org, 0n, publish.data, 0]}),
     summary: 'Publish the stored ABX FS root through the ERC-6551 account',
     fields: {...publish.fields, account: target.account},
   };
+}
+
+export async function assertAbxfsProjectOwner(client: PublicClient, args: {
+  chainId: number; org: Address; projectId: bigint; publisher: Address;
+}): Promise<void> {
+  await assertPublishingChain(client, args.chainId);
+  await findOrgFactory(client, args.org);
+  const owner = await client.readContract({address: args.org, abi: nftAbi, functionName: 'ownerOf', args: [args.projectId]});
+  if (!isAddressEqual(owner, args.publisher)) throw new Error('The publishing account must own this ABX FS project.');
+}
+
+export async function prepareAbxfsRootWrite(client: PublicClient, args: {
+  chainId: number; org: Address; projectId: bigint; publisher: Address; root: Hex;
+}): Promise<PreparedTx> {
+  if (!/^0x[0-9a-fA-F]{64}$/.test(args.root) || args.root === zeroHash) throw new Error('Use a nonzero 32-byte ABX FS root.');
+  await assertAbxfsProjectOwner(client, args);
+  return prepareConfigureTokenParam({contract: args.org, tokenId: args.projectId, key: ABXFS_ROOT_KEY,
+    value: args.root, display: args.root, chainId: args.chainId});
 }
 
 /** Recover the published version from its receipt even if another release has moved the project head. */

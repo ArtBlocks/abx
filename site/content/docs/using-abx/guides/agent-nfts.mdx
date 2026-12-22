@@ -134,3 +134,50 @@ If interaction is holder-only, authenticate sessions with [Sign-In with Ethereum
 and check current ERC-721 ownership on the server. Keep inference credentials and the publishing
 key in separate server-side environments. Let the public chat serve responses and have a private
 publisher decide which work becomes an ABX FS release.
+
+## Grant publish-only access to one project
+
+Use a creator-controlled Safe to hold the ABX FS project when a separate worker needs permission to
+publish releases. The Safe keeps its owners and signing threshold. The worker can change the selected
+project’s published root through a dedicated Zodiac role. Project transfers, other fields, other
+projects, spending the Safe’s ETH, and managing permissions remain outside that role.
+
+This flow uses canonical Safe 1.4.1 or Safe L2 1.4.1 accounts and the deployed Zodiac Roles 2.1.1
+mastercopy. ABX verifies their bytecode on the selected chain. Mint the project to the Safe or use a
+project it already holds. An ERC-8004 profile can link to that project. Its publication rights follow
+the Safe’s policy, so review the policy separately when the agent NFT changes hands.
+[Safe modules](https://docs.safe.global/advanced/smart-account-modules) · [Zodiac deployments](https://docs.zodiac.eco/developers/roles/deployments)
+
+1. Select the project’s chain in both CLIs. Use a distinct worker address with no other grants on the
+   Safe or project. Check the owner and the project link with `abxfs info --org <org> --project-id <id>`.
+2. Run `abx help agent grant-publish`, then export the batch.
+
+   ```bash
+   abx agent grant-publish "$SAFE" "$ORG" "$PROJECT_ID" "$WORKER" --json > grant.json
+   ```
+
+   Import the file into [Safe Transaction Builder](https://help.safe.global/articles/4180673514-transaction-builder)
+   for that Safe and chain. Review and execute the complete batch. It creates and enables a dedicated
+   module whose only role allows a zero-value call to `configureTokenParam` on the given org with the
+   project ID and `abxfs.cid` key fixed. The worker supplies the root. ABX FS still checks that the
+   root exists and satisfies the project’s publication rules.
+3. In the worker’s private environment, use its key for `abxfs upload ./release --json` without minting
+   or publishing a project. Pass the returned root to the scoped command. The worker’s signing lane
+   pays gas and the Safe appears as publisher in the ABX FS history.
+
+   ```bash
+   abx agent publish-scoped "$SAFE" "$ORG" "$PROJECT_ID" "$ROOT" --for "$WORKER" --send --dry-run --json
+   ```
+
+   For an approved release, run without `--dry-run`. An authorized unattended worker can use `--yes`
+   with its key supplied as `ABX_DEPLOYER_PK`. Verify the version with `abxfs info` and retrieve the
+   files at that version’s root with `abxfs read`.
+4. To revoke, export `abx agent revoke-publish "$SAFE" "$ORG" "$PROJECT_ID" "$WORKER" --json`
+   and execute that batch from the Safe. It disables the dedicated module. For a new grant to the
+   same worker and project after revocation, use a new `--policy-nonce` and give the worker the new
+   nonce. Use the same nonce for grant, publish, and revoke. The default is `0`.
+
+From a repository checkout with dependencies installed and `anvil`, `cast`, and `abxfs` on `PATH`, run
+`node scripts/e2e-agent-publish-only.mjs` to exercise the flow on a local Ethereum fork. The test
+creates the Safe and module through the existing factories, verifies a worker-signed release, checks
+the denied actions, and verifies that the Safe can still publish and transfer after revocation.

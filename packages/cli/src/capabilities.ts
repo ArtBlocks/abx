@@ -47,6 +47,13 @@ export const ABX_CAPABILITIES = {
       delegatePermission: 'full account execution and signing',
       sameChain: true,
     },
+    publishOnly: {
+      account: 'Safe 1.4.1',
+      policy: 'Zodiac Roles 2.1.1',
+      operations: ['grant-publish', 'revoke-publish', 'publish-scoped'],
+      scope: 'publish stored roots to one Safe-owned ABX FS project',
+      sameChain: true,
+    },
   },
   deploymentCommands: {
     deploy: {

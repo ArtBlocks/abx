@@ -8,7 +8,10 @@ import {
   prepareAgentPublication,
   prepareAgentPublishingPermission,
   prepareCreateAgentPublishingAccount,
+  prepareProjectPublishingGrant,
+  prepareProjectPublishingRevocation,
   prepareRegisterBoundAgent,
+  prepareScopedProjectPublication,
   prepareUpdateBoundAgent,
   readAgentNftTarget,
   readAgentPublicationFromTransaction,
@@ -26,6 +29,7 @@ import {isDryRun, positionalArgs, refuseStrayFlags, type Flags} from '../flags.j
 import {jsonSafe, withJson} from '../jsonout.js';
 import {info, ok} from '../output.js';
 import {gatedSend, laneFromFlags, previewSigner} from '../riskgate.js';
+import {safeTransactionBuilderBatch} from '../safe-batch.js';
 
 const PROFILE_INPUT = '(--profile <json-file> | --uri <public-uri>)';
 const SIGNING = '[--dry-run] [--for <holder-or-delegate>] [--sign | --embedded | --unsigned | --send] [--json]';
@@ -73,6 +77,19 @@ export const AGENT_HELP_TOPICS = {
   'agent publish': [
     'abx agent publish <collection> <token-id> <org> <project-id> <root> ' + SIGNING,
     '  Use the account to publish a stored ABX FS root. Name the agent key with --for.',
+  ].join('\n'),
+  'agent grant-publish': [
+    'abx agent grant-publish <safe> <org> <project-id> <worker> [--policy-nonce <n>] [--json]',
+    '  Print a Safe Transaction Builder batch that lets this key publish to the one Safe-owned ABX FS project.',
+  ].join('\n'),
+  'agent revoke-publish': [
+    'abx agent revoke-publish <safe> <org> <project-id> <worker> [--policy-nonce <n>] [--json]',
+    '  Print a Safe Transaction Builder batch that disables this dedicated publish-only module.',
+  ].join('\n'),
+  'agent publish-scoped': [
+    'abx agent publish-scoped <safe> <org> <project-id> <root> [--policy-nonce <n>] --for <worker>',
+    '  [--dry-run] [--send | --sign | --unsigned] [--json]',
+    '  Publish a stored ABX FS root as the worker with the Safe’s publish-only role.',
   ].join('\n'),
 };
 
@@ -201,7 +218,7 @@ async function sendAgentWrite(
     }
   }
   if (!isDryRun(flags)) {
-    // Quotes and unsigned exports should exercise the real holder/delegate checks in the Adapter.
+    // Quotes and unsigned exports should exercise the deployed authorization checks.
     await client.call({account: signer, to: prepared.to!, data: prepared.data});
   }
   return gatedSend(prepared, flags, {chainKey: CHAIN, expectedSigner: signer, onPlan});
@@ -214,6 +231,9 @@ export async function cmdAgent(rest: string[], flags: Flags): Promise<void> {
   refuseStrayFlags(flags, allowed, 'agent ' + sub);
   if (sub === 'account' || sub === 'grant' || sub === 'revoke' || sub === 'publish') {
     return cmdAgentPublishing(sub, args, flags);
+  }
+  if (sub === 'grant-publish' || sub === 'revoke-publish' || sub === 'publish-scoped') {
+    return cmdScopedProjectPublishing(sub, args, flags);
   }
   if (sub === 'profile') {
     if (args.length) throw new Error(AGENT_HELP);
@@ -275,6 +295,38 @@ export async function cmdAgent(rest: string[], flags: Flags): Promise<void> {
     }
     ok('Verified ERC-8004 agent #' + verified.agentId + ' · ' + scanUrl(verified.bindingHash));
     return jsonSafe({...context, ...verified, txHash: result.txHash, sent: true, verified: true, adapterScanUrl: scanUrl(verified.bindingHash)});
+  });
+}
+
+async function cmdScopedProjectPublishing(sub: 'grant-publish' | 'revoke-publish' | 'publish-scoped', args: string[], flags: Flags): Promise<void> {
+  if (args.length !== 4) throw new Error(AGENT_HELP_TOPICS[`agent ${sub}`]);
+  const publish = sub === 'publish-scoped';
+  const scope = {
+    chainId: chainId(), safe: address(args[0], 'Safe'), org: address(args[1], 'ABX FS org'),
+    projectId: decimal(args[2], 'ABX FS project ID'), worker: address(publish ? flags.for : args[3], publish ? '--for' : 'Worker address'),
+    policyNonce: flags['policy-nonce'] === undefined ? 0n : decimal(flags['policy-nonce'], '--policy-nonce'),
+  };
+  await assertChainId(CHAIN);
+  const client = makePublicClient({chainKey: CHAIN});
+
+  if (!publish) {
+    const grant = sub === 'grant-publish';
+    const {module, transactions} = await (grant ? prepareProjectPublishingGrant : prepareProjectPublishingRevocation)(client, scope);
+    if (!transactions.length) throw new Error('This publish-only module is already disabled or was never enabled.');
+    const batch = safeTransactionBuilderBatch({
+      chainId: scope.chainId, safe: scope.safe, transactions,
+      name: grant ? 'Grant ABX FS publish-only permission' : 'Revoke ABX FS publish-only permission',
+      description: `${scope.org} #${scope.projectId} · worker ${scope.worker} · policy nonce ${scope.policyNonce} · module ${module}`,
+    });
+    console.log(JSON.stringify(batch, null, 2));
+    return;
+  }
+
+  const root = hash(args[3], 'ABX FS root');
+  await withJson(flags, async (emit) => {
+    const prepared = await prepareScopedProjectPublication(client, scope, root);
+    const preview = {...scope, root, module: prepared.to};
+    return sendProjectPublication(prepared, preview, scope.safe, scope.worker, flags, client, emit);
   });
 }
 
@@ -348,17 +400,24 @@ async function cmdAgentPublishing(sub: 'account' | 'grant' | 'revoke' | 'publish
     }
     const prepared = await prepareAgentPublication(client, target, org, projectId, root);
     const preview = {...context, org, projectId, root, signer};
-    if (await readAgentPublicationRoot(client, org, projectId) === root.toLowerCase()) {
-      info('This root is already the project head.');
-      return jsonSafe({...preview, verified: true, sent: false, unchanged: true});
-    }
-    const result = await sendAgentWrite(prepared, signer, flags, client, (plan) => emit(jsonSafe({...preview, ...plan})));
-    if (!result) return isDryRun(flags) ? undefined : jsonSafe(preview);
-    emit(jsonSafe({...preview, verified: false, sent: true, txHash: result.txHash}));
-    const version = await readAgentPublicationFromTransaction(client, {
-      chainId: id, org, projectId, root, account: target.account, txHash: result.txHash,
-    });
-    ok(`Verified ABX FS project #${projectId} version ${version} · ${root}`);
-    return jsonSafe({...preview, version, verified: true, sent: true, txHash: result.txHash});
+    return sendProjectPublication(prepared, preview, target.account, signer, flags, client, emit);
   });
+}
+
+async function sendProjectPublication(
+  prepared: PreparedTx, preview: {chainId: number; org: Address; projectId: bigint; root: Hex} & Record<string, unknown>,
+  publisher: Address, signer: Address, flags: Flags, client: ReturnType<typeof makePublicClient>,
+  emit: (value: Record<string, unknown>) => void,
+) {
+  const {chainId, org, projectId, root} = preview;
+  if (await readAgentPublicationRoot(client, org, projectId) === root.toLowerCase()) {
+    info('This root is already the project head.');
+    return jsonSafe({...preview, verified: true, sent: false, unchanged: true});
+  }
+  const result = await sendAgentWrite(prepared, signer, flags, client, (plan) => emit(jsonSafe({...preview, ...plan})));
+  if (!result) return isDryRun(flags) ? undefined : jsonSafe(preview);
+  emit(jsonSafe({...preview, verified: false, sent: true, txHash: result.txHash}));
+  const version = await readAgentPublicationFromTransaction(client, {chainId, org, projectId, root, account: publisher, txHash: result.txHash});
+  ok(`Verified ABX FS project #${projectId} version ${version} · ${root}`);
+  return jsonSafe({...preview, version, verified: true, sent: true, txHash: result.txHash});
 }
