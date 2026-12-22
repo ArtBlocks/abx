@@ -9,7 +9,11 @@
  *  declared-type rule permits it for locator forms; bytes are never sniffed). Unknown → the
  *  honest floor, `application/octet-stream`. */
 export function contentTypeFromPath(path: string): string {
-  const ext = path.toLowerCase().slice(path.lastIndexOf('.') + 1);
+  // A URL's query and fragment are not part of the file name; a local path may contain `?` or `#`.
+  const name = /^[a-z][a-z0-9+.-]*:\/\//i.test(path) ? path.replace(/[?#][\s\S]*$/, '') : path;
+  const base = name.slice(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1);
+  const dot = base.lastIndexOf('.');
+  const ext = dot === -1 ? '' : base.slice(dot + 1).toLowerCase();
   const map: Record<string, string> = {
     png: 'image/png',
     jpg: 'image/jpeg',
