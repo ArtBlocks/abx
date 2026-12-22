@@ -9,8 +9,8 @@
   overflow: hidden;
   min-width: 0;
   max-width: 100%;
-  border: 1px solid var(--feature-divider);
-  border-radius: 2px;
+  border: 1px solid var(--window-edge);
+  border-radius: var(--radius-window);
   background: var(--page-background);
 }
 
@@ -37,13 +37,13 @@
 }
 
 .markLight {
-  color: #000;
-  background: #f7f5ee;
+  color: #141414;
+  background: #fff;
 }
 
 .markDark {
   color: #fff;
-  background: #030812;
+  background: #141414;
 }
 
 .badgePreview {
@@ -55,7 +55,7 @@
   background:
     linear-gradient(90deg, rgb(0 0 0 / 4%) 1px, transparent 1px),
     linear-gradient(rgb(0 0 0 / 4%) 1px, transparent 1px),
-    #e6e0d9;
+    #f4f4f3;
   background-size: 16px 16px;
 }
 
@@ -87,14 +87,14 @@
 }
 
 .assetBody h3 {
-  font-size: var(--text-md);
+  font-size: var(--text-xl);
 }
 
 .assetBody p {
   max-width: 32rem;
   margin-top: 0.25rem;
   color: var(--label-muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
 }
 
 .downloads {
@@ -105,17 +105,18 @@
 }
 
 .downloads a {
-  padding: 0.35rem 0.55rem;
-  border: 1px solid var(--feature-divider);
-  border-radius: 2px;
+  padding: 0.45rem 0.85rem;
+  border: 1px solid var(--rule-soft);
+  border-radius: var(--radius-control);
   color: var(--page-ink);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: 0.03em;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  letter-spacing: var(--tracking-ui);
   text-decoration: none;
 }
 
 .downloads a:hover {
+  border-color: var(--page-ink);
   background: var(--row-hover);
 }
 

@@ -3,64 +3,77 @@
 @import 'fumadocs-ui/css/preset.css';
 
 :root {
-  /* Fonts */
-  --font-sans: var(--font-manrope), Arial, Helvetica, sans-serif;
-  --font-mono: var(--font-red-hat-mono), ui-monospace, SFMono-Regular, monospace;
+  /* Founders Grotesk for the page. Roboto Mono only in code snippets. */
+  --font-sans: var(--font-founders), Arial, Helvetica, sans-serif;
+  --font-mono: var(--font-roboto-mono), ui-monospace, SFMono-Regular, monospace;
 
-  /* Weights — nothing goes to bold */
+  /* Medium is the heaviest weight. */
   --weight-regular: 400;
   --weight-medium: 500;
-  --weight-semibold: 600;
 
-  /* Type scale */
+  /* Type scale. Keep Tailwind's text-lg / text-xl intact so Fumadocs chrome stays on-scale. */
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-base: 1rem;
   --text-md: 1.125rem;
-  --text-lg: 1.5rem;
-  --text-xl: 2rem;
-  --text-display: clamp(2.25rem, 4.4vw, 3.5rem);
-  --label-size: var(--text-sm);
+  --text-lg: 1.125rem;
+  --text-lede: 1.75rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-h2: 1.75rem;
+  --text-title: 2.25rem;
+  --text-display: clamp(2.5rem, 5vw, 4rem);
+  --text-body: 1.125rem;
+  --text-nav: 1.125rem;
+  --label-size: var(--text-xs);
 
-  --tracking-display: -0.02em;
+  --tracking-display: -0.03em;
+  --tracking-title: -0.02em;
+  --tracking-ui: 0;
   --tracking-heading: -0.01em;
   --tracking-large: 0;
-  --tracking-body: 0.01em;
+  --tracking-body: 0;
   --tracking-caps: 0.06em;
-  --tracking-eyebrow: 0.12em;
-  --label-tracking: var(--tracking-eyebrow);
+  --tracking-eyebrow: 0.08em;
+  --label-tracking: var(--tracking-caps);
 
   --leading-display: 1.1;
+  --leading-title: 1.15;
   --leading-heading: 1.2;
-  --leading-large: 1.3;
-  --leading-body: 1.5;
+  --leading-large: 1.4;
+  --leading-body: 1.55;
 
   /* Colors — light */
-  --page-background: #f7f5ee;
-  --page-ink: #000;
+  --page-background: #fff;
+  --page-ink: #141414;
   --body-copy: #2e2a25;
   --label-muted: #636363;
-  --rust: #974020;
-  --rust-bright: oklch(0.72 0.15 45);
+  --label-muted-inverse: #a4a4a4;
   --feature-rule: rgb(0 0 0 / 16%);
   --feature-divider: rgb(0 0 0 / 28%);
   --row-hover: rgb(0 0 0 / 4%);
-  --built-mono: #5b4425;
-  --built-frost: rgb(20 14 8 / 38%);
+  --surface-tint: #f4f4f3;
+  --ink-half: rgb(20 20 20 / 50%);
+  --ink-soft: rgb(20 20 20 / 75%);
+  --rule-soft: rgb(20 20 20 / 30%);
+  --window-edge: rgb(20 20 20 / 25%);
+  --control-fill: rgb(20 20 20 / 8%);
   --field-hint: rgb(255 255 255 / 62%);
 
-  /* Terminal / prompt surfaces — a warm tan step darker than the page */
-  --terminal-fill: color-mix(in srgb, var(--page-background) 88%, var(--built-mono));
-  --terminal-border: var(--feature-divider);
-  --terminal-radius: 2px;
+  /* Drawn windows and code sit on the page with a quiet edge. */
+  --terminal-fill: var(--surface-tint);
+  --terminal-border: var(--window-edge);
+  --terminal-radius: 0.5rem;
+  --radius-control: 999px;
+  --radius-window: 0.5rem;
 
-  /* Home hero — a flat warm surface, one step darker than the page */
-  --hero-fill: #e6e0d9;
-  --hero-outline: rgb(0 0 0 / 58%);
+  /* Home hero sits on the page ground. */
+  --hero-fill: var(--page-background);
+  --hero-outline: var(--rule-soft);
   --hero-outline-fill: transparent;
-  --hero-card-border: #a2a2a2;
+  --hero-card-border: var(--window-edge);
   --hero-action-fill: var(--page-ink);
-  --hero-action-ink: #fff;
+  --hero-action-ink: var(--page-background);
 
   /* Spacing / layout */
   --space-1: 0.25rem;
@@ -70,64 +83,74 @@
   --icon-size: 1rem;
   --hairline: 1px;
 
-  /* Motion */
-  --theme-fade: 520ms;
-  --theme-ease: cubic-bezier(0.455, 0.03, 0.515, 0.955);
-
   /* Fumadocs bridge */
   --color-fd-background: var(--page-background);
   --color-fd-foreground: var(--page-ink);
-  --color-fd-card: color-mix(in srgb, var(--page-background) 92%, var(--page-ink));
-  --color-fd-muted: color-mix(in srgb, var(--page-background) 88%, var(--page-ink));
+  --color-fd-card: var(--surface-tint);
+  --color-fd-muted: var(--surface-tint);
   --color-fd-muted-foreground: var(--label-muted);
   --color-fd-border: var(--feature-divider);
-  --color-fd-primary: var(--rust);
-  --color-fd-primary-foreground: #ffffff;
+  --color-fd-primary: var(--page-ink);
+  --color-fd-primary-foreground: var(--page-background);
   --color-fd-ring: var(--page-ink);
   --color-fd-accent: var(--row-hover);
   --color-fd-accent-foreground: var(--page-ink);
-  --color-fd-secondary: color-mix(in srgb, var(--page-background) 90%, var(--page-ink));
+  --color-fd-secondary: var(--surface-tint);
   --color-fd-secondary-foreground: var(--body-copy);
+  --color-fd-popover: var(--page-background);
+  --color-fd-popover-foreground: var(--page-ink);
 
   /* Legacy aliases used by a few older rules */
-  --abx-rust: var(--rust);
   --abx-ink: var(--page-ink);
   --abx-paper: var(--page-background);
 }
 
 .dark {
-  --page-background: #030812;
+  --page-background: #141414;
   --page-ink: #fff;
   --body-copy: #fff;
   --label-muted: #a4a4a4;
+  --label-muted-inverse: #636363;
   --feature-rule: rgb(180 180 180 / 68%);
   --feature-divider: rgb(180 180 180 / 68%);
   --row-hover: rgb(255 255 255 / 6%);
-  --built-mono: #c9a77c;
-  --built-frost: rgb(3 8 18 / 42%);
-  --terminal-fill: color-mix(in srgb, var(--page-background) 86%, var(--page-ink));
+  --surface-tint: #1c1c1c;
+  --ink-half: rgb(255 255 255 / 50%);
+  --ink-soft: rgb(255 255 255 / 75%);
+  --rule-soft: rgb(255 255 255 / 30%);
+  --window-edge: rgb(255 255 255 / 25%);
+  --control-fill: rgb(255 255 255 / 14%);
+  --terminal-fill: var(--surface-tint);
 
-  --hero-fill: #09101f;
-  --hero-outline: rgb(255 255 255 / 58%);
-  --hero-outline-fill: rgb(255 255 255 / 6%);
-  --hero-card-border: rgb(255 255 255 / 41%);
-  --hero-action-fill: #f7f5ee;
-  --hero-action-ink: #000;
+  --hero-fill: var(--page-background);
+  --hero-outline: var(--rule-soft);
+  --hero-outline-fill: transparent;
+  --hero-card-border: var(--window-edge);
+  --hero-action-fill: var(--page-ink);
+  --hero-action-ink: var(--page-background);
 
-  --color-fd-primary: var(--rust-bright);
-  --color-fd-primary-foreground: #030812;
+  --color-fd-primary: var(--page-ink);
+  --color-fd-primary-foreground: var(--page-background);
   --color-fd-ring: var(--page-ink);
   --color-fd-accent-foreground: var(--page-ink);
   --color-fd-secondary-foreground: var(--body-copy);
-  --abx-rust: var(--rust-bright);
+  --color-fd-popover: var(--page-background);
+  --color-fd-popover-foreground: var(--page-ink);
 }
 
 @theme inline {
-  --font-sans: var(--font-manrope), Arial, Helvetica, sans-serif;
-  --font-mono: var(--font-red-hat-mono), ui-monospace, SFMono-Regular, monospace;
+  --font-sans: var(--font-founders), Arial, Helvetica, sans-serif;
+  --font-mono: var(--font-roboto-mono), ui-monospace, SFMono-Regular, monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
 }
 
 html {
+  min-width: 320px;
   scrollbar-gutter: stable;
   background: var(--page-background);
   color: var(--page-ink);
@@ -135,9 +158,6 @@ html {
   font-weight: var(--weight-regular);
   letter-spacing: var(--tracking-body);
   line-height: var(--leading-body);
-  transition:
-    background-color var(--theme-fade) var(--theme-ease),
-    color var(--theme-fade) var(--theme-ease);
 }
 
 body {
@@ -145,6 +165,9 @@ body {
   color: var(--body-copy);
   font-family: var(--font-sans);
   font-weight: var(--weight-regular);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 h1,
@@ -153,35 +176,92 @@ h3,
 h4 {
   color: var(--page-ink);
   font-family: var(--font-sans);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
   letter-spacing: var(--tracking-heading);
   line-height: var(--leading-heading);
+  text-wrap: balance;
 }
 
 h1 {
-  font-size: var(--text-display);
-  letter-spacing: var(--tracking-display);
-  line-height: var(--leading-display);
+  font-size: var(--text-title);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-title);
+  line-height: var(--leading-title);
+}
+
+article h1 + p {
+  font-size: var(--text-xl);
+  line-height: var(--leading-large);
+  text-wrap: pretty;
+}
+
+:where(p, li, dd, figcaption) {
+  text-wrap: pretty;
 }
 
 code,
-pre,
-kbd {
+pre {
   font-family: var(--font-mono);
 }
 
+kbd {
+  font-family: var(--font-sans);
+}
+
+b,
+strong,
+th,
+.font-semibold,
+.font-bold {
+  font-weight: var(--weight-medium);
+}
+
 :focus-visible {
-  outline: 1px solid var(--page-ink);
+  outline: 1px solid currentColor;
   outline-offset: 4px;
 }
 
-#nd-sidebar {
+#nd-sidebar,
+#nd-sidebar-mobile {
   background-color: var(--page-background);
+  font-size: var(--text-nav);
+}
+
+#nd-sidebar a,
+#nd-sidebar button,
+#nd-sidebar [data-search],
+#nd-sidebar-mobile a,
+#nd-sidebar-mobile button {
+  font-size: var(--text-nav);
+  line-height: 1.4;
+}
+
+@media (min-width: 768px) {
+  #nd-docs-layout {
+    --fd-sidebar-width: 18rem;
+  }
+}
+
+#nd-sidebar kbd,
+#nd-subnav kbd {
+  font-size: var(--text-xs);
+  line-height: 1.2;
 }
 
 html > body[data-scroll-locked] {
   margin-right: 0px !important;
   --removed-body-scroll-bar-size: 0px !important;
+}
+
+/* Pills: everything you press. */
+.prompt-card button,
+.copy-address,
+#nd-sidebar button,
+#nd-toc button,
+article button,
+[role='dialog'] button,
+[data-search] {
+  border-radius: var(--radius-control);
 }
 
 .prompt-card {
@@ -190,7 +270,7 @@ html > body[data-scroll-locked] {
   margin-top: 0;
   padding: 1.5rem;
   border: var(--hairline) solid var(--terminal-border);
-  border-radius: var(--terminal-radius);
+  border-radius: var(--radius-window);
   background: var(--terminal-fill);
   box-shadow: none;
 }
@@ -198,7 +278,7 @@ html > body[data-scroll-locked] {
 .prompt-card-label {
   margin-bottom: var(--space-2);
   color: var(--label-muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: var(--label-size);
   font-weight: var(--weight-medium);
   letter-spacing: var(--label-tracking);
@@ -211,7 +291,7 @@ html > body[data-scroll-locked] {
   font-family: var(--font-sans);
   font-size: var(--text-base);
   font-weight: var(--weight-regular);
-  letter-spacing: var(--tracking-caps);
+  letter-spacing: var(--tracking-ui);
   line-height: 1.5;
 }
 
@@ -222,25 +302,33 @@ html > body[data-scroll-locked] {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border: var(--hairline) solid var(--terminal-border);
-  border-radius: var(--terminal-radius);
+  min-height: 2.25rem;
+  padding: 0.375rem 0.875rem;
+  border: var(--hairline) solid var(--rule-soft);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--label-muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: var(--label-size);
   font-weight: var(--weight-medium);
-  letter-spacing: var(--label-tracking);
+  letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
+  cursor: pointer;
   transition:
     color 150ms ease-out,
     border-color 150ms ease-out,
-    background 150ms ease-out;
+    background 150ms ease-out,
+    scale 150ms ease-out;
 }
 
 .prompt-card button:hover {
+  border-color: var(--page-ink);
   background: var(--row-hover);
   color: var(--page-ink);
+}
+
+.prompt-card button:active {
+  scale: 0.97;
 }
 
 .prompt-card button svg {
@@ -257,7 +345,7 @@ html > body[data-scroll-locked] {
   flex-direction: column;
   gap: 1rem;
   border: var(--hairline) solid var(--hero-card-border);
-  border-radius: 4px;
+  border-radius: var(--radius-window);
   background: transparent;
   box-shadow: none;
 }
@@ -273,46 +361,19 @@ html > body[data-scroll-locked] {
 .prompt-card--hero .prompt-card-label {
   margin-bottom: 0;
   font-size: var(--text-base);
-  letter-spacing: 0.03em;
+  letter-spacing: var(--tracking-ui);
 }
 
 .prompt-card--hero p {
-  letter-spacing: 0.03em;
+  letter-spacing: var(--tracking-ui);
   line-height: 1.5;
 }
 
 .prompt-card--hero button {
   position: static;
   flex-shrink: 0;
-  font-size: var(--text-base);
-  letter-spacing: 0.03em;
-  border-radius: 2px;
-}
-
-/* Fumadocs command / code blocks on docs pages */
-figure.shiki {
-  border-radius: var(--terminal-radius) !important;
-  border-color: var(--terminal-border) !important;
-  background: var(--terminal-fill) !important;
-  box-shadow: none !important;
-  color: var(--page-ink);
-}
-
-figure.shiki > div:first-child {
-  border-color: var(--terminal-border);
-}
-
-figure.shiki figcaption {
-  color: var(--label-muted);
-}
-
-/* Inline code in prose — match the terminal surface */
-.prose :not(pre) > code {
-  border-radius: var(--terminal-radius);
-  border: var(--hairline) solid var(--terminal-border);
-  background: var(--terminal-fill);
-  color: var(--page-ink);
-  box-shadow: none;
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-caps);
 }
 
 .prompt-card--hero .prompt-card-label,
@@ -327,7 +388,7 @@ figure.shiki figcaption {
 }
 
 .prompt-card--hero button {
-  border-color: color-mix(in srgb, var(--page-ink) 50%, transparent);
+  border-color: var(--rule-soft);
 }
 
 .prompt-card--hero button:hover {
@@ -336,16 +397,222 @@ figure.shiki figcaption {
   opacity: 1;
 }
 
-@media (max-width: 1000px) {
-  :root {
-    --text-lg: 1.25rem;
-    --text-xl: 1.75rem;
+.copy-address {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.2rem 0.7rem;
+  border: var(--hairline) solid var(--rule-soft);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--page-ink);
+  font-family: var(--font-mono);
+  font-size: var(--text-base);
+  letter-spacing: var(--tracking-ui);
+  cursor: pointer;
+  transition:
+    border-color 150ms ease-out,
+    background 150ms ease-out,
+    scale 150ms ease-out;
+}
+
+.copy-address:hover {
+  border-color: var(--page-ink);
+  background: var(--row-hover);
+}
+
+.copy-address:active {
+  scale: 0.97;
+}
+
+.copy-address svg {
+  flex-shrink: 0;
+}
+
+.copy-address svg[data-copied] {
+  color: var(--page-ink);
+}
+
+.copy-address svg[data-idle] {
+  opacity: 0.5;
+}
+
+/* Fumadocs command / code blocks on docs pages */
+figure.shiki {
+  border-radius: var(--radius-window) !important;
+  border-color: var(--terminal-border) !important;
+  background: var(--terminal-fill) !important;
+  box-shadow: none !important;
+  color: var(--page-ink);
+}
+
+figure.shiki > div:first-child {
+  border-color: var(--terminal-border);
+}
+
+figure.shiki figcaption {
+  color: var(--label-muted);
+}
+
+article .prose {
+  font-size: var(--text-body);
+  line-height: var(--leading-body);
+}
+
+article .prose h2 {
+  font-size: var(--text-h2);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-heading);
+  line-height: var(--leading-heading);
+}
+
+article .prose h3 {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-heading);
+  line-height: var(--leading-large);
+}
+
+article .prose h4,
+article .prose dt {
+  font-size: var(--text-body);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-body);
+}
+
+article .prose table,
+article .prose th {
+  background: transparent;
+}
+
+article .prose table {
+  font-size: var(--text-base);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
+/* Roboto Mono's x-height is ~1.2× Founders Grotesk's; 0.83em matches the surrounding text. */
+article .prose :not(pre) > code {
+  font-size: 0.83em;
+}
+
+article .prose pre {
+  font-size: calc(var(--text-body) * 0.83);
+  line-height: 1.6;
+}
+
+article .prose pre code {
+  font-size: inherit;
+}
+
+article .prose kbd {
+  font-size: var(--text-xs);
+}
+
+/* Inline code in prose — match the terminal surface */
+article .prose :not(pre) > code {
+  border-radius: 0.25rem;
+  border: var(--hairline) solid var(--terminal-border);
+  background: var(--terminal-fill);
+  color: var(--page-ink);
+  box-shadow: none;
+}
+
+#nd-toc,
+#nd-toc a,
+#nd-toc h3 {
+  font-size: var(--text-base);
+  letter-spacing: 0;
+  line-height: 1.4;
+}
+
+article div.flex.items-center.gap-1\.5,
+article a.rounded-lg.border {
+  font-size: var(--text-base);
+}
+
+#nd-toc h3 {
+  font-weight: var(--weight-medium);
+}
+
+[role='dialog'] input {
+  font-size: var(--text-base);
+  line-height: 1.4;
+}
+
+/* Docs chrome: search, copy markdown, view options, pager cards. */
+#nd-sidebar [data-search],
+#nd-subnav [data-search] {
+  border-radius: var(--radius-control) !important;
+  border-color: var(--rule-soft) !important;
+  background: transparent !important;
+}
+
+#nd-sidebar button[aria-label='Toggle Theme'],
+#nd-sidebar button[aria-label='Toggle Theme'] ~ button,
+#nd-sidebar [aria-label='Toggle Theme'] {
+  border-radius: var(--radius-control);
+}
+
+#nd-sidebar :has(> button[aria-label='Toggle Theme']) {
+  border-radius: var(--radius-control);
+  border-color: var(--rule-soft);
+}
+
+[role='dialog'] {
+  border-radius: var(--radius-window) !important;
+  border-color: var(--window-edge) !important;
+  background: var(--page-background) !important;
+  box-shadow: none !important;
+}
+
+article .flex.flex-row.gap-2 button,
+article .flex.flex-row.gap-2 a {
+  border-radius: var(--radius-control) !important;
+  border-color: var(--rule-soft);
+  background: transparent;
+  color: var(--page-ink);
+  font-size: var(--text-base);
+  font-weight: var(--weight-regular);
+  line-height: 1.25;
+  padding: 0.45rem 0.85rem;
+  transition:
+    border-color 150ms ease-out,
+    color 150ms ease-out,
+    background 150ms ease-out,
+    scale 150ms ease-out;
+}
+
+article .flex.flex-row.gap-2 button:active,
+article .flex.flex-row.gap-2 a:active {
+  scale: 0.97;
+}
+
+article .flex.flex-row.gap-2 button svg,
+article .flex.flex-row.gap-2 a svg {
+  width: 1rem;
+  height: 1rem;
+  color: inherit;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  article .flex.flex-row.gap-2 button:hover,
+  article .flex.flex-row.gap-2 a:hover {
+    border-color: var(--page-ink);
+    background: transparent;
+    color: var(--page-ink);
   }
+}
+
+article .flex.flex-row.gap-2 button[data-popup-open] {
+  border-color: var(--page-ink);
+  background: transparent;
+  color: var(--page-ink);
 }
 
 @media (max-width: 760px) {
   :root {
-    --text-md: 1rem;
+    --text-lede: 1.25rem;
     --text-display: clamp(2rem, 8vw, 2.75rem);
     --nav-gap: clamp(1.5rem, 7vw, 2.5rem);
   }
@@ -386,5 +653,12 @@ figure.shiki figcaption {
   *::after {
     transition: none !important;
     animation: none !important;
+  }
+
+  .prompt-card button:active,
+  .copy-address:active,
+  article .flex.flex-row.gap-2 button:active,
+  article .flex.flex-row.gap-2 a:active {
+    scale: none;
   }
 }
