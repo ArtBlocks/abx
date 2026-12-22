@@ -25,11 +25,14 @@ if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || end
   throw new Error('Set ABX_CHAT_MODEL_URL to an HTTP(S) model endpoint without embedded credentials.');
 }
 const model = process.env.ABX_CHAT_MODEL ?? 'smollm2:135m';
-const apiKey = process.env.ABX_CHAT_MODEL_API_KEY;
+// The optional key authenticates this server to the model provider.
+const modelApiKey = process.env.ABX_CHAT_MODEL_API_KEY;
 const port = Number(process.env.ABX_CHAT_PORT ?? 3000);
 const messageLimit = 2000;
 const bodyLimit = 24_000;
-let pending = 0;
+// Every NFT route shares these concurrent request slots. Apply per-client rate limits at the proxy.
+const maxConcurrentModelRequests = 4;
+let inFlightModelRequests = 0;
 
 const htmlEntities = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'};
 const escapeHtml = (text) => text.replace(/[&<>"']/g, (character) => htmlEntities[character]);
@@ -74,7 +77,7 @@ async function complete(agent, message) {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      ...(apiKey ? {authorization: 'Bearer ' + apiKey} : {}),
+      ...(modelApiKey ? {authorization: 'Bearer ' + modelApiKey} : {}),
     },
     redirect: 'error',
     signal: AbortSignal.timeout(60_000),
@@ -93,6 +96,7 @@ async function complete(agent, message) {
   return reply;
 }
 
+// Anyone who can reach this listener can chat. Put any visitor authentication at the proxy.
 const server = createServer({requestTimeout: 15_000}, async (request, response) => {
   try {
     const path = new URL(request.url, 'http://localhost').pathname.toLowerCase();
@@ -107,6 +111,7 @@ const server = createServer({requestTimeout: 15_000}, async (request, response) 
       response.setHeader('allow', 'GET, POST');
       return chatPage(response, agent, 405, '', 'Use GET or POST.');
     }
+    // Block cross-site browser form submissions. Direct clients can still submit messages.
     if (request.headers['sec-fetch-site'] === 'cross-site') {
       return chatPage(response, agent, 403, '', 'Open the chat page to send a message.');
     }
@@ -128,15 +133,17 @@ const server = createServer({requestTimeout: 15_000}, async (request, response) 
     if (!message || message.length > messageLimit) {
       return chatPage(response, agent, 400, '', 'Enter a message of up to 2,000 characters.');
     }
-    if (pending >= 4) return chatPage(response, agent, 503, message, 'The chat service is busy. Try again shortly.');
+    if (inFlightModelRequests >= maxConcurrentModelRequests) {
+      return chatPage(response, agent, 503, message, 'The chat service is busy. Try again shortly.');
+    }
 
-    pending++;
+    inFlightModelRequests++;
     try {
       chatPage(response, agent, 200, message, await complete(agent, message));
     } catch {
       chatPage(response, agent, 502, message, 'Check that the model server is running and the model is available.');
     } finally {
-      pending--;
+      inFlightModelRequests--;
     }
   } catch {
     if (!response.headersSent) page(response, 400, 'Invalid request', '');

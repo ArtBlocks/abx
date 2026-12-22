@@ -44,8 +44,8 @@ Copy `examples/agent-chat` from `abx skill path` to the creator's project. Follo
 Configure each NFT's chain ID, collection, token ID, and persona in `agents.json`. Run
 `node server.mjs agents.json` against Ollama or another OpenAI-compatible inference server.
 Test both routes locally, then use each live HTTPS chat page as its profile's `--web` URL.
-For an existing identity, keep its ID and other profile fields. Verify the bound URI and visit
-its `web` URL. The chat process needs model access only. Keep publishing keys with the worker.
+Keep the ID and other profile fields when updating. Verify the bound URI and visit its `web` URL.
+Anyone who can reach chat can use it. Set access and rate limits at the proxy before sharing it.
 
 ## Choose who owns the ABX FS project
 

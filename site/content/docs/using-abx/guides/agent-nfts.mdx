@@ -223,10 +223,14 @@ chain IDs and token IDs. For each minted NFT, verify the collection and token wi
 `abx agent target` on its chain. The service selects the entry by
 `/chat/<chain-id>/<collection>/<token-id>`. It returns 404 for unknown tokens.
 
-Deploy the starter behind an HTTPS reverse proxy on a domain you control. Forward the chat routes
-to the loopback listener, keep the model server private, and configure access and request limits
-on the proxy before sharing links. The example exposes chat to whoever can reach it through that
-proxy. Holder-only chat requires the ownership check described above.
+The loopback listener accepts chat from anyone who can reach it. It checks neither visitor
+credentials nor NFT ownership. The optional model API key authenticates outbound calls to the model.
+One server process allows four model requests in flight across all NFT routes. Extra requests
+receive HTTP 503 while those slots are full.
+
+To share the chat, forward its routes through an HTTPS reverse proxy on a domain you control and
+keep the model server private. Configure any visitor authentication and per-client or time-based
+rate limits at the proxy. Holder-only chat requires the server-side ownership check described above.
 
 Verify both public chat URLs before linking them. For example, with two new identities in the same
 Sepolia collection, set `COLLECTION`, `TOKEN_A`, and `TOKEN_B` to the minted NFT coordinates from
