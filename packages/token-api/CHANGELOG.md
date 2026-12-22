@@ -1,5 +1,15 @@
 # @artblocks/abx-token-api
 
+## 0.3.15
+
+### Patch Changes
+
+- Updated dependencies [9d43fee]
+- Updated dependencies [b6473e6]
+  - @artblocks/abx-sdk@0.17.0
+  - @artblocks/abx-indexer@0.2.14
+  - @artblocks/abx-storage@0.1.26
+
 ## 0.3.14
 
 ### Patch Changes

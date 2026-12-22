@@ -1,5 +1,13 @@
 # @artblocks/abx-creator-wallet
 
+## 0.4.4
+
+### Patch Changes
+
+- Updated dependencies [9d43fee]
+- Updated dependencies [b6473e6]
+  - @artblocks/abx-sdk@0.17.0
+
 ## 0.4.3
 
 ### Patch Changes

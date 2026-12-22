@@ -1,5 +1,29 @@
 # @artblocks/abx-cli
 
+## 0.20.0
+
+### Minor Changes
+
+- b6473e6: Create a dedicated ERC-6551 account for a minted ERC-721 and use it to publish stored roots to an ABX FS project it owns. The CLI can inspect, explicitly grant, or revoke a separate agent key's full execution and signing permission on that account.
+
+### Patch Changes
+
+- 9d43fee: Drop-in for CLI and SDK consumers.
+
+  Update the npm descriptions and search keywords to surface digital editions, static hosting,
+  record timestamping, and programmable wallet-owned objects.
+
+- 0479c6c: Teach the bundled skill how to bind an ERC-8004 identity to an existing NFT and publish to ABX FS with the agent's own key. Support a project owned directly by the agent’s wallet and a token-bound project that follows its NFT.
+- 3c1a448: Update the bundled skill for Monad sponsorship eligibility and shared mainnet and testnet budgets.
+- 8f57201: Document sponsored code NFT deployments and other standard sponsored operations on Monad in the bundled skill.
+- Updated dependencies [9d43fee]
+- Updated dependencies [b6473e6]
+  - @artblocks/abx-sdk@0.17.0
+  - @artblocks/abx-creator-wallet@0.4.4
+  - @artblocks/abx-indexer@0.2.14
+  - @artblocks/abx-storage@0.1.26
+  - @artblocks/abx-token-api@0.3.15
+
 ## 0.19.0
 
 ### Minor Changes

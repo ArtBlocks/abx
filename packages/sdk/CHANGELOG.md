@@ -1,5 +1,18 @@
 # @artblocks/abx-sdk
 
+## 0.17.0
+
+### Minor Changes
+
+- b6473e6: Create a dedicated ERC-6551 account for a minted ERC-721 and use it to publish stored roots to an ABX FS project it owns. The CLI can inspect, explicitly grant, or revoke a separate agent key's full execution and signing permission on that account.
+
+### Patch Changes
+
+- 9d43fee: Drop-in for CLI and SDK consumers.
+
+  Update the npm descriptions and search keywords to surface digital editions, static hosting,
+  record timestamping, and programmable wallet-owned objects.
+
 ## 0.16.0
 
 ### Minor Changes
