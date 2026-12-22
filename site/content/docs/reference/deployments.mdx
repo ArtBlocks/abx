@@ -17,8 +17,8 @@ ABX is adding EVM networks. This table is the central human-readable list.
 | Arbitrum | `42161` | Production | Supported | Deployed | Available |
 | Tempo Moderato | `42431` | Testnet | Experimental | Deployed | No |
 | Tempo | `4217` | Production | Beta | Deployed | No |
-| Monad Testnet | `10143` | Testnet | Experimental | Deployed | Available for 1/1 deployments |
-| Monad | `143` | Production | Beta | Deployed | Available for 1/1 deployments |
+| Monad Testnet | `10143` | Testnet | Experimental | Deployed | Available |
+| Monad | `143` | Production | Beta | Deployed | Available |
 
 Sponsorship is available to eligible accounts and may be limited or paused. Check the live service
 descriptor and your account capabilities before relying on sponsored gas in the `--embedded` lane. Wallet self-payment is a separate live
@@ -59,8 +59,9 @@ The canonical contracts and factory-created implementations have
 [exact-match source verification](https://repo.sourcify.dev/143/0x2ff8828a9150401225bB217CAA8b9b5e666a1c97).
 See [Monad gas pricing](https://docs.monad.xyz/developer-essentials/differences).
 
-Verified creators can sponsor eligible zero-value 1/1 deployments from an active ABX embedded
-wallet. Monad Mainnet shares the wallet's rolling 24-hour budget with Base and Arbitrum.
+Verified creators with an active ABX embedded wallet can sponsor the same zero-value operations
+on Monad as on Base and Arbitrum, including code NFT deployments and their setup transactions.
+Monad Mainnet shares the wallet's rolling 24-hour budget with Base and Arbitrum.
 Monad Testnet shares the separate testnet budget with Base Sepolia and Arbitrum Sepolia.
 Check your live account eligibility and use `--embedded --require-sponsorship` to require sponsored
 gas for the entire deployment. Use `abx auth operation <operation-id>` to check an existing
