@@ -25,7 +25,7 @@ contract DeployPredictionsTest is Test {
 
     uint256[8] internal CHAINS = [uint256(11155111), 84532, 46630, 421614, 8453, 4663, 1, 42161];
     /// @dev Shipped chains that started at the current generator generation, so they have no prior one.
-    uint256[3] internal CURRENT_GENERATION_CHAINS = [uint256(42431), 4217, 10143];
+    uint256[4] internal CURRENT_GENERATION_CHAINS = [uint256(42431), 4217, 10143, 143];
 
     string internal manifest;
     bool internal haveManifest;

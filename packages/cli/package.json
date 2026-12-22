@@ -1,8 +1,8 @@
 {
   "name": "@artblocks/abx-cli",
-  "version": "0.18.0",
+  "version": "0.20.0",
   "license": "MIT",
-  "description": "Command-line interface for deploying, operating, indexing, and serving ABX projects.",
+  "description": "ABX CLI and bundled agent skill. ABX is an open protocol and toolkit for programmable digital objects on the blockchain, including digital editions, static sites, and timestamped records.",
   "type": "module",
   "main": "./src/main.ts",
   "exports": {
@@ -32,7 +32,15 @@
     "erc721",
     "ethereum",
     "art-blocks",
-    "self-host"
+    "self-host",
+    "ai-agent",
+    "agent-skill",
+    "claude-code",
+    "codex",
+    "cursor",
+    "base",
+    "erc1155",
+    "onchain"
   ],
   "publishConfig": {
     "access": "public",

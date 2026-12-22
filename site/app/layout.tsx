@@ -3,6 +3,7 @@ import { GoogleAnalytics } from '@next/third-parties/google';
 import { RootProvider } from 'fumadocs-ui/provider/next';
 import { Roboto_Mono } from 'next/font/google';
 import localFont from 'next/font/local';
+import { ABX_DESCRIPTION } from '@/lib/about';
 import { docsOrigin } from '@/lib/shared';
 import './global.css';
 
@@ -30,8 +31,7 @@ export const metadata: Metadata = {
     default: 'ABX Docs | Start building',
     template: '%s | ABX Docs',
   },
-  description:
-    'Guides and reference for ABX, the open-source, agent-first protocol and toolkit for programmable, durable digital objects on the blockchain. Launch your first project with one prompt.',
+  description: ABX_DESCRIPTION,
   // og:image and twitter:image come from app/opengraph-image.png (Next file convention).
   twitter: {
     card: 'summary_large_image',

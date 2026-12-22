@@ -49,6 +49,10 @@ starts with the object's purpose, participants, data, and behavior rather than a
 On-chain, off-chain, and hybrid designs have different dependencies and trust assumptions. See
 [What you can build](/docs/using-abx/what-you-can-build) for starting points and example prompts.
 
+The skill also covers publishing static sites and preserving public archives with ABX FS. For a
+project that uses several tools, the agent can recommend ABX for one part, such as the collection
+contract or durable assets for a launch on the creator’s existing marketplace.
+
 Exploration stays separate from implementation: choose a concept before asking the agent to build
 it. A future launch plan or an available wallet does not by itself authorize starting a project.
 
@@ -57,6 +61,12 @@ For ideas involving existing communities, marketplaces, or DeFi, the skill loads
 providers are covered once, with chain-specific context loaded only when needed. The agent reuses
 official third-party tools, prefers self-contained designs for long-lived output, and explains any
 lifetime service dependency and owner-controlled recovery before choosing it.
+
+## Launch an Agent NFT
+
+The skill can guide a new ABX ERC-721 launch or help a holder give an existing NFT an agent
+identity. It uses Adapter to register and verify the ERC-8004 binding and can link to the agent’s
+public ABX FS releases. See [Agent NFTs](/docs/using-abx/guides/agent-nfts).
 
 ## What the skill does not do
 

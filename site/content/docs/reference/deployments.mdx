@@ -17,8 +17,8 @@ ABX is adding EVM networks. This table is the central human-readable list.
 | Arbitrum | `42161` | Production | Supported | Deployed | Available |
 | Tempo Moderato | `42431` | Testnet | Experimental | Deployed | No |
 | Tempo | `4217` | Production | Beta | Deployed | No |
-| Monad Testnet | `10143` | Testnet | Experimental | Deployed | Restricted pilot |
-| Monad | `143` | Production | Disabled | Not deployed | No |
+| Monad Testnet | `10143` | Testnet | Experimental | Deployed | Available |
+| Monad | `143` | Production | Beta | Deployed | Available |
 
 Sponsorship is available to eligible accounts and may be limited or paused. Check the live service
 descriptor and your account capabilities before relying on sponsored gas in the `--embedded` lane. Wallet self-payment is a separate live
@@ -52,11 +52,20 @@ available from the [Monad faucet](https://faucet.monad.xyz/). The canonical cont
 factory-created implementations have [exact-match source verification](https://repo.sourcify.dev/10143/0x2ff8828a9150401225bB217CAA8b9b5e666a1c97).
 For self-funded image deployments, `--dry-run` estimates fees in test MON when the final
 transaction data is available.
-Sponsored gas on Monad Testnet is limited to enrolled pilot accounts and eligible zero-value
-1/1 deployments. Check the account's live sponsorship capability, then use
-`--embedded --require-sponsorship` to require sponsored gas for the entire deployment. The
-pilot can pause new operations while preserving read-only status through
-`abx auth operation <operation-id>`.
+Select Monad Mainnet with `ABX_CHAIN=monad`. Mainnet is a production beta and self-funded wallets pay
+fees in real MON. Run your flow on Monad Testnet before sending on mainnet. Monad charges for the
+declared transaction gas limit, so review the fee estimate and maximum fee before signing.
+The canonical contracts and factory-created implementations have
+[exact-match source verification](https://repo.sourcify.dev/143/0x2ff8828a9150401225bB217CAA8b9b5e666a1c97).
+See [Monad gas pricing](https://docs.monad.xyz/developer-essentials/differences).
+
+Verified creators with an active ABX embedded wallet can sponsor the same zero-value operations
+on Monad as on Base and Arbitrum, including code NFT deployments and their setup transactions.
+Monad Mainnet shares the wallet's rolling 24-hour budget with Base and Arbitrum.
+Monad Testnet shares the separate testnet budget with Base Sepolia and Arbitrum Sepolia.
+Check your live account eligibility and use `--embedded --require-sponsorship` to require sponsored
+gas for the entire deployment. Use `abx auth operation <operation-id>` to check an existing
+operation while new sponsorship is paused.
 
 The machine-readable sources of truth are
 [`chain-support.json`](https://github.com/ArtBlocks/abx/blob/main/packages/sdk/src/chain-support.json)
@@ -97,6 +106,7 @@ Address resolution follows this order: explicit option, environment override, SD
 | Chain | Chain ID | Address |
 | --- | --- | --- |
 | Monad Testnet | `10143` | <CopyAddress>0x18A448b652b0910A159fbb82Ac0DE946E2578A3f</CopyAddress> |
+| Monad | `143` | <CopyAddress>0xC62388491a46e28AE1e69B47Fd09ab99d35d6CA1</CopyAddress> |
 | Base Sepolia | `84532` | <CopyAddress>0x7579462D2f33142a7CfB06479C69E2FD5cfdae6D</CopyAddress> |
 | Sepolia | `11155111` | <CopyAddress>0x137511D777519E73109090884e7bC16731FA5f1c</CopyAddress> |
 | Robinhood Chain Testnet | `46630` | <CopyAddress>0x18A448b652b0910A159fbb82Ac0DE946E2578A3f</CopyAddress> |
@@ -111,7 +121,7 @@ Address resolution follows this order: explicit option, environment override, SD
 Ethereum and Sepolia use the Art Blocks `DependencyRegistryV0` at
 <CopyAddress>0x37861f95882ACDba2cCD84F5bFc4598e2ECDDdAF</CopyAddress> and
 <CopyAddress>0x5Fcc415BCFb164C5F826B5305274749BeB684e9b</CopyAddress>, respectively. Base, Base Sepolia, Robinhood Chain
-Testnet, Robinhood Chain, Arbitrum Sepolia, Arbitrum, Tempo Moderato, and Tempo have no canonical
+Testnet, Robinhood Chain, Arbitrum Sepolia, Arbitrum, Tempo Moderato, Tempo, Monad Testnet, and Monad have no canonical
 dependency registry.
 
 A dependency registry is separate from the token and factories. A collection may set its own registry

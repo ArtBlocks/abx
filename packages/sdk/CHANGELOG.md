@@ -1,5 +1,27 @@
 # @artblocks/abx-sdk
 
+## 0.17.0
+
+### Minor Changes
+
+- b6473e6: Create a dedicated ERC-6551 account for a minted ERC-721 and use it to publish stored roots to an ABX FS project it owns. The CLI can inspect, explicitly grant, or revoke a separate agent key's full execution and signing permission on that account.
+
+### Patch Changes
+
+- 9d43fee: Drop-in for CLI and SDK consumers.
+
+  Update the npm descriptions and search keywords to surface digital editions, static hosting,
+  record timestamping, and programmable wallet-owned objects.
+
+## 0.16.0
+
+### Minor Changes
+
+- c6c571c: Add Agent NFT registration and verification for creators and SDK integrations. The new CLI commands build public ERC-8004 profiles, register or update an identity bound to a minted ERC-721 through Adapter, and verify the binding from the registry or a transaction receipt. The bundled skill covers new ABX launches and existing NFTs.
+- 5008eff: Existing networks and deployment workflows remain compatible.
+
+  Add Monad mainnet as a production beta with canonical deployments, MON fee display, and a public default RPC. The CLI can require sponsored gas on eligible creator accounts.
+
 ## 0.15.0
 
 ### Minor Changes

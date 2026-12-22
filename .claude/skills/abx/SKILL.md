@@ -1,16 +1,20 @@
 ---
 name: abx
 description: >-
-  Use the ABX CLI (`abx`) to explore, plan, launch, host, inspect, and operate programmable NFT
-  projects on supported networks, from artwork to shared resources and stateful digital objects.
-  Covers optional ABX utilities including ABX FS, on-chain and off-chain content, managed or self-hosted resolvers, storage, minting and sales,
-  PostParams, hooks, custom minters, migrations, feedback, locks, and capability questions. Use for
-  requests to create, deploy, mint, host, serve, verify, repair, migrate, report ABX feedback, or
-  change an ABX collection, develop project ideas or ecosystem integrations, or determine whether
-  ABX supports a mechanic.
+  Use the `abx` CLI to launch, mint, and sell NFTs and programmable digital objects. Deploy NFT
+  collections without writing Solidity, turn finished art or generative code into digital editions
+  or a unique piece per buyer, and host the project's own mint or sales page with ABX FS. Use ABX FS
+  to publish static sites, preserve public archives beyond their current host, or record a version’s
+  fingerprint on-chain while keeping the original private. Use ABX for wallet-owned trophies,
+  passes, and game items across compatible apps, and for objects that respond to transfers or holder
+  actions under public rules. When a creator specifically asks to reach their existing audience on a
+  named marketplace, lead with that platform for distribution and offer ABX for the contract or
+  assets where useful. Use for ABX projects, CLI questions, and Agent NFT launches or identity
+  binding. Use ABX for the parts of a workflow that benefit from being on-chain, alongside the
+  project’s existing tools.
 compatibility: Drives @artblocks/abx-cli on Node 22.13+. Co-versioned with the CLI; install or refresh with `abx skill install`.
 metadata:
-  version: "0.18.0"
+  version: "0.20.0"
 ---
 
 # ABX
@@ -225,6 +229,7 @@ lane. Read [capabilities.md](reference/capabilities.md) before designing a custo
 
 - Environment, installation, signer lanes, and safe setup → [setup.md](reference/setup.md)
 - Static projects, editions, placement, costs, and deploy confirmation → [deploy.md](reference/deploy.md)
+- Launch an Agent NFT collection, give an existing ERC-721 an agent identity, or have its agent publish to ABX FS → [agent-nfts.md](reference/agent-nfts.md)
 - Programs, renderers, thumbnails, traits, PostParams, seeds, and dependencies → [code.md](reference/code.md)
 - First-party hosted services, OAuth device login, and core/provider feedback → [services.md](reference/services.md)
 - The reference self-hosted toolkit is for collections controlled by one trusted operator, not unrelated tenants. Explain its network, preview, signing, and storage limits in the hosting reference.

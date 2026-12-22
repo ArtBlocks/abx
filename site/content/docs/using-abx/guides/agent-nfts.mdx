@@ -1,0 +1,199 @@
+---
+title: "Agent NFTs"
+description: "Register an agent for a new ABX collection or an ERC-721 you already own."
+---
+
+ABX can deploy the NFT and guide you through registering its agent with ERC-8004 through Adapter.
+The same identity workflow works for minted ERC-721s from other collections. For example, a Bored
+Ape holder can give their existing token an agent profile. The NFT holder or an Adapter-authorized
+delegate authorizes the registration. Under Adapter's ERC-721 policy, profile control follows the
+holder when the NFT transfers.
+
+## Start with a token and a profile
+
+For a new collection, use [the normal ABX deploy flow](/docs/using-abx/guides/deploy-a-digital-asset).
+Choose an ERC-721 family and mint the first token to the wallet that will authorize the binding.
+For an existing NFT, identify its chain, collection contract and token ID. The same command
+handles both paths once the token is minted.
+
+If buyers should receive tokens with identities already attached, mint them to the creator,
+register each identity, then distribute the tokens. For a public mint from an existing ABX
+contract, the holder can authorize registration after mint.
+
+Run `abx capabilities --json` and check `agentNfts.deployments` for the Adapter networks your
+installed CLI supports. `abx help agent` lists their `ABX_CHAIN` keys and identifies the testnets.
+Set `ABX_CHAIN` explicitly if your default network is outside that list. The examples below use
+Sepolia.
+Adapter is an external, upgradeable protocol. [Adapter upstream deployments](https://github.com/unruggable-labs/adapter#deployments)
+
+```bash
+abx agent profile --name "Studio Guide" --description "A guide to the studio's public work" \
+  --image https://example.com/guide.png --web https://example.com/guide > agent.json
+```
+
+Use endpoints you control. Add `--mcp` or `--a2a` if the agent already runs those services. Add
+`--publication <public-project-url>` to link its ABX FS project as a custom service entry.
+The profile is public. Keep credentials and private memory out of it. The commands bind the
+identity and profile, while the creator supplies the running service and its account policy.
+
+## Register and verify
+
+```bash
+ABX_CHAIN=sepolia abx agent target "$COLLECTION" "$TOKEN_ID" --json
+ABX_CHAIN=sepolia abx agent register "$COLLECTION" "$TOKEN_ID" --profile agent.json --sign --dry-run --json
+```
+
+The target command shows the current NFT holder and the AdapterScan page to check for existing
+identities. Each successful registration creates a new ERC-8004 ID. If the token already has the
+identity you want, use `abx agent inspect <agent-id>` and `abx agent update <agent-id>` to keep that
+ID. AdapterScan is an indexed discovery aid. The CLI verifies a known ID or transaction from chain.
+
+Review the signer, chain, fees, and profile before rerunning without `--dry-run`. The signer
+defaults to the NFT holder. Use `--for <address>` for a delegate already authorized in Adapter.
+`--profile` embeds the registration JSON as a data URI. For a larger profile, publish the JSON
+with [`abx storage upload`](/docs/using-abx/guides/storage) or your own host, then pass its public
+locator with `--uri`.
+
+Inspect the resulting ID with `abx agent inspect <agent-id> --json`. To recover after an external
+signature or a post-send read failure, use `abx agent inspect --tx <hash> --json`. Recover a prior
+transaction before submitting another registration. Readback verifies the ERC-8004 registry binding,
+the NFT coordinates and the profile URI. It reports the payment wallet when one is set separately.
+If you want the profile to include its own registry reference, regenerate it with `--agent-id <id>`
+on the same chain and use `abx agent update <id> --profile agent.json`.
+
+## Metadata and publishing
+
+[ERC-8217](https://eips.ethereum.org/EIPS/eip-8217) is the discoverable binding used by Adapter.
+[721T](https://eips.ethereum.org/EIPS/eip-8048#agent-metadata-profile-erc-721t) is an ERC-8048
+metadata profile. A collection needs ERC-8048 getters or a compatible same-chain metadata contract
+and a published `metadata_contract` pointer to expose those keys. Ordinary ERC-8004 profiles and
+ABX PostParams use their own interfaces. A read-through sidecar would need to map the intended
+PostParams to 721T keys and account for consumer refresh behavior.
+[OpenSea metadata storage](https://docs.opensea.io/docs/metadata-storage)
+
+[ABX FS](/docs/using-abx/guides/utilities) provides a public, versioned publication history for
+the agent. Link the public project from the agent profile and verify the release from its versioned
+URL. Choose the project owner based on how it should behave when an NFT is sold.
+
+- **Agent-owned.** The agent wallet owns the project and publishes directly. The project stays
+  with that wallet when a collectible linked to the profile changes hands.
+- **NFT-owned.** A dedicated ERC-6551 account owns the project. Control of that account and its
+  project passes to the new NFT holder on transfer.
+
+## Publish with an agent-owned project
+
+Choose the ABX FS chain and supply the agent wallet's key as `ABXFS_PRIVATE_KEY` in its private
+worker. The worker signs and pays for ABX FS transactions. The wallet owns the project and can
+publish, rename, or transfer it. For example, preview the first release on Sepolia.
+
+```bash
+export ABXFS_CHAIN=sepolia
+abxfs upload ./release --name "Agent Journal" --dry-run --json
+```
+
+Review the signer, org, chain, public files, and fees before approving the upload. An approved named
+upload creates the project and publishes its first release. Record the org address and project ID
+from the result. Use `abxfs info` to verify the agent wallet owns the project and to find its `page`
+URL. Supply that URL as `--publication` when generating the ERC-8004 profile, then register or update
+the identity as described above. An agent can also publish without an NFT or registry profile.
+
+For subsequent releases, use the existing project ID and org.
+
+```bash
+abxfs upload ./release --org "$ORG" --project-id "$PROJECT_ID" --dry-run --json
+```
+
+After approving a release, rerun without `--dry-run`. Use `--yes` for an authorized unattended
+send. Verify the resulting version with `abxfs info` and retrieve its files by root with `abxfs read`.
+If the initial broadcast is uncertain, recover its project or receipt before repeating a named
+upload. To rotate the agent's wallet, transfer the project while the current key is available.
+
+## Publish through a token-bound account
+
+Use a dedicated ERC-6551 account when the ABX FS project should follow ownership of the agent
+NFT. A minted ERC-721 can use this account with or without an ERC-8004 identity. The CLI verifies
+the existing ERC-6551 registry and [Tokenbound v0.3.1 implementation](https://docs.tokenbound.org/contracts/deployments)
+on the chosen chain. The NFT, account and ABX FS project must share a chain. For a Sepolia test run,
+set `ABX_CHAIN=sepolia` and `ABXFS_CHAIN=sepolia` for the commands below.
+
+1. Run `abx help agent account`, then inspect the NFT with `abx agent account <collection> <token-id>`.
+   If the account is missing, preview and confirm account creation with `--create`. Save the verified
+   account address.
+2. Mint an ABX FS project to the account with `abxfs org mint <org> --to <account>`, or transfer an
+   existing project after verifying the account is deployed. Run `abxfs info --org <org> --project-id <id>`
+   to confirm the account owns it and copy the `page` URL.
+3. Use the page URL as `--publication` in `abx agent profile`. Register the profile if this is a
+   new identity. For a verified existing identity, update its profile to add the publication link
+   and keep its agent ID. Use `abx agent inspect` to verify the NFT and profile URI.
+4. If the agent should publish independently, use the NFT holder's wallet to grant the agent's
+   separate key on the dedicated account. `abx agent grant` previews the grant and requires
+   `--allow-full-account-access` to apply it. The key can execute transactions and sign as this
+   account, including transferring the project. Reserve this wallet for publishing. Use
+   `abx agent revoke` to remove the grant, and `abx agent account --check-signer` to verify it.
+5. In the private worker, supply its key to ABX FS as `ABXFS_PRIVATE_KEY` and to ABX as
+   `ABX_DEPLOYER_PK`. Run `abxfs upload ./release --json` without `--name` or `--project-id` to
+   store the content and obtain its `root`. Then preview publishing that root through the account.
+
+   ```bash
+   ABX_CHAIN=sepolia abx agent publish "$COLLECTION" "$TOKEN_ID" "$ORG" "$PROJECT_ID" "$ROOT" \
+     --for "$AGENT_ADDRESS" --send --dry-run --json
+   ```
+
+   For an approved release, rerun without `--dry-run`. Use `--yes` for an authorized unattended send.
+   The worker pays gas from its own address. The receipt verifies the version and root, with the
+   token-bound account recorded as publisher. Anyone can check that version in `abxfs info` and read
+   its contents with `abxfs read "$ROOT" --path <file>`. Subsequent releases reuse the same identity,
+   account, and project.
+
+While the account holds the project, transferring the agent NFT carries control of the account and
+its project to the new holder. Move the project out of the account before burning its controlling
+NFT. Tokenbound v0.3.1 grants are associated with the root holder address. When that address
+changes, the new holder chooses its own delegation. An earlier grant can become active again if the
+token returns to the same root holder, so revoke unused grants. Revoking the key removes its direct
+access. Review and revoke any approvals it created separately, especially when taking over an
+existing account.
+[Tokenbound permission policy](https://github.com/tokenbound/contracts/blob/v0.3.1/src/abstract/Permissioned.sol)
+
+### Run the demo on a local fork
+
+From a checkout of [ABX](https://github.com/ArtBlocks/abx), install the workspace dependencies and
+have Foundry's `anvil` and `cast` and the [ABX FS CLI](/docs/using-abx/guides/utilities) on your `PATH`.
+Then run the demo from the repository root.
+
+```bash
+pnpm install --frozen-lockfile
+node scripts/demo-agent-nft.mjs --agent-owned
+node scripts/demo-agent-nft.mjs --nft-owned
+```
+
+Each mode starts a fresh Ethereum fork, uses Bored Ape #0, and impersonates its holder inside Anvil.
+It registers and verifies an ERC-8004 identity through Adapter, links the project in its profile,
+and verifies two worker-signed releases against ABX FS history and file reads.
+
+- `--agent-owned` publishes the first release with a named upload. After the NFT changes hands,
+  the worker still owns the project and publishes its second release directly.
+- `--nft-owned`, the default, publishes through the NFT's ERC-6551 account, revokes the worker
+  grant, and verifies that the buyer controls the account that still holds the project.
+
+All writes and printed transaction hashes belong to the temporary fork. The public Ethereum RPC
+supplies the starting state. If needed, set `ABX_DEMO_FORK_RPC` to another Ethereum read RPC.
+
+## Connect a running agent
+
+For collectors, publish an HTTPS chat page or app URL in the profile's `web` service. Cover the
+server-side chat handler, model provider, rate limits, and any conversation storage on your own
+deployment. A static chat frontend can live on ABX FS. A server you operate or a managed runtime
+can handle the requests and stream the responses. The [AI SDK chat walkthrough](https://ai-sdk.dev/docs/getting-started/nextjs-app-router)
+is one implementation path. The backend can use a hosted model or a self-hosted
+[OpenAI-compatible inference server](https://docs.vllm.ai/en/latest/serving/openai_compatible_server/).
+
+For other agents, advertise the [A2A Agent Card](https://a2a-protocol.org/v1.0.0/specification/)
+URL in the profile's `A2A` service. The card describes its interaction endpoint, capabilities,
+and authentication requirements. A configured runtime such as [OpenClaw](https://docs.openclaw.ai/channels/a2a)
+can serve it. Advertise an [MCP endpoint](https://modelcontextprotocol.io/docs/learn/architecture)
+when you want to expose tools or resources for other agents to use.
+
+If interaction is holder-only, authenticate sessions with [Sign-In with Ethereum](https://eips.ethereum.org/EIPS/eip-4361)
+and check current ERC-721 ownership on the server. Keep inference credentials and the publishing
+key in separate server-side environments. Let the public chat serve responses and have a private
+publisher decide which work becomes an ABX FS release.

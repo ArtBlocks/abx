@@ -70,6 +70,12 @@ export const REMOTE = ['remote', 'remote-token'] as const;
 
 const set = (...groups: ReadonlyArray<readonly string[]>): ReadonlySet<string> => new Set(groups.flat());
 
+const AGENT_WRITE = set(
+  SHARED_WRITE.filter((flag) => flag !== 'remote' && flag !== 'remote-token'),
+  ['profile', 'uri', 'for'],
+);
+const AGENT_ACCOUNT_WRITE = SHARED_WRITE.filter((flag) => flag !== 'remote' && flag !== 'remote-token');
+
 /** `abx auth wallet withdraw`: the only creator-wallet send outside deploy/mint flows. No lane flags:
  *  it always uses the creator wallet. The network comes from ABX_CHAIN like every other command. */
 export const AUTH_WALLET_WITHDRAW_FLAGS = set(['to', 'amount', 'dry-run', 'json', 'yes', 'remote']);
@@ -83,6 +89,15 @@ export const AUTH_WALLET_WITHDRAW_FLAGS = set(['to', 'amount', 'dry-run', 'json'
  */
 export const COMMAND_FLAGS: Record<string, ReadonlySet<string>> = {
   // ── read-only ──
+  'agent profile': set(['name', 'description', 'image', 'web', 'mcp', 'a2a', 'publication', 'agent-id', 'json']),
+  'agent target': set(['json']),
+  'agent inspect': set(['tx', 'json']),
+  'agent register': AGENT_WRITE,
+  'agent update': AGENT_WRITE,
+  'agent account': set(AGENT_ACCOUNT_WRITE, ['create', 'for', 'check-signer']),
+  'agent grant': set(AGENT_ACCOUNT_WRITE, ['allow-full-account-access', 'for']),
+  'agent revoke': set(AGENT_ACCOUNT_WRITE, ['for']),
+  'agent publish': set(AGENT_ACCOUNT_WRITE, ['for']),
   inspect: set(['dep']),
   capabilities: set(['json']),
   utils: set(['json']),
