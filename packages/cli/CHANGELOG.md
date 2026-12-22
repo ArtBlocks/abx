@@ -1,5 +1,11 @@
 # @artblocks/abx-cli
 
+## 0.21.0
+
+### Minor Changes
+
+- 05a29e1: Bundle a self-hosted chat example that serves multiple Agent NFTs and links each ERC-8004 profile to its own chat page.
+
 ## 0.20.0
 
 ### Minor Changes

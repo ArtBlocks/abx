@@ -14,7 +14,7 @@ description: >-
   project’s existing tools.
 compatibility: Drives @artblocks/abx-cli on Node 22.13+. Co-versioned with the CLI; install or refresh with `abx skill install`.
 metadata:
-  version: "0.20.0"
+  version: "0.21.0"
 ---
 
 # ABX
