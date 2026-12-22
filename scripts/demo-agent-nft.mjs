@@ -14,6 +14,11 @@ const tokenId = '0';
 const abxEntry = fileURLToPath(new URL('../packages/cli/src/bin.ts', import.meta.url));
 const tsxLoader = createRequire(import.meta.url).resolve('tsx/esm');
 const forkRpc = process.env.ABX_DEMO_FORK_RPC ?? 'https://ethereum-rpc.publicnode.com';
+const [mode = '--nft-owned', ...extraArgs] = process.argv.slice(2);
+if (extraArgs.length || !['--agent-owned', '--nft-owned'].includes(mode)) {
+  throw new Error('Usage: node scripts/demo-agent-nft.mjs [--agent-owned | --nft-owned]');
+}
+const nftOwned = mode === '--nft-owned';
 
 async function localPort() {
   const server = createServer();
@@ -52,13 +57,23 @@ const fsCli = (label, args, key) => run('abxfs ' + label, 'abxfs', args, key ? {
 const cast = (sub, ...args) => run('cast ' + sub, 'cast', [sub, ...args, '--rpc-url', rpc]).trim();
 const sameAddress = (actual, expected) => assert.equal(actual.toLowerCase(), expected.toLowerCase());
 
+function parseCastResult(output) {
+  const result = JSON.parse(output);
+  // Current Foundry wraps --json output in a versioned result envelope.
+  if (result?.schema_version !== undefined) {
+    assert.equal(result.success, true, 'Foundry reported an unsuccessful result.');
+    return result.data;
+  }
+  return result;
+}
+
 function sendAsHolder(plan, holder) {
   const [tx] = plan.txs;
   assert.equal(plan.txs.length, 1);
   assert.equal(tx.chainId, 1);
   assert.equal(BigInt(tx.value), 0n);
   sameAddress(tx.expectedSigner, holder);
-  const receipt = JSON.parse(cast('send', '--unlocked', '--from', holder, '--json', tx.to, tx.data));
+  const receipt = parseCastResult(cast('send', '--unlocked', '--from', holder, '--json', tx.to, tx.data));
   assert.equal(BigInt(receipt.status), 1n);
   return receipt.transactionHash;
 }
@@ -86,9 +101,11 @@ try {
     await delay(500);
   }
   const forkBlock = cast('block-number');
-  console.log('Local Ethereum fork at block ' + forkBlock + ' · Bored Ape #0');
+  console.log(`Local Ethereum fork at block ${forkBlock} · Bored Ape #0 · ${mode.slice(2)} project`);
 
-  const [admin, worker] = JSON.parse(run('Create disposable demo signers', 'cast', ['wallet', 'new', '--number', '2', '--json']));
+  const wallets = parseCastResult(run('Create disposable demo signers', 'cast', ['wallet', 'new', '--number', '3', '--json']));
+  assert.ok(Array.isArray(wallets) && wallets.length === 3, 'Foundry did not return the three disposable wallets.');
+  const [admin, worker, buyer] = wallets;
   const nft = [collection, tokenId];
   const {owner: holder} = agentJson('target', nft);
   for (const address of [holder, admin.address, worker.address]) {
@@ -96,18 +113,48 @@ try {
   }
   cast('rpc', 'anvil_impersonateAccount', holder);
 
-  const accountTx = sendAsHolder(agentJson('account', [...nft, '--create', '--unsigned']), holder);
-  const {account, deployed} = agentJson('account', nft);
-  assert.equal(deployed, true);
-  console.log('Publishing account ' + account);
+  mkdirSync(join(work, 'release'));
+  const journal = ['First journal entry.', 'Second journal entry.'].map((entry) => `# Bored Ape #0 journal\n\n${entry}\n`);
+  const releases = [];
+  function upload(markdown, targetArgs = []) {
+    writeFileSync(join(work, 'release', 'journal.md'), markdown);
+    const result = JSON.parse(fsCli('upload', ['upload', './release', ...targetArgs, '--yes', '--json'], worker.private_key));
+    assert.match(result.root, /^0x[\da-fA-F]{64}$/);
+    return result;
+  }
+  function publishDirect(markdown, targetArgs) {
+    const result = upload(markdown, targetArgs);
+    assert.equal(result.published, true);
+    assert.match(result.org, /^0x[\da-fA-F]{40}$/);
+    assert.match(String(result.tokenId), /^\d+$/);
+    return {org: result.org, projectId: String(result.tokenId), version: String(result.versionNumber),
+      root: result.root, txHash: result.publishTxHash, markdown};
+  }
 
-  const created = fsCli('org create', ['org', 'create', 'Agent Journal Demo', '--yes'], admin.private_key);
-  const org = created.match(/org: "Agent Journal Demo"\s+(0x[\da-fA-F]{40})/)?.[1];
-  assert.ok(org, 'ABX FS did not report the new org address.');
-  const minted = fsCli('org mint', ['org', 'mint', org, '--to', account, '--yes'], admin.private_key);
-  const projectId = minted.match(/project #(\d+) in org .* minted to /)?.[1];
-  assert.ok(projectId, 'ABX FS did not report the project ID.');
-  sameAddress(cast('call', org, 'ownerOf(uint256)(address)', projectId), account);
+  let org, projectId, accountTx;
+  let publisher = worker.address;
+  if (nftOwned) {
+    if (!agentJson('account', nft).deployed) {
+      accountTx = sendAsHolder(agentJson('account', [...nft, '--create', '--unsigned']), holder);
+    }
+    const {account, deployed} = agentJson('account', nft);
+    assert.equal(deployed, true);
+    publisher = account;
+    console.log('Publishing account ' + account);
+
+    const created = fsCli('org create', ['org', 'create', 'Agent Journal Demo', '--yes'], admin.private_key);
+    org = created.match(/org: "Agent Journal Demo"\s+(0x[\da-fA-F]{40})/)?.[1];
+    assert.ok(org, 'ABX FS did not report the new org address.');
+    const minted = fsCli('org mint', ['org', 'mint', org, '--to', account, '--yes'], admin.private_key);
+    projectId = minted.match(/project #(\d+) in org .* minted to /)?.[1];
+    assert.ok(projectId, 'ABX FS did not report the project ID.');
+  } else {
+    const first = publishDirect(journal[0], ['--name', 'Agent Journal Demo']);
+    ({org, projectId} = first);
+    releases.push(first);
+  }
+  const assertProjectOwner = () => sameAddress(cast('call', org, 'ownerOf(uint256)(address)', projectId), publisher);
+  assertProjectOwner();
   const projectArgs = ['--org', org, '--project-id', projectId];
   const info = () => fsCli('info', ['info', ...projectArgs]);
   const projectUrl = info().match(/^\s*page:\s+(https:\/\/\S+)/m)?.[1];
@@ -125,37 +172,61 @@ try {
   assert.ok(registeredProfile.services.some(({name, endpoint}) => name === 'ABXFS' && endpoint === projectUrl));
   console.log('Verified ERC-8004 agent #' + identity.agentId + ' linked to ABX FS project #' + projectId);
 
-  const checkSigner = () => agentJson('account', [...nft, '--check-signer', worker.address]).authorized;
-  assert.equal(checkSigner(), false);
-  const grantTx = sendAsHolder(agentJson('grant', [...nft, worker.address, '--allow-full-account-access', '--unsigned']), holder);
-  assert.equal(checkSigner(), true);
+  function transferNFT() {
+    const receipt = parseCastResult(cast('send', '--unlocked', '--from', holder, '--json', collection,
+      'transferFrom(address,address,uint256)', holder, buyer.address, tokenId));
+    assert.equal(BigInt(receipt.status), 1n);
+    sameAddress(agentJson('target', nft).owner, buyer.address);
+    assertProjectOwner();
+    return receipt.transactionHash;
+  }
 
-  mkdirSync(join(work, 'release'));
-  const releases = [];
-  for (const entry of ['First journal entry.', 'Second journal entry.']) {
-    const markdown = '# Bored Ape #0 journal\n\n' + entry + '\n';
-    writeFileSync(join(work, 'release', 'journal.md'), markdown);
-    const {root} = JSON.parse(fsCli('upload', ['upload', './release', '--yes', '--json'], worker.private_key));
-    assert.match(root, /^0x[\da-fA-F]{64}$/);
-    const publish = agentJson('publish', [...nft, org, projectId, root, '--for', worker.address, '--send', '--yes'],
-      {ABX_DEPLOYER_PK: worker.private_key});
-    assert.equal(publish.verified, true);
-    assert.equal(Number(publish.version), releases.length + 1);
-    sameAddress(JSON.parse(cast('tx', publish.txHash, '--json')).from, worker.address);
-    releases.push({version: publish.version, root, txHash: publish.txHash, markdown});
+  let grantTx, revokeTx, transferTx;
+  const checkSigner = () => agentJson('account', [...nft, '--check-signer', worker.address]).authorized;
+  if (nftOwned) {
+    assert.equal(checkSigner(), false);
+    grantTx = sendAsHolder(agentJson('grant', [...nft, worker.address, '--allow-full-account-access', '--unsigned']), holder);
+    assert.equal(checkSigner(), true);
+  } else {
+    transferTx = transferNFT();
+  }
+
+  for (const markdown of journal.slice(releases.length)) {
+    if (nftOwned) {
+      const {root} = upload(markdown);
+      const publish = agentJson('publish', [...nft, org, projectId, root, '--for', worker.address, '--send', '--yes'],
+        {ABX_DEPLOYER_PK: worker.private_key});
+      assert.equal(publish.verified, true);
+      releases.push({version: publish.version, root, txHash: publish.txHash, markdown});
+    } else {
+      const release = publishDirect(markdown, projectArgs);
+      sameAddress(release.org, org);
+      assert.equal(release.projectId, projectId);
+      releases.push(release);
+    }
   }
 
   const history = info().toLowerCase().split('\n');
-  for (const {version, root, markdown} of releases) {
+  for (const [index, {version, root, txHash, markdown}] of releases.entries()) {
+    assert.equal(Number(version), index + 1);
+    sameAddress(parseCastResult(cast('tx', txHash, '--json')).from, worker.address);
     assert.ok(history.some((line) => line.trim().startsWith('v' + version + ' ' + root.toLowerCase() + ' ') &&
-      line.endsWith('by ' + account.toLowerCase())), 'ABX FS history did not attribute the release to the account.');
+      line.endsWith('by ' + publisher.toLowerCase())), 'ABX FS history did not attribute the release to the project owner.');
     assert.equal(fsCli('read', ['read', root, '--path', 'journal.md']), markdown);
   }
-  const revokeTx = sendAsHolder(agentJson('revoke', [...nft, worker.address, '--unsigned']), holder);
-  assert.equal(checkSigner(), false);
+  if (nftOwned) {
+    revokeTx = sendAsHolder(agentJson('revoke', [...nft, worker.address, '--unsigned']), holder);
+    assert.equal(checkSigner(), false);
+    transferTx = transferNFT();
+    const transferred = agentJson('account', nft);
+    sameAddress(transferred.owner, buyer.address);
+    sameAddress(transferred.account, publisher);
+  }
+  assertProjectOwner();
   console.log(JSON.stringify({
-    network: 'local Ethereum fork', forkBlock, collection, tokenId, agentId: identity.agentId,
-    account, worker: worker.address, org, projectId, projectUrl, accountTx, registrationTx, grantTx, revokeTx,
+    network: 'local Ethereum fork', mode: mode.slice(2), forkBlock, collection, tokenId, agentId: identity.agentId,
+    account: nftOwned ? publisher : undefined, projectOwner: publisher, worker: worker.address,
+    org, projectId, projectUrl, accountTx, registrationTx, grantTx, revokeTx, transferTx, newNftHolder: buyer.address,
     releases: releases.map(({version, root, txHash}) => ({version, root, txHash})),
   }, null, 2));
 } finally {

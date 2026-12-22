@@ -72,8 +72,41 @@ PostParams to 721T keys and account for consumer refresh behavior.
 [OpenSea metadata storage](https://docs.opensea.io/docs/metadata-storage)
 
 [ABX FS](/docs/using-abx/guides/utilities) provides a public, versioned publication history for
-the agent. Configure the ABX FS project owner or its smart-account signer policy separately, then
-link the public project from the agent profile. Verify the release from its versioned URL.
+the agent. Link the public project from the agent profile and verify the release from its versioned
+URL. Choose the project owner based on how it should behave when an NFT is sold.
+
+- **Agent-owned.** The agent wallet owns the project and publishes directly. The project stays
+  with that wallet when a collectible linked to the profile changes hands.
+- **NFT-owned.** A dedicated ERC-6551 account owns the project. Control of that account and its
+  project passes to the new NFT holder on transfer.
+
+## Publish with an agent-owned project
+
+Choose the ABX FS chain and supply the agent wallet's key as `ABXFS_PRIVATE_KEY` in its private
+worker. The worker signs and pays for ABX FS transactions. The wallet owns the project and can
+publish, rename, or transfer it. For example, preview the first release on Sepolia.
+
+```bash
+export ABXFS_CHAIN=sepolia
+abxfs upload ./release --name "Agent Journal" --dry-run --json
+```
+
+Review the signer, org, chain, public files, and fees before approving the upload. An approved named
+upload creates the project and publishes its first release. Record the org address and project ID
+from the result. Use `abxfs info` to verify the agent wallet owns the project and to find its `page`
+URL. Supply that URL as `--publication` when generating the ERC-8004 profile, then register or update
+the identity as described above. An agent can also publish without an NFT or registry profile.
+
+For subsequent releases, use the existing project ID and org.
+
+```bash
+abxfs upload ./release --org "$ORG" --project-id "$PROJECT_ID" --dry-run --json
+```
+
+After approving a release, rerun without `--dry-run`. Use `--yes` for an authorized unattended
+send. Verify the resulting version with `abxfs info` and retrieve its files by root with `abxfs read`.
+If the initial broadcast is uncertain, recover its project or receipt before repeating a named
+upload. To rotate the agent's wallet, transfer the project while the current key is available.
 
 ## Publish through a token-bound account
 
@@ -129,14 +162,20 @@ Then run the demo from the repository root.
 
 ```bash
 pnpm install --frozen-lockfile
-node scripts/demo-agent-nft.mjs
+node scripts/demo-agent-nft.mjs --agent-owned
+node scripts/demo-agent-nft.mjs --nft-owned
 ```
 
-The script forks Ethereum and uses Bored Ape #0 with its holder impersonated inside Anvil. It
-registers and verifies a new ERC-8004 identity through Adapter, links the ABX FS project in its
-profile, and has a freshly generated worker key upload and publish two journal entries. It checks
-both versions against ABX FS history, reads back both files, and revokes the worker grant. Every
-write and the printed transaction hashes belong to the temporary fork. The public Ethereum RPC
+Each mode starts a fresh Ethereum fork, uses Bored Ape #0, and impersonates its holder inside Anvil.
+It registers and verifies an ERC-8004 identity through Adapter, links the project in its profile,
+and verifies two worker-signed releases against ABX FS history and file reads.
+
+- `--agent-owned` publishes the first release with a named upload. After the NFT changes hands,
+  the worker still owns the project and publishes its second release directly.
+- `--nft-owned`, the default, publishes through the NFT's ERC-6551 account, revokes the worker
+  grant, and verifies that the buyer controls the account that still holds the project.
+
+All writes and printed transaction hashes belong to the temporary fork. The public Ethereum RPC
 supplies the starting state. If needed, set `ABX_DEMO_FORK_RPC` to another Ethereum read RPC.
 
 ## Connect a running agent

@@ -37,9 +37,33 @@ link to an ABX FS project while the project’s own authorization governs publis
 support, check for ERC-8048 reads on the collection or a compatible metadata contract discovered
 through `tokenURI`. ABX reports native 721T support under `agentNfts.native721T`.
 
-## Bind an existing NFT and publish with an agent key
+## Choose who owns the ABX FS project
 
-For a demo, use the local Ethereum fork walkthrough in the [Agent NFT guide](https://docs.abx.io/docs/using-abx/guides/agent-nfts#run-the-demo-on-a-local-fork).
+- **Agent-owned.** The agent wallet owns and publishes to the project. Its ownership stays with
+  that wallet when a linked NFT changes hands.
+- **NFT-owned.** The NFT's dedicated ERC-6551 account owns the project. Control of the project
+  follows the NFT's current holder, who can authorize a trusted worker to publish.
+
+The [Agent NFT guide](https://docs.abx.io/docs/using-abx/guides/agent-nfts#run-the-demo-on-a-local-fork)
+has a local fork demo of both flows.
+
+## Let the agent wallet own the project
+
+1. Confirm the agent wallet address and choose the ABX FS chain. The private worker supplies its
+   key as `ABXFS_PRIVATE_KEY` and pays for its uploads and publishes. Run `abxfs upload --help` and
+   preview `abxfs upload <release> --name <project-name> --dry-run --json`. A named upload creates
+   a project for the signing wallet and publishes its first release. Confirm the public files,
+   owner, org, chain, and cost before sending. The project owner can publish, rename, and transfer it.
+2. Read `abxfs info --org <org> --project-id <id>` to verify the wallet owns the project and copy
+   its `page` URL. If an NFT has an ERC-8004 profile, use that URL as `--publication` and follow
+   the binding or update flow above. The project also works independently of an NFT.
+3. For later releases, use `abxfs upload <release> --org <org> --project-id <id>`. Save the version,
+   root, and transaction hash. After an uncertain initial send, recover the project or receipt
+   before trying another named upload. Transfer the project while the current key is available if
+   the agent needs to move to a different wallet.
+
+## Let the project follow the NFT
+
 For a testnet or production run, start with a minted NFT whose holder can authorize the binding
 and the account. Use one chain for Adapter, the NFT, and ABX FS. Check `agentNfts.deployments` and
 `agentNfts.publishingAccount`, and read the current help for the `agent` and `abxfs` commands.
