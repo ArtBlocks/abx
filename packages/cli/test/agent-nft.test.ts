@@ -23,12 +23,14 @@ async function abx(args: string[], rpc?: string) {
   return JSON.parse(result.stdout);
 }
 
-test('agent profile prints standalone JSON with an optional ABX FS publication link', async () => {
+test('agent profile prints standalone JSON with optional chat and publication links', async () => {
   const result = await abx(['profile', '--name', 'Ape', '--description', 'An artist', '--image', 'ipfs://example',
-    '--mcp', 'https://example.com/mcp', '--publication', 'https://example.com/releases',
+    '--web', 'https://example.com/chat/11155111/' + collection + '/7', '--mcp', 'https://example.com/mcp',
+    '--publication', 'https://example.com/releases',
     '--agent-id', '17']);
   assert.equal(result.type, 'https://eips.ethereum.org/EIPS/eip-8004#registration-v1');
   assert.deepEqual(result.services, [
+    {name: 'web', endpoint: 'https://example.com/chat/11155111/' + collection + '/7'},
     {name: 'MCP', endpoint: 'https://example.com/mcp'},
     {name: 'ABXFS', endpoint: 'https://example.com/releases'},
   ]);

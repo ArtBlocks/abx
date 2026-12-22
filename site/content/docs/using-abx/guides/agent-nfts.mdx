@@ -180,12 +180,11 @@ supplies the starting state. If needed, set `ABX_DEMO_FORK_RPC` to another Ether
 
 ## Connect a running agent
 
-For collectors, publish an HTTPS chat page or app URL in the profile's `web` service. Cover the
-server-side chat handler, model provider, rate limits, and any conversation storage on your own
-deployment. A static chat frontend can live on ABX FS. A server you operate or a managed runtime
-can handle the requests and stream the responses. The [AI SDK chat walkthrough](https://ai-sdk.dev/docs/getting-started/nextjs-app-router)
-is one implementation path. The backend can use a hosted model or a self-hosted
-[OpenAI-compatible inference server](https://docs.vllm.ai/en/latest/serving/openai_compatible_server/).
+For collectors, publish an HTTPS chat page in each ERC-8004 profile's `web` service. One service can
+host many NFTs. Each NFT has its own chat URL and server-side persona, and all can use the same
+model backend. The service operator controls the personas and availability. An NFT sale transfers
+the ability to change its Adapter-bound profile. The new holder can point that profile at their
+own service.
 
 For other agents, advertise the [A2A Agent Card](https://a2a-protocol.org/v1.0.0/specification/)
 URL in the profile's `A2A` service. The card describes its interaction endpoint, capabilities,
@@ -197,3 +196,60 @@ If interaction is holder-only, authenticate sessions with [Sign-In with Ethereum
 and check current ERC-721 ownership on the server. Keep inference credentials and the publishing
 key in separate server-side environments. Let the public chat serve responses and have a private
 publisher decide which work becomes an ABX FS release.
+
+### Try the self-hosted chat example
+
+Install or refresh the ABX skill from the CLI, then copy the versioned example into a fresh
+project directory. The example uses Node.js and needs no npm dependencies. Start
+[Ollama](https://docs.ollama.com/api/openai-compatibility) locally before pulling the model.
+
+```bash
+abx skill install
+cp -R "$(abx skill path)/examples/agent-chat" ./agent-chat
+cd agent-chat
+ollama pull smollm2:135m
+node server.mjs agents.json
+```
+
+Open `http://127.0.0.1:3000` and send the same question to Studio Guide and Archive Guide. Each
+submission sends its own server-side system prompt and your message to the same model. The starter
+answers one message at a time and stores no conversation history. Set `ABX_CHAT_PORT` to use a
+different local port. To use a different model server, set `ABX_CHAT_MODEL_URL` to its full
+`/v1/chat/completions` URL and `ABX_CHAT_MODEL` to its model ID.
+If the upstream requires a bearer key, supply `ABX_CHAT_MODEL_API_KEY` in the server environment.
+
+Replace the two sample NFT coordinates and personas in `agents.json`. Use decimal strings for
+chain IDs and token IDs. For each minted NFT, verify the collection and token with
+`abx agent target` on its chain. The service selects the entry by
+`/chat/<chain-id>/<collection>/<token-id>`. It returns 404 for unknown tokens.
+
+The loopback listener accepts chat from anyone who can reach it. It checks neither visitor
+credentials nor NFT ownership. The optional model API key authenticates outbound calls to the model.
+One server process allows four model requests in flight across all NFT routes. Extra requests
+receive HTTP 503 while those slots are full.
+
+To share the chat, forward its routes through an HTTPS reverse proxy on a domain you control and
+keep the model server private. Configure any visitor authentication and per-client or time-based
+rate limits at the proxy. Holder-only chat requires the server-side ownership check described above.
+
+Verify both public chat URLs before linking them. For example, with two new identities in the same
+Sepolia collection, set `COLLECTION`, `TOKEN_A`, and `TOKEN_B` to the minted NFT coordinates from
+your configuration, `CHAT_ORIGIN` to your public HTTPS origin, and `IMAGE_A` and `IMAGE_B` to
+their public image URIs.
+
+```bash
+export ABX_CHAIN=sepolia
+abx agent profile --name "Studio Guide" --description "A guide to making digital art" \
+  --image "$IMAGE_A" --web "$CHAT_ORIGIN/chat/11155111/$COLLECTION/$TOKEN_A" > studio.json
+abx agent profile --name "Archive Guide" --description "A guide to preserving digital art" \
+  --image "$IMAGE_B" --web "$CHAT_ORIGIN/chat/11155111/$COLLECTION/$TOKEN_B" > archive.json
+abx agent register "$COLLECTION" "$TOKEN_A" --profile studio.json --sign --dry-run --json
+abx agent register "$COLLECTION" "$TOKEN_B" --profile archive.json --sign --dry-run --json
+```
+
+Follow [Register and verify](#register-and-verify) for the approved writes. For an existing agent
+identity, add or replace the `web` service in its registration JSON and preserve the other
+services and fields. Preview `abx agent update <agent-id> --profile <file> --sign --dry-run --json`
+with that verified ID. After each write, run `abx agent inspect <agent-id> --json`, read the
+registration JSON at its `agentUri`, and open its `web` URL to confirm it reaches the intended
+persona. [ERC-8004 registration files](https://eips.ethereum.org/EIPS/eip-8004#agent-uri-and-agent-registration-file)

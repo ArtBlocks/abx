@@ -129,6 +129,12 @@ if printf '%s' "$SKILL_INSTALL_OUT" | grep -q "installed the abx skill"; then
 else
   bad "skill install failed — the canonical install path is broken"
 fi
+if diff -qr "$DEV_ROOT/.claude/skills/abx/examples/agent-chat" \
+    "$WORK/consumer/.claude/skills/abx/examples/agent-chat" >/dev/null; then
+  ok "skill install copies the runnable Agent NFT chat example"
+else
+  bad "the installed skill is missing the canonical Agent NFT chat example"
+fi
 
 # 5. Bundled renderer scaffold.
 if run scaffold-renderer "$WORK/consumer/rr" >/dev/null 2>&1 && [ -f "$WORK/consumer/rr/foundry.toml" ]; then

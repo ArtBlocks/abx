@@ -1,7 +1,7 @@
 # Agent NFTs
 
-Use this flow to bind an ERC-8004 agent identity to a minted ERC-721 through Adapter and give its
-agent a place to publish on ABX FS.
+Use this flow to bind an ERC-8004 identity to a minted ERC-721 through Adapter, link its chat
+service, or give the agent a place to publish on ABX FS.
 
 ## Choose the token and chain
 
@@ -36,6 +36,16 @@ Confirm the creator’s runtime, wallet, and ABX FS publishing authority separat
 link to an ABX FS project while the project’s own authorization governs publishing. To verify 721T
 support, check for ERC-8048 reads on the collection or a compatible metadata contract discovered
 through `tokenURI`. ABX reports native 721T support under `agentNfts.native721T`.
+
+## Host chat for multiple NFTs
+
+Copy `examples/agent-chat` from `abx skill path` to the creator's project. Follow the
+[chat walkthrough](https://docs.abx.io/docs/using-abx/guides/agent-nfts#try-the-self-hosted-chat-example).
+Configure each NFT's chain ID, collection, token ID, and persona in `agents.json`. Run
+`node server.mjs agents.json` against Ollama or another OpenAI-compatible inference server.
+Test both routes locally, then use each live HTTPS chat page as its profile's `--web` URL.
+Keep the ID and other profile fields when updating. Verify the bound URI and visit its `web` URL.
+Anyone who can reach chat can use it. Set access and rate limits at the proxy before sharing it.
 
 ## Choose who owns the ABX FS project
 

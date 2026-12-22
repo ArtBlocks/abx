@@ -229,7 +229,7 @@ lane. Read [capabilities.md](reference/capabilities.md) before designing a custo
 
 - Environment, installation, signer lanes, and safe setup → [setup.md](reference/setup.md)
 - Static projects, editions, placement, costs, and deploy confirmation → [deploy.md](reference/deploy.md)
-- Launch an Agent NFT collection, give an existing ERC-721 an agent identity, or have its agent publish to ABX FS → [agent-nfts.md](reference/agent-nfts.md)
+- Launch or bind an Agent NFT, connect a self-hosted chat, or have the agent publish to ABX FS → [agent-nfts.md](reference/agent-nfts.md)
 - Programs, renderers, thumbnails, traits, PostParams, seeds, and dependencies → [code.md](reference/code.md)
 - First-party hosted services, OAuth device login, and core/provider feedback → [services.md](reference/services.md)
 - The reference self-hosted toolkit is for collections controlled by one trusted operator, not unrelated tenants. Explain its network, preview, signing, and storage limits in the hosting reference.
