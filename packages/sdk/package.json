@@ -1,6 +1,6 @@
 {
   "name": "@artblocks/abx-sdk",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "license": "MIT",
   "description": "TypeScript SDK for reading, deploying, operating, and verifying ABX projects. ABX is an open protocol and toolkit for programmable digital objects on the blockchain, including digital editions, static sites, and timestamped records.",
   "type": "module",

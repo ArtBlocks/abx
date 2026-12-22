@@ -1,5 +1,14 @@
 # @artblocks/abx-effects
 
+## 0.1.26
+
+### Patch Changes
+
+- Updated dependencies [9d43fee]
+- Updated dependencies [b6473e6]
+  - @artblocks/abx-sdk@0.17.0
+  - @artblocks/abx-storage@0.1.26
+
 ## 0.1.25
 
 ### Patch Changes
