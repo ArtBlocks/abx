@@ -3,8 +3,9 @@
 Select the experimental network with `ABX_CHAIN=monad-testnet` (chain ID `10143`).
 Native fees and prices are in test MON. For self-funded writes, use the
 [official faucet](https://faucet.monad.xyz/). Verified creators with an active embedded wallet can
-sponsor eligible zero-value 1/1 deployments. The rolling 24-hour sponsorship budget is shared with
-Base Sepolia and Arbitrum Sepolia. Check the creator account's live eligibility, then use
+sponsor the same zero-value operations as on Base Sepolia and Arbitrum Sepolia, including
+`abx deploy-code` and its setup transactions. The rolling 24-hour sponsorship budget is shared
+with those chains. Check the creator account's live eligibility, then use
 `--embedded --require-sponsorship` to require sponsored gas. Use
 `abx auth operation <operation-id>` to check an existing operation while admissions are paused.
 
